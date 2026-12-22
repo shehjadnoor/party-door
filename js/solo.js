@@ -5,8 +5,8 @@ import {
   GROUP_CATEGORIES, RIDDLES, QUIZ, WYR,
   HIGHER_LOWER_ITEMS, HIGHER_LOWER_PAIRS, MEMORY_SYMBOLS,
   BOT_PLAYERS, BOT_WORDS, DAILY_WORDS,
-} from "./solo-content.js?v=15";
-import { helpFor } from "./help.js?v=15";
+} from "./solo-content.js?v=17";
+import { helpFor } from "./help.js?v=17";
 
 export const SOLO_GAMES = [
   { id: "daily-groups", kind: "daily", mins: 4, tone: "marigold", mark: "16",

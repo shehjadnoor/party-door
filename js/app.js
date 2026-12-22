@@ -1,10 +1,10 @@
 // partydoor ui. one phone runs locally, separate phones sync via transport.
-import { CONTENT } from "./content.js?v=15";
+import { CONTENT } from "./content.js?v=17";
 import {
   AVATARS, COMING_SOON, CUSTOM_GAMES, GAMES, POSTER_AVATARS, REACTIONS, applyAction, computeAwards, deckInfo,
   gameById, minPlayers, newPlayer, newSession,
-} from "./games.js?v=15";
-import { STRINGS, pickText, t } from "./i18n.js?v=15";
+} from "./games.js?v=17";
+import { STRINGS, pickText, t } from "./i18n.js?v=17";
 import {
   PHOTO_AVATAR_MAX, QUICK_PHRASES, buildShareText, checkActionSender, cleanAvatar, cleanName,
   cleanPack, cleanPairDoc, cleanPairText, cleanReveal, compatibility, dayKey, escapeHtml,
@@ -12,10 +12,10 @@ import {
   normalize, num, pairCommitment, pairQuestionIndex, pairStreakNext, parseCustomWords,
   parseSavedSession, pendingPlayers, pickSplit, posterAvatar, roomExpired,
   sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName, verifyReveal,
-} from "./logic.js?v=15";
-import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=15";
-import { createSolo } from "./solo.js?v=15";
-import { helpFor } from "./help.js?v=15";
+} from "./logic.js?v=17";
+import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=17";
+import { createSolo } from "./solo.js?v=17";
+import { helpFor } from "./help.js?v=17";
 
 const $ = (sel) => document.querySelector(sel);
 const transport = makeTransport();
@@ -210,11 +210,6 @@ const CUES = {
   count() { tone(880, { dur: 0.16, gain: 0.55, type: "triangle" }); },
   land() { tone(587.33, { dur: 0.2, gain: 0.55, type: "triangle" }); tone(880, { dur: 0.32, gain: 0.55, delay: 0.09 }); },
   error() { tone(440, { dur: 0.28, gain: 0.45, type: "triangle", glideTo: 349.23 }); },
-  test() {
-    tone(784, { dur: 0.24, gain: 0.65 });
-    tone(1046.5, { dur: 0.3, gain: 0.65, delay: 0.12 });
-    tone(1318.5, { dur: 0.42, gain: 0.65, delay: 0.24 });
-  },
 };
 function cue(name) {
   if (!ui.sound) return;
@@ -443,11 +438,9 @@ function act(action) {
     }
     saveSeat();
     maybeCueReveal(session);
-    blip(520);
     render();
   } else {
     transport.sendAction(action);
-    blip(520);
   }
 }
 
@@ -566,10 +559,6 @@ function helpModal() {
       <h4>${esc(L("helpScoring"))}</h4><p>${pick(h.scoring)}</p>
       <h4>${esc(L("helpExample"))}</h4><p>${pick(h.example)}</p>
       ${h.extra ? `<p class="chat-note">${pick(h.extra)}</p>` : ""}
-      <div class="sound-check">
-        <button class="btn paper" data-act="soundTest">${esc(L("soundTest"))}</button>
-        <p>${esc(L("soundTestNote"))}</p>
-      </div>
       <button class="btn block" data-act="helpClose">${esc(L("helpClose"))}</button>
     </div>
   </div>`;
@@ -618,7 +607,9 @@ function chatUnread(session) {
 const SECRET_HINT_PHASES = ["secret", "clues", "input", "vote", "call", "pick", "subjectInput", "choose", "lastGuess", "guess"];
 function chatLayer() {
   const s = ui.session;
-  if (!s) return "";
+  // one phone: everyone is in the same room, reactions in
+  // the live feed are enough. no dead chat panel, no fab
+  if (!s || s.device === "one") return "";
   const unread = chatUnread(s);
   const fab = `<button class="chat-fab${ui.chatOpen ? " fab-hidden" : ""}" data-act="chatOpen" aria-label="${esc(L("chat"))}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg>
@@ -3555,18 +3546,6 @@ const ACTIONS = {
     if (ui.sound) unlockAudio();
     render();
   },
-  soundTest() {
-    // the verify button: turns sound on, unlocks in this tap,
-    // plays the test cue and buzzes. if it is still silent on
-    // iphone, the silent switch or volume is the reason
-    ui.sound = true;
-    localStorage.setItem("pd_sound", "on");
-    unlockAudio();
-    cue("test");
-    buzz([50, 40, 50]);
-    toast(L("soundTestNote"));
-    render();
-  },
   async install() {
     if (ui.installPrompt) { ui.installPrompt.prompt(); ui.installPrompt = null; render(); }
   },
@@ -4011,7 +3990,13 @@ document.addEventListener("click", (event) => {
   if (el.dataset.act === "boardCard" && Date.now() - (ui.longPressAt || 0) < 400) return;
   if (el.dataset.act.startsWith("solo:")) { solo.handle(el.dataset.act, el); return; }
   const fn = ACTIONS[el.dataset.act];
-  if (fn) fn(el);
+  if (fn) {
+    // instant feedback: guest actions land after the next
+    // poll, the tap itself must still feel answered
+    el.classList.add("tap-pending");
+    setTimeout(() => el.classList.remove("tap-pending"), 900);
+    fn(el);
+  }
 });
 
 let boardPressTimer = null;

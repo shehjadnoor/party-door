@@ -675,7 +675,9 @@ input[type="range"] { width: 100%; min-height: 48px; accent-color: var(--marigol
     left: auto; right: 18px; bottom: 18px; top: 84px;
     width: 370px; max-height: none; border-radius: 16px;
   }
-  .chat-back { background: transparent; }
+  /* desktop side panel: backdrop must not swallow clicks
+     meant for the game behind it */
+  .chat-back { background: transparent; pointer-events: none; }
 }
 .chat-head { display: flex; align-items: center; gap: 9px; }
 .chat-head h3 { flex: 1; margin: 0; font-family: var(--bangla-display); font-size: 23px; }
@@ -1042,9 +1044,6 @@ button, a { -webkit-tap-highlight-color: transparent; }
 
 /* v15: note text stays dark on marigold, even in modals */
 .modal .chat-note, .help-modal .chat-note { color: var(--ink); }
-.sound-check { margin: 18px 0 14px; padding-top: 14px; border-top: 2px dashed var(--line); }
-.sound-check .btn { min-height: 48px; }
-.sound-check p { margin-top: 8px; font-size: 14px; }
 
 /* v15 home alignment: cards center as blocks, header never clips */
 button.card { display: block; }
@@ -1052,3 +1051,6 @@ button.card { display: block; }
   .topbar:has(.pill.solid) .brand > div { display: none; }
   .topbar .pill { flex: 0 0 auto; white-space: nowrap; }
 }
+
+/* tap feedback while a guest action waits for the poll */
+.tap-pending { opacity: 0.65; outline: 3px solid var(--marigold); outline-offset: 2px; }

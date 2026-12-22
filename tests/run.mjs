@@ -710,7 +710,7 @@ check("unique name with number fits cap",
   check("dvh viewport", css.includes("100dvh"));
   check("overscroll guarded in room", css.includes("html.in-room, body.in-room { overscroll-behavior-y: none; }"));
   check("tap targets 48", css.includes(".pill { min-height: 48px"));
-  check("assets v15 in index", index.includes("?v=15"));
+  check("assets v17 in index", index.includes("?v=17"));
 }
 
 // v10: flicker guard, pull-refresh scope, update banner, restore toast
@@ -725,7 +725,7 @@ check("unique name with number fits cap",
   check("pull refresh free outside room", !/^html \{[^}]*overscroll/m.test(css) && app.includes('classList.toggle("in-room", !!ui.session)'));
   check("update banner tap only", app.includes("updateNow") && app.includes("SKIP_WAITING") && sw.includes("SKIP_WAITING"));
   check("sw waits for tap", !sw.includes(".then(() => self.skipWaiting())"));
-  check("sw cache purge old", sw.includes("partydoor-v15") && sw.includes("caches.delete"));
+  check("sw cache purge old", sw.includes("partydoor-v17") && sw.includes("caches.delete"));
   check("update check periodic", app.includes("reg.update()") && app.includes("30 * 60 * 1000"));
   check("no forced reload on update", app.includes("if (updateTapped) location.reload()"));
   check("restore toast wording en", STRINGS.en.rejoin === "You're back — still in the room");
@@ -734,8 +734,8 @@ check("unique name with number fits cap",
   check("no beforeunload popup", !app.includes("beforeunload"));
   const modules = ["app", "games", "transport"].map((n) =>
     fs.readFileSync(new URL("../js/" + n + ".js", import.meta.url), "utf8")).join("\n");
-  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=15"'));
-  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=15") && sw.includes("js/transport.js?v=15"));
+  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=17"'));
+  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=17") && sw.includes("js/transport.js?v=17"));
 }
 
 
@@ -750,9 +750,9 @@ check("unique name with number fits cap",
   const index = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const sw = fs.readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 
-  check("assets v15", index.includes("?v=15") && !index.includes("?v=10"));
-  check("sw cache v15", sw.includes("partydoor-v15") && sw.includes("js/app.js?v=15"));
-  check("module imports v15", app.includes('from "./i18n.js?v=15"') && !app.includes("?v=10"));
+  check("assets v17", index.includes("?v=17") && !index.includes("?v=10"));
+  check("sw cache v17", sw.includes("partydoor-v17") && sw.includes("js/app.js?v=17"));
+  check("module imports v17", app.includes('from "./i18n.js?v=17"') && !app.includes("?v=10"));
 
   // avatars
   check("poster avatars 24+", POSTER_AVATARS.length >= 24);
@@ -1064,7 +1064,7 @@ check("unique name with number fits cap",
   const rd = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8");
   const app = rd("js/app.js"), styles = rd("css/styles.css"), soloCss = rd("css/solo.css");
   const solo = rd("js/solo.js"), index = rd("index.html");
-  check("assets v15", index.includes("?v=15"));
+  check("assets v17", index.includes("?v=17"));
   check("chat fab lifts above footer", app.includes("positionChatFab") && app.includes("obstacles"));
   check("chat fab hidden while open", app.includes("fab-hidden"));
   check("chat swipe down closes", app.includes("bindChatSwipe"));
@@ -1314,8 +1314,8 @@ function makeCfg(gameId, path, count, cfg = {}) {
     && app.includes('"touchend"') && app.includes("createBuffer(1, 1, 22050)"));
   check("audio resume on visibility", app.includes("visibilitychange")
     && app.includes("audioCtx.resume") && app.includes('"interrupted"'));
-  check("sound test button wired", app.includes('data-act="soundTest"') && app.includes("soundTest()"));
-  check("cue map meaningful only", ["correct", "wrong", "count", "land", "daily", "test"]
+  check("no sound check anywhere in app", !app.includes("sound"+"Test") && !app.includes("sound-"+"check"));
+  check("cue map meaningful only", ["correct", "wrong", "count", "land", "daily"]
     .every((n) => app.includes(n + "()")));
   check("countdown last-3 cue", app.includes("lastCountCue") && app.includes('cue("count")'));
   check("toggle gates vibration", app.includes("function buzz(pattern = 40) {\n  if (!ui.sound) return;"));
@@ -1467,14 +1467,13 @@ function makeCfg(gameId, path, count, cfg = {}) {
 }
 
 {
-  // v15: sound check in help, home placement, cue cleanup
+  // v15 home placement/cue cleanup, v17 no sound check
   const app = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
   const solo = readFileSync(new URL("../js/solo.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("../css/styles.css", import.meta.url), "utf8");
   const header = app.slice(app.indexOf("function header()"), app.indexOf("function footer()"));
-  check("no sound test in header", !header.includes("soundTest"));
-  check("sound check in help modal", app.includes('class="sound-check"')
-    && app.indexOf('class="sound-check"') > app.indexOf("function helpModal()"));
+  check("no sound test in header", !header.includes("sound"+"Test"));
+  check("no sound check in help modal", !app.slice(app.indexOf("function helpModal()"), app.indexOf("function shell(")).includes("sound"));
   check("no tap/pop cues anywhere", !app.includes('cue("tap")') && !app.includes('cue("pop")')
     && !solo.includes('cue("tap")') && !solo.includes('cue("pop")'));
   check("help open is silent", !app.slice(app.indexOf("helpOpen(el)"), app.indexOf("helpClose()")).includes("cue("));
@@ -1485,6 +1484,16 @@ function makeCfg(gameId, path, count, cfg = {}) {
     && STRINGS.bn.comebackHint.length < 60);
   check("chat note dark on marigold in modal", css.includes(".modal .chat-note")
     && css.includes("color: var(--ink)"));
+}
+
+{
+  // v17: dead blip, one-phone chat, backdrop clicks
+  const app = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../css/styles.css", import.meta.url), "utf8");
+  check("no undefined blip calls", !app.includes("blip("));
+  check("one-phone has no chat layer", app.includes('if (!s || s.device === "one") return "";'));
+  check("desktop chat backdrop click-through", css.includes(".chat-back { background: transparent; pointer-events: none; }"));
+  check("tap pending feedback", app.includes("tap-pending") && css.includes(".tap-pending"));
 }
 
 console.log("\n" + pass + " passed, " + fail + " failed");
