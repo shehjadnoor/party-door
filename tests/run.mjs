@@ -711,7 +711,7 @@ check("unique name with number fits cap",
   check("dvh viewport", css.includes("100dvh"));
   check("overscroll guarded in room", css.includes("html.in-room, body.in-room { overscroll-behavior-y: none; }"));
   check("tap targets 48", css.includes(".pill { min-height: 48px"));
-  check("assets v20 in index", index.includes("?v=20"));
+  check("assets v21 in index", index.includes("?v=21"));
 }
 
 // v10: flicker guard, pull-refresh scope, update banner, restore toast
@@ -726,7 +726,7 @@ check("unique name with number fits cap",
   check("pull refresh free outside room", !/^html \{[^}]*overscroll/m.test(css) && app.includes('classList.toggle("in-room", !!ui.session)'));
   check("update banner tap only", app.includes("updateNow") && app.includes("SKIP_WAITING") && sw.includes("SKIP_WAITING"));
   check("sw waits for tap", !sw.includes(".then(() => self.skipWaiting())"));
-  check("sw cache purge old", sw.includes("partydoor-v20") && sw.includes("caches.delete"));
+  check("sw cache purge old", sw.includes("partydoor-v21") && sw.includes("caches.delete"));
   check("update check periodic", app.includes("reg.update()") && app.includes("30 * 60 * 1000"));
   check("no forced reload on update", app.includes("if (updateTapped) location.reload()"));
   check("restore toast wording en", STRINGS.en.rejoin === "You're back — still in the room");
@@ -735,8 +735,8 @@ check("unique name with number fits cap",
   check("no beforeunload popup", !app.includes("beforeunload"));
   const modules = ["app", "games", "transport"].map((n) =>
     fs.readFileSync(new URL("../js/" + n + ".js", import.meta.url), "utf8")).join("\n");
-  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=20"'));
-  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=20") && sw.includes("js/transport.js?v=20"));
+  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=21"'));
+  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=21") && sw.includes("js/transport.js?v=21"));
 }
 
 
@@ -751,9 +751,9 @@ check("unique name with number fits cap",
   const index = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const sw = fs.readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 
-  check("assets v20", index.includes("?v=20") && !index.includes("?v=10"));
-  check("sw cache v20", sw.includes("partydoor-v20") && sw.includes("js/app.js?v=20"));
-  check("module imports v20", app.includes('from "./i18n.js?v=20"') && !app.includes("?v=10"));
+  check("assets v21", index.includes("?v=21") && !index.includes("?v=10"));
+  check("sw cache v21", sw.includes("partydoor-v21") && sw.includes("js/app.js?v=21"));
+  check("module imports v21", app.includes('from "./i18n.js?v=21"') && !app.includes("?v=10"));
 
   // avatars
   check("poster avatars 24+", POSTER_AVATARS.length >= 24);
@@ -1065,7 +1065,7 @@ check("unique name with number fits cap",
   const rd = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8");
   const app = rd("js/app.js"), styles = rd("css/styles.css"), soloCss = rd("css/solo.css");
   const solo = rd("js/solo.js"), index = rd("index.html");
-  check("assets v20", index.includes("?v=20"));
+  check("assets v21", index.includes("?v=21"));
   check("chat fab lifts above footer", app.includes("positionChatFab") && app.includes("obstacles"));
   check("chat fab hidden while card in view", app.includes("fab-hidden") && app.includes("ui.chatInView = inView"));
   check("chat collapses in place", app.includes("chatCollapse") && app.includes("collapsed"));
@@ -1511,7 +1511,7 @@ function makeCfg(gameId, path, count, cfg = {}) {
   check("grouped bubbles", app.includes("grouped") && css.includes(".chat-msg.grouped"));
   check("desktop chat sticks in side rail", css.includes(".side-col .chat-card { position: sticky;"));
   check("mobile chat full width below feed", css.includes("height: min(46dvh, 460px)"));
-  check("assets v20", readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("?v=20"));
+  check("assets v21", readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("?v=21"));
 }
 
 {
@@ -1798,6 +1798,33 @@ function makeCfg(gameId, path, count, cfg = {}) {
     await new Promise((r) => setTimeout(r, 60));
     check("close clears status and stops polling",
       t5.onStatus === null && states5 === statesAtClose);
+
+    // create on a fresh transport: the room doc does not
+    // exist yet, so rules 403 any private clear under it.
+    // create must write the room only, never touch private
+    const createUrls = [];
+    globalThis.fetch = async (url) => {
+      createUrls.push(String(url));
+      if (String(url).includes("/private/")) {
+        return { ok: false, status: 403, json: async () => ({}) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+    const t6 = mkTransport();
+    const lobby = roomSession();
+    lobby.phase = "lobby";
+    lobby.data = {};
+    const created = await t6.create(lobby);
+    check("create writes room without private clear",
+      created.ok === true
+      && createUrls.some((u) => u.endsWith("/rooms/123456"))
+      && !createUrls.some((u) => u.includes("/private/"))
+      && t6.lastSecrets === "{}");
+    // and the next lobby publish does not clear either
+    const before = createUrls.length;
+    await t6.publish(lobby);
+    check("publish after create skips empty private clear",
+      !createUrls.slice(before).some((u) => u.includes("/private/")));
   } finally {
     globalThis.fetch = realFetch;
     console.error = realError;

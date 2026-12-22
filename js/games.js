@@ -1,10 +1,10 @@
 // game list + round engine. host (or the one phone) runs this.
-import { CONTENT } from "./content.js?v=20";
+import { CONTENT } from "./content.js?v=21";
 import {
   CHAT_MAX_MSGS, CHAT_RATE_MS, POSTER_AVATARS, QUICK_PHRASES, REACTIONS,
   addScore, cleanAvatar, cleanChatText, comebackTarget, guessMatches, isAvatarValue, normalize, num,
   parseCustomWords, pick, shuffle, sortedPlayers, survivingClues, topVoted, uniqueName,
-} from "./logic.js?v=20";
+} from "./logic.js?v=21";
 
 export { POSTER_AVATARS, REACTIONS };
 
@@ -482,7 +482,7 @@ function initRound(session) {
       d.category = mode === "location" ? { en: "Places", bn: "জায়গা" }
         : mode === "number" ? { en: "Numbers", bn: "নাম্বার" }
         : pack === "anime" ? { en: "Anime", bn: "অ্যানিমে" }
-        : pack === "global" ? { en: "Everyday things", bn: "রোজকার জিনিস" }
+        : pack === "global" ? { en: "Everyday things", bn: "প্রতিদিনের জিনিস" }
         : pack === "custom" ? { en: "Your own words", bn: "তোমাদের নিজের শব্দ" }
         : { en: "Bangladesh life", bn: "বাংলাদেশের জীবন" };
       let pool;

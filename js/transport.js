@@ -1,6 +1,6 @@
 // room sync. demo = tabs on one device. firebase = real separate phones.
-import { FIREBASE_CONFIG } from "./firebase-config.js?v=20";
-import { REACTIONS, cleanAvatar, cleanChatList, freshPresenceCount, num, sanitizeSessionNumbers } from "./logic.js?v=20";
+import { FIREBASE_CONFIG } from "./firebase-config.js?v=21";
+import { REACTIONS, cleanAvatar, cleanChatList, freshPresenceCount, num, sanitizeSessionNumbers } from "./logic.js?v=21";
 
 export const IS_LIVE = !!FIREBASE_CONFIG;
 
@@ -526,9 +526,16 @@ export class FirebaseTransport {
   async create(session) {
     await this.auth();
     session.hostUid = this.uid;
+    // no private docs yet: the room doc does not exist, so
+    // the rules refuse any private clear under it (403) and
+    // the whole create fails. lobby has no secrets anyway
+    const res = await this.publish(session, { noPending: true, skipPrivate: true });
+    // fresh room, nothing private written: say so, or the
+    // next publish clears docs that never existed
+    if (res && res.ok) this.lastSecrets = "{}";
     // caller checks ok: a taken or expired code can refuse
     // the write, and then a fresh code has to be tried
-    return this.publish(session, { noPending: true });
+    return res;
   }
 
   async fetchRoom(code) {
