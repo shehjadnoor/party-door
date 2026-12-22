@@ -43,8 +43,10 @@ Coming soon: Code Duo, Draw Chain, Werewolf Night.
 Solo (একা খেলো, no room needed): Daily Groups, Daily Riddle and
 Daily Quiz 10 — same puzzle for everyone each day, streak with a
 free weekly freeze, share card — plus Would You Rather, Higher-Lower,
-Block Yard, Snake, Merge and Memory Match. Global + Bangladesh
-content, EN + চলিত বাংলা.
+Block Yard, Snake, Merge, Memory Match, Impostor vs Bots (you +
+5 bots, one faking), Daily Word (Bangla letter tiles) and your
+own custom riddles/quiz. Global + Bangladesh content,
+EN + চলিত বাংলা.
 
 ## Room extras
 
@@ -68,6 +70,16 @@ content, EN + চলিত বাংলা.
 - Truth or Dare picks the player with a spinning bottle, synced
   on every phone. Skip is always free.
 - Family / Friends / Partner decks are hard-separated by path.
+- Daily Question for Two: pair up with a 6-digit code, answer
+  whenever, answers stay private until both lock, then reveal
+  together. Pair streak for back-to-back days, no same-time room.
+- Custom pack codes: share your own prompts as a 6-digit pack
+  code (30 days), friends load them straight into setup.
+- Sound test button in setup (♪ Test) + one toggle for sound
+  and vibration.
+- Final-round comeback: announced before the last round, the
+  player alone in last place gets double points in it. Host
+  can turn it off in setup.
 
 ## Tech
 

@@ -1,22 +1,26 @@
 // partydoor ui. one phone runs locally, separate phones sync via transport.
-import { CONTENT } from "./content.js?v=12";
+import { CONTENT } from "./content.js?v=14";
 import {
-  AVATARS, COMING_SOON, GAMES, POSTER_AVATARS, REACTIONS, applyAction, computeAwards,
+  AVATARS, COMING_SOON, CUSTOM_GAMES, GAMES, POSTER_AVATARS, REACTIONS, applyAction, computeAwards, deckInfo,
   gameById, minPlayers, newPlayer, newSession,
-} from "./games.js?v=12";
-import { STRINGS, pickText, t } from "./i18n.js?v=12";
+} from "./games.js?v=14";
+import { STRINGS, pickText, t } from "./i18n.js?v=14";
 import {
   PHOTO_AVATAR_MAX, QUICK_PHRASES, buildShareText, checkActionSender, cleanAvatar, cleanName,
-  compatibility, escapeHtml, formatCode, formatCount, isPhotoAvatar, isValidCode, makeRoomCode,
-  normalize, num, parseCustomWords, parseSavedSession, pendingPlayers, pickSplit, posterAvatar,
-  roomExpired, sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName,
-} from "./logic.js?v=12";
-import { IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=12";
-import { createSolo } from "./solo.js?v=12";
-import { helpFor } from "./help.js?v=12";
+  cleanPack, cleanPairDoc, cleanPairText, cleanReveal, compatibility, dayKey, escapeHtml,
+  formatCode, formatCount, guessMatches, isPhotoAvatar, isValidCode, makeRoomCode,
+  normalize, num, pairCommitment, pairQuestionIndex, pairStreakNext, parseCustomWords,
+  parseSavedSession, pendingPlayers, pickSplit, posterAvatar, roomExpired,
+  sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName, verifyReveal,
+} from "./logic.js?v=14";
+import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=14";
+import { createSolo } from "./solo.js?v=14";
+import { helpFor } from "./help.js?v=14";
 
 const $ = (sel) => document.querySelector(sel);
 const transport = makeTransport();
+// demo pair/pack storage when live rules are not pasted yet
+const demoTransport = new DemoTransport();
 
 const ui = {
   lang: localStorage.getItem("pd_lang") || "bn",
@@ -57,6 +61,15 @@ const ui = {
   lastTurnKey: "",
   helpId: "",
   helpPaused: false,
+  pair: null,
+  pairDoc: null,
+  pairEnded: false,
+  pairError: "",
+  pairBusy: "",
+  pairConfirmLeave: false,
+  pairVerified: null,
+  packCode: "",
+  packDemo: false,
 };
 
 const L = (key, vars) => t(ui.lang, key, vars);
@@ -78,9 +91,12 @@ function gameMark(game, i = 0) {
   return `<span class="mark ${tone}">${initials}</span>`;
 }
 
-// soft ui cues, synth only. sine/triangle through a warm
-// lowpass, gentle attack, pentatonic steps, master gain low.
-// sound only where it helps: tap, join, turn, reveal, win, error
+// soft ui cues, synth only. phone speakers are tiny, so the
+// cues sit in the mid range phones actually reproduce, with a
+// quiet octave harmonic on top and a compressor keeping the
+// loud ones safe. sound only where it means something:
+// correct, wrong, reveal, win, your turn, join, countdown,
+// bottle landing. no click spam on every tap
 let audioCtx = null;
 let audioMaster = null;
 function audio() {
@@ -89,53 +105,118 @@ function audio() {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       const filter = audioCtx.createBiquadFilter();
       filter.type = "lowpass";
-      filter.frequency.value = 2400;
+      filter.frequency.value = 6500;
       filter.Q.value = 0.4;
+      // a little presence where phone speakers are strongest
+      const presence = audioCtx.createBiquadFilter();
+      presence.type = "peaking";
+      presence.frequency.value = 1800;
+      presence.Q.value = 0.8;
+      presence.gain.value = 4;
+      const comp = audioCtx.createDynamicsCompressor();
+      comp.threshold.value = -18;
+      comp.knee.value = 18;
+      comp.ratio.value = 4;
+      comp.attack.value = 0.004;
+      comp.release.value = 0.18;
       audioMaster = audioCtx.createGain();
-      audioMaster.gain.value = 0.3;
-      filter.connect(audioMaster).connect(audioCtx.destination);
+      audioMaster.gain.value = 0.85;
+      filter.connect(presence).connect(comp).connect(audioMaster).connect(audioCtx.destination);
       audioMaster.filter = filter;
     }
-    if (audioCtx.state === "suspended") audioCtx.resume();
+    if (audioCtx.state === "suspended" || audioCtx.state === "interrupted") {
+      audioCtx.resume().catch(() => {});
+    }
     return audioCtx;
   } catch { return null; }
 }
-// ios unlock: first touch wakes the context
-window.addEventListener("pointerdown", () => { if (ui.sound) audio(); }, { passive: true });
+// unlock inside a real gesture: create + resume + one silent
+// buffer, which is what ios safari needs before any cue can
+// sound. android chrome wants the resume in the gesture too.
+// note: the ios silent switch still mutes webaudio and no
+// web page can override it, so buzz + visuals stay as backup
+function unlockAudio() {
+  if (!ui.sound) return;
+  const ctx = audio();
+  if (!ctx) return;
+  try {
+    const buffer = ctx.createBuffer(1, 1, 22050);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(ctx.destination);
+    src.start(0);
+  } catch {}
+  if (ctx.state !== "running") ctx.resume().catch(() => {});
+}
+for (const type of ["pointerdown", "touchend", "click", "keydown"]) {
+  window.addEventListener(type, unlockAudio, { passive: true });
+}
+// back from another app or a call: the context often lands
+// in suspended/interrupted, wake it before the next cue
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && ui.sound && audioCtx) audioCtx.resume().catch(() => {});
+});
+window.addEventListener("pageshow", () => {
+  if (ui.sound && audioCtx) audioCtx.resume().catch(() => {});
+});
 
-function tone(freq, { dur = 0.22, gain = 0.5, type = "sine", delay = 0, glideTo = 0 } = {}) {
+function tone(freq, { dur = 0.22, gain = 0.55, type = "sine", delay = 0, glideTo = 0 } = {}) {
   const ctx = audio();
   if (!ctx) return;
   const now = ctx.currentTime + delay;
-  const osc = ctx.createOscillator();
   const env = ctx.createGain();
-  osc.type = type;
-  osc.frequency.setValueAtTime(freq, now);
-  if (glideTo) osc.frequency.exponentialRampToValueAtTime(glideTo, now + dur);
   // gentle attack, long soft tail, never a click
   env.gain.setValueAtTime(0.001, now);
   env.gain.exponentialRampToValueAtTime(gain, now + 0.018);
   env.gain.exponentialRampToValueAtTime(0.001, now + dur);
-  osc.connect(env).connect(audioMaster.filter);
+  env.connect(audioMaster.filter);
+  const osc = ctx.createOscillator();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, now);
+  if (glideTo) osc.frequency.exponentialRampToValueAtTime(glideTo, now + dur);
+  osc.connect(env);
   osc.start(now);
   osc.stop(now + dur + 0.02);
+  // quiet octave harmonic, helps small speakers hear the note
+  const harm = ctx.createOscillator();
+  const harmGain = ctx.createGain();
+  harm.type = "sine";
+  harm.frequency.setValueAtTime(freq * 2, now);
+  if (glideTo) harm.frequency.exponentialRampToValueAtTime(glideTo * 2, now + dur);
+  harmGain.gain.value = 0.32;
+  harm.connect(harmGain).connect(env);
+  harm.start(now);
+  harm.stop(now + dur + 0.02);
 }
 
 const CUES = {
-  tap() { tone(523.25, { dur: 0.16, gain: 0.28, glideTo: 659.25 }); },
-  join() { tone(659.25, { dur: 0.28, gain: 0.4 }); tone(783.99, { dur: 0.34, gain: 0.36, delay: 0.09 }); },
-  turn() { tone(440, { dur: 0.26, gain: 0.38, type: "triangle" }); tone(659.25, { dur: 0.36, gain: 0.38, delay: 0.11 }); },
+  tap() { tone(740, { dur: 0.14, gain: 0.4, glideTo: 880 }); },
+  join() { tone(784, { dur: 0.26, gain: 0.55 }); tone(1046.5, { dur: 0.32, gain: 0.5, delay: 0.09 }); },
+  turn() { tone(659.25, { dur: 0.24, gain: 0.55, type: "triangle" }); tone(987.77, { dur: 0.34, gain: 0.55, delay: 0.11 }); },
+  correct() { tone(784, { dur: 0.2, gain: 0.6 }); tone(1174.7, { dur: 0.34, gain: 0.6, delay: 0.08 }); },
+  wrong() { tone(440, { dur: 0.28, gain: 0.42, type: "triangle", glideTo: 349.23 }); },
   reveal() {
-    tone(392, { dur: 0.4, gain: 0.36 });
-    tone(493.88, { dur: 0.44, gain: 0.34, delay: 0.08 });
-    tone(587.33, { dur: 0.55, gain: 0.34, delay: 0.16 });
+    tone(659.25, { dur: 0.36, gain: 0.52 });
+    tone(830.61, { dur: 0.4, gain: 0.5, delay: 0.08 });
+    tone(1046.5, { dur: 0.5, gain: 0.5, delay: 0.16 });
   },
   win() {
-    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
-      tone(f, { dur: 0.55, gain: 0.36, delay: i * 0.1 }));
+    [784, 987.77, 1174.7, 1568].forEach((f, i) =>
+      tone(f, { dur: 0.5, gain: 0.52, delay: i * 0.1 }));
   },
-  error() { tone(329.63, { dur: 0.3, gain: 0.32, type: "triangle", glideTo: 261.63 }); },
-  pop() { tone(880, { dur: 0.14, gain: 0.34, glideTo: 587.33 }); },
+  daily() {
+    [784, 987.77, 1174.7, 1568, 1174.7, 1568].forEach((f, i) =>
+      tone(f, { dur: 0.45, gain: 0.52, delay: i * 0.11 }));
+  },
+  count() { tone(880, { dur: 0.16, gain: 0.55, type: "triangle" }); },
+  land() { tone(587.33, { dur: 0.2, gain: 0.55, type: "triangle" }); tone(880, { dur: 0.32, gain: 0.55, delay: 0.09 }); },
+  error() { tone(440, { dur: 0.28, gain: 0.45, type: "triangle", glideTo: 349.23 }); },
+  pop() { tone(1046.5, { dur: 0.13, gain: 0.45, glideTo: 784 }); },
+  test() {
+    tone(784, { dur: 0.24, gain: 0.65 });
+    tone(1046.5, { dur: 0.3, gain: 0.65, delay: 0.12 });
+    tone(1318.5, { dur: 0.42, gain: 0.65, delay: 0.24 });
+  },
 };
 function cue(name) {
   if (!ui.sound) return;
@@ -144,6 +225,7 @@ function cue(name) {
 // old call sites keep working, mapped to the tap cue
 function blip() { cue("tap"); }
 
+// the sound toggle gates vibration too, one switch for both
 function buzz(pattern = 40) {
   if (!ui.sound) return;
   if (navigator.vibrate) navigator.vibrate(pattern);
@@ -172,6 +254,8 @@ const solo = createSolo({
   goHome: () => { solo.unmount(); ui.soloId = ""; ui.screen = "home"; render(); },
   invite: () => { solo.unmount(); ui.soloId = ""; ui.screen = "home"; render(); toast(L("soloInvite")); },
   shareText: shareSoloText,
+  siteUrl: () => location.origin + location.pathname,
+  voteWyr: (itemId, side) => (transport.voteWyr ? transport.voteWyr(itemId, side) : null),
   openSolo: (id) => {
     ui.soloId = id || "";
     ui.screen = id ? "soloGame" : "solo";
@@ -406,7 +490,8 @@ function currentActor(session) {
       ? session.players.find((p) => p.id === d.guesserId)
       : session.players[ui.emojiTurn || 0];
     case "choose": case "card": return session.players.find((p) => p.id === d.currentId);
-    case "lastGuess": return session.players.find((p) => p.id === d.fakerId);
+    case "lastGuess": return session.players.find((p) => p.id === (d.guesserId || d.fakerId));
+    case "story": return session.players.find((p) => p.id === d.subjectId);
     case "play":
       if (session.gameId === "whoami") return session.players.find((p) => p.id === d.turnId);
       return null;
@@ -414,7 +499,7 @@ function currentActor(session) {
   }
 }
 
-const PRIVATE_PHASES = ["secret", "clues", "input", "vote", "call", "pick", "subjectInput", "choose", "lastGuess"];
+const PRIVATE_PHASES = ["secret", "clues", "input", "vote", "call", "pick", "subjectInput", "choose", "lastGuess", "story"];
 
 function actorId(session) {
   if (session.device === "one") {
@@ -434,6 +519,7 @@ function header() {
     <div class="spacer"></div>
     ${ui.installPrompt ? `<button class="pill solid" data-act="install">${esc(L("install"))}</button>` : ""}
     <button class="pill" data-act="sound" aria-label="${esc(L("sound"))}">${ui.sound ? MARK.soundOn : MARK.soundOff}</button>
+    <button class="pill" data-act="soundTest">${esc(L("soundTest"))}</button>
     <button class="pill" data-act="lang">${ui.lang === "bn" ? "EN" : "বাংলা"}</button>
   </header>`;
 }
@@ -465,7 +551,8 @@ function helpModal() {
   const h = helpFor(ui.helpId);
   if (!h) return "";
   const game = gameById(ui.helpId);
-  const title = game ? X(game.name) : esc(ui.helpId);
+  const title = game ? X(game.name)
+    : esc(L(ui.helpId === "pair" ? "pairTitle" : ui.helpId === "pack" ? "packTitle" : ui.helpId));
   const pick = (v) => esc(ui.lang === "bn" ? v.bn : v.en);
   const steps = (ui.lang === "bn" ? h.steps.bn : h.steps.en)
     .map((x, i) => `<li><b>${i + 1}.</b> ${esc(x)}</li>`).join("");
@@ -483,6 +570,7 @@ function helpModal() {
       <h4>${esc(L("helpControls"))}</h4><p>${pick(h.controls)}</p>
       <h4>${esc(L("helpScoring"))}</h4><p>${pick(h.scoring)}</p>
       <h4>${esc(L("helpExample"))}</h4><p>${pick(h.example)}</p>
+      ${h.extra ? `<p class="chat-note">${pick(h.extra)}</p>` : ""}
       <button class="btn block" data-act="helpClose">${esc(L("helpClose"))}</button>
     </div>
   </div>`;
@@ -533,8 +621,9 @@ function chatLayer() {
   const s = ui.session;
   if (!s) return "";
   const unread = chatUnread(s);
-  const fab = `<button class="chat-fab" data-act="chatOpen" aria-label="${esc(L("chat"))}">
+  const fab = `<button class="chat-fab${ui.chatOpen ? " fab-hidden" : ""}" data-act="chatOpen" aria-label="${esc(L("chat"))}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg>
+    <span class="chat-fab-label">${esc(L("chat"))}</span>
     ${unread ? `<span class="chat-badge">${unread > 9 ? "9+" : unread}</span>` : ""}
   </button>`;
   if (!ui.chatOpen) return fab;
@@ -555,6 +644,7 @@ function chatLayer() {
   return fab + `
   <div class="chat-back" data-act="chatClose"></div>
   <section class="chat-panel" role="dialog" aria-label="${esc(L("chat"))}">
+    <div class="chat-grab" aria-hidden="true"></div>
     <div class="chat-head">
       <h3>${esc(L("chat"))}</h3>
       ${!one && ui.isHost ? `<button class="pill ${chatOff ? "" : "solid"}" data-act="chatToggle">${esc(L("chatToggle"))}: ${chatOff ? esc(L("chatOff")) : "✓"}</button>` : ""}
@@ -589,7 +679,7 @@ function hostBar(session) {
     bits.push(`<button class="pill" data-act="pauseToggle">${esc(L(session.paused ? "resumeGame" : "pauseGame"))}</button>`);
     bits.push(`<button class="pill" data-act="skipRound">${esc(L("skipRound"))}</button>`);
   }
-  if (session.device === "separate" && session.phase !== "play") {
+  if (session.device === "separate") {
     bits.push(`<button class="pill" data-act="lockRoom">${esc(L(session.joinLock ? "unlockRoom" : "lockRoom"))}</button>`);
   }
   if (!bits.length) return "";
@@ -632,8 +722,11 @@ function renderHome() {
       <span class="mark paper">${MARK.door}</span><h3>${esc(L("playSolo"))}</h3>
       <p>${esc(L("playSoloSub"))}</p>
       <div class="meta"><span class="tag">${esc(L("soloDaily", { n: ui.lang === "bn" ? solo.dailyStatus().count.toLocaleString("bn-BD") : solo.dailyStatus().count }))}</span>
-      <span class="tag coral">${esc(L("soloStreak", { n: ui.lang === "bn" ? solo.dailyStatus().streak.toLocaleString("bn-BD") : solo.dailyStatus().streak }))}</span></div>
+      <span class="tag coral">${esc(L("soloStreak", { n: ui.lang === "bn" ? solo.dailyStatus().streak.toLocaleString("bn-BD") : solo.dailyStatus().streak }))}</span>
+      ${solo.dailyStatus().badge ? `<span class="tag">★ ${esc(ui.lang === "bn" ? solo.dailyStatus().badge.toLocaleString("bn-BD") : solo.dailyStatus().badge)} ${esc(L("soloBadge"))}</span>` : ""}</div>
     </button>
+    ${pairCard()}
+    ${packHomeCard()}
     <h2 class="section">${esc(L("whoPlaying"))}</h2>
     <div class="seg-home" role="tablist">
       <button class="${path === "friends" ? "sel" : ""}" data-act="homePath" data-v="friends">${esc(L("friends"))}</button>
@@ -692,6 +785,7 @@ function renderShelf() {
   const moodName = { bluff: "moodBluff", laugh: "moodLaugh", know: "moodKnow", quick: "moodQuick" };
   let inner = `<button class="pill" data-act="backDevice">← ${esc(L("back"))}</button>
     <h2 class="section">${esc(L("pickGame"))}</h2>`;
+  if (ui.path === "partner") inner += pairCard();
   for (const mood of moods) {
     const list = games.filter((g) => g.mood === mood);
     if (!list.length) continue;
@@ -959,7 +1053,11 @@ function scoreBox(session) {
       <div class="players">
         ${sorted.map((p) => `
           <div class="player-row"><span class="avatar">${avatarHtml(p.avatar)}</span>
-          <span class="name">${esc(p.name)}</span><span class="score">${num(p.score)}</span></div>`).join("")}
+          <span class="name">${esc(p.name)}${session.data && session.data.comeback && session.data.comeback.pid === p.id
+            ? ` <span class="tag coral">${esc(L("comebackTag"))}</span>` : ""}</span><span class="score">${num(p.score)}</span>
+          ${session.device === "separate" && ui.isHost && session.phase === "play" && !p.host && session.path !== "partner"
+            ? `<button class="kick" data-act="makeHost" data-v="${esc(p.id)}">${esc(L("makeHost"))}</button>
+               <button class="kick" data-act="kick" data-v="${esc(p.id)}">${esc(L("kick"))}</button>` : ""}</div>`).join("")}
       </div>
       ${session.path === "partner" && session.compat.total ? `
         <p class="center muted" style="margin-bottom:0">${esc(L("compatibility"))}: <b style="color:var(--marigold)">${compatibility(session.compat.matches, session.compat.total)}%</b>
@@ -1016,7 +1114,7 @@ function deckLabelKey(deck) {
   return {
     family: "deckFamily", friends: "deckFriends", cousin: "deckCousin",
     sweet: "deckSweet", flirty: "deckFlirty", bold: "deckBold",
-    funny: "deckFunny", tenBut: "deckTenBut", redFlag: "deckRedFlag",
+    funny: "deckFunny", tenBut: "deckTenBut", redFlag: "deckRedFlag", bdLife: "deckBdLife",
   }[deck] || "deck";
 }
 
@@ -1028,9 +1126,27 @@ function saveGameConfig() {
 function loadGameConfig(gameId) {
   try {
     const saved = JSON.parse(localStorage.getItem("pd_cfg_" + gameId) || "null");
-    if (saved && typeof saved === "object") { ui.form.config = saved; return; }
+    if (saved && typeof saved === "object") ui.form.config = saved;
+    else ui.form.config = {};
+  } catch { ui.form.config = {}; }
+  // a pack loaded from home lands in its game's setup
+  try {
+    const pending = cleanPack(JSON.parse(localStorage.getItem("pd_pending_pack") || "null"));
+    if (pending && pending.gameId === gameId) {
+      localStorage.removeItem("pd_pending_pack");
+      ui.form.config.customPrompts = pending.items.join("\n");
+      ui.form.config.useCustom = "yes";
+      if (pending.gameId === "faking") {
+        ui.form.config.customWords = pending.items.join(", ").slice(0, 500);
+        ui.form.config.pack = "custom";
+      }
+      const game = gameById(gameId);
+      ui.form.packNote = L("packLoaded", {
+        n: pending.items.length,
+        game: game ? pickText(ui.lang, game.name) : gameId,
+      });
+    }
   } catch {}
-  ui.form.config = {};
 }
 
 function renderConfig() {
@@ -1053,6 +1169,18 @@ function renderConfig() {
     if (prev.difficulty) bits.push(esc(L("diff" + prev.difficulty[0].toUpperCase() + prev.difficulty.slice(1))));
     if (prev.scoring) bits.push(esc(L(prev.scoring === "off" ? "scoringOff" : "scoringOn")));
     if (prev.useCustom === "yes") bits.push(esc(L("useCustom")));
+    if (prev.comeback !== "off" && s.path !== "partner") bits.push(esc(L("comeback")));
+    if (prev.impostors > 1) bits.push(esc(L("impostors")) + ": " + num(prev.impostors));
+    for (const key of ["closeWord", "mrWhite", "hint", "maybeDiff", "maybeSeries", "storyReveal",
+      "tdHere", "captionAudience", "countdown", "wyrPredict", "wyrDefend", "secretSplit", "secretReveal"]) {
+      if (prev[key] === "on") bits.push(esc(L(key === "hint" ? "hintOpt" : key)));
+    }
+    if (prev.deepDeck) bits.push(esc(L("deep" + prev.deepDeck[0].toUpperCase() + prev.deepDeck.slice(1))));
+    if (prev.knowStage && prev.knowStage !== "mix") bits.push(esc(L("stage" + prev.knowStage[0].toUpperCase() + prev.knowStage.slice(1))));
+    if (prev.lieDeck === "aboutUs") bits.push(esc(L("lieAboutUs")));
+    if (prev.emojiCat && prev.emojiCat !== "all") bits.push(esc(L("cat" + prev.emojiCat[0].toUpperCase() + prev.emojiCat.slice(1))));
+    if (prev.justTarget) bits.push(esc(L("justTarget")) + ": " + num(prev.justTarget));
+    if (prev.bombMode && prev.bombMode !== "classic") bits.push(esc(L(prev.bombMode === "hearts" ? "bombHearts" : "bombTeams")));
     if (prev.maxPlayers) bits.push(esc(L("maxPlayers")) + ": " + num(prev.maxPlayers));
     return shell(`<div class="layout"><div class="card center">
       ${gameMark(game)}
@@ -1094,7 +1222,7 @@ function renderConfig() {
       <p class="muted">${esc(L(spice))}${s.path === "partner" ? " · " + esc(ui.lang === "bn" ? "দুইজনই রাজি হলেই লেভেলটা চলবে। সন্দেহ হলে নিচেরটা নাও।" : "Only pick a level both of you agree on. When unsure, pick lower.") : ""}</p>`;
   }
   if (s.gameId === "wouldrather") {
-    const deckIds = ["sweet", "funny", "flirty", "tenBut", "redFlag"];
+    const deckIds = ["sweet", "funny", "flirty", "tenBut", "redFlag", "bdLife"];
     extra += `<div class="field"><label>${esc(L("deck"))}</label>
       ${seg("deck", deckIds.map((id) => [id, L(deckLabelKey(id))]), deckIds.includes(cfg.deck) ? cfg.deck : "sweet")}</div>
       <p class="muted">${esc(L("spiceMid"))}</p>`;
@@ -1105,7 +1233,7 @@ function renderConfig() {
     extra += `<div class="field"><label>${esc(L("timerDiscuss"))}</label>
       ${seg("discussSecs", secOpts([30, 60, 90, 120]), cfg.discussSecs || 90)}</div>`;
   }
-  if (["caption", "lie", "knowme", "deeptalk", "justone"].includes(s.gameId)) {
+  if (["caption", "lie", "knowme", "deeptalk", "justone", "secret"].includes(s.gameId)) {
     extra += `<div class="field"><label>${esc(L("timerAnswer"))}</label>
       ${seg("answerSecs", secOpts([0, 30, 60, 90]), cfg.answerSecs || 0)}</div>`;
   }
@@ -1118,9 +1246,57 @@ function renderConfig() {
       ${seg("bombFuse", [["calm", L("fuseCalm")], ["normal", L("fuseNormal")], ["fast", L("fuseFast")]], cfg.bombFuse || "normal")}</div>`;
   }
 
+  // depth options for this game, all off by default
+  const onOff = (name, label) => `<div class="field"><label>${esc(L(label))}</label>
+    ${seg(name, [["off", L("optOff")], ["on", L("optOn")]], cfg[name] || "off")}</div>`;
+  if (s.gameId === "faking") {
+    extra += `<div class="field"><label>${esc(L("impostors"))}</label>
+      ${seg("impostors", [[1, "1"], [2, "2"], [3, "3"]], cfg.impostors || 1)}</div>`
+      + onOff("closeWord", "closeWord") + onOff("mrWhite", "mrWhite") + onOff("hint", "hintOpt");
+  }
+  if (s.gameId === "maybe") extra += onOff("maybeDiff", "maybeDiff") + onOff("maybeSeries", "maybeSeries");
+  if (s.gameId === "secret") extra += onOff("secretSplit", "secretSplit") + onOff("secretReveal", "secretReveal");
+  if (s.gameId === "lie") {
+    extra += `<div class="field"><label>${esc(L("lieDeck"))}</label>
+      ${seg("lieDeck", [["classic", L("lieClassic")], ["aboutUs", L("lieAboutUs")]], cfg.lieDeck || "classic")}</div>`;
+  }
+  if (s.gameId === "twotruths") extra += onOff("storyReveal", "storyReveal");
+  if (s.gameId === "caption") extra += onOff("captionAudience", "captionAudience");
+  if (s.gameId === "mostlikely") extra += onOff("countdown", "countdownOpt");
+  if (s.gameId === "truthdare") extra += onOff("tdHere", "tdHere");
+  if (s.gameId === "bomb") {
+    extra += `<div class="field"><label>${esc(L("bombMode"))}</label>
+      ${seg("bombMode", [["classic", L("bombClassic")], ["hearts", L("bombHearts")], ["teams", L("bombTeams")]], cfg.bombMode || "classic")}</div>`;
+  }
+  if (s.gameId === "emoji") {
+    extra += `<div class="field"><label>${esc(L("emojiCat"))}</label>
+      ${seg("emojiCat", [["all", L("catAll")], ["food", L("catFood")], ["anime", L("catAnime")], ["bd", L("catBd")], ["film", L("catFilm")]], cfg.emojiCat || "all")}</div>`;
+  }
+  if (s.gameId === "justone") {
+    extra += `<div class="field"><label>${esc(L("justTarget"))}</label>
+      ${seg("justTarget", [[0, L("targetNone")], [3, "3"], [5, "5"], [8, "8"]], cfg.justTarget || 0)}</div>`;
+  }
+  if (s.gameId === "knowme") {
+    extra += `<div class="field"><label>${esc(L("knowStage"))}</label>
+      ${seg("knowStage", [["mix", L("stageMix")], ["new", L("stageNew")], ["dating", L("stageDating")], ["longterm", L("stageLongterm")]], cfg.knowStage || "mix")}</div>`;
+  }
+  if (s.gameId === "deeptalk") {
+    extra += `<div class="field"><label>${esc(L("deepDeck"))}</label>
+      ${seg("deepDeck", [["ladder", L("deepLadder")], ["light", L("deepLight")], ["deep", L("deepDeep")], ["us", L("deepUs")]], cfg.deepDeck || "ladder")}</div>`;
+  }
+  if (s.gameId === "wouldrather") extra += onOff("wyrPredict", "wyrPredict") + onOff("wyrDefend", "wyrDefend");
+  // answer clock for the games that never had one
+  if (["twotruths", "emoji", "mostlikely", "wouldrather", "whoami", "truthdare"].includes(s.gameId)) {
+    extra += `<div class="field"><label>${esc(L("timerAnswer"))}</label>
+      ${seg("answerSecs", secOpts([0, 30, 60, 90]), cfg.answerSecs || 0)}</div>`;
+  }
+  // deck size + unseen count, so the host sees what is left
+  const info = deckInfo(s, cfg);
+  extra += `<p class="muted">${esc(L("deckSize", { n: info.size, r: info.remaining }))}</p>`;
+
   // make it yours: presets first, then the tweaks that
   // actually fit this game. saved per game on this phone
-  const promptGames = ["caption", "mostlikely", "knowme", "deeptalk", "bomb", "forehead", "truthdare"];
+  const promptGames = CUSTOM_GAMES;
   let tweak = `<h3 style="margin:18px 0 4px">${esc(L("customize"))}</h3>
     <div class="field"><label>${esc(L("preset"))}</label>
       ${seg("preset", [["quick", L("presetQuick")], ["classic", L("presetClassic")], ["chaos", L("presetChaos")], ["custom", L("presetCustom")]], cfg.preset || "classic")}</div>
@@ -1142,7 +1318,35 @@ function renderConfig() {
       ${seg("useCustom", [["no", L("useBuiltIn")], ["yes", L("useCustom")]], cfg.useCustom || "no")}
       <textarea class="input" id="customPrompts" rows="4" maxlength="1200"
         placeholder="${esc(L("customPromptsHint"))}">${esc(cfg.customPrompts || "")}</textarea>
-      <p class="muted">${esc(L("customPromptsHint"))}</p></div>`;
+      <p class="muted">${esc(L("customPromptsHint"))} ${esc(L("customHintSplit"))}</p></div>`;
+  }
+  if (s.path !== "partner") {
+    tweak += `<div class="field"><label>${esc(L("comeback"))}</label>
+      ${seg("comeback", [["on", L("optOn")], ["off", L("optOff")]], cfg.comeback || "on")}
+      <p class="muted">${esc(L("comebackHint"))}</p></div>`;
+  }
+  if (promptGames.includes(s.gameId)) {
+    tweak += `<div class="field pack-box"><label>${esc(L("packTitle"))} ${helpBtn("pack")}</label>
+      <p class="muted">${esc(L("packShareHint"))}</p>
+      ${ui.form.packNote ? `<p class="tag solid">${esc(ui.form.packNote)}</p>` : ""}
+      <div class="btnrow" style="margin-top:8px">
+        <button type="button" class="btn paper" data-act="packShare">${esc(L("packShare"))}</button>
+      </div>
+      ${ui.packCode ? `<div class="center">
+        <button type="button" class="code-copy" data-act="packCopy" aria-label="${esc(L("copyCode"))}">
+          <span class="code-big">${esc(formatCode(ui.packCode))}</span>
+          <span class="code-copy-hint">${esc(L("copyCode"))}</span>
+        </button>
+        <p class="muted">${esc(L("packTell"))}</p>
+        ${ui.packDemo ? `<p class="error-box">${esc(L("packDemo"))}</p>` : ""}
+      </div>` : ""}
+      <div class="pack-load-row">
+        <input class="input code-input" id="packCodeConfig" inputmode="numeric" maxlength="7"
+          value="${esc(ui.form.packCodeConfig || "")}" placeholder="123 456" autocomplete="off"
+          aria-label="${esc(L("packCodeLabel"))}">
+        <button type="button" class="btn marigold" data-act="packLoadConfig">${esc(L("packLoad"))}</button>
+      </div>
+    </div>`;
   }
   if (s.gameId === "truthdare") tweak += `<p class="muted">${esc(L("skipFree"))}</p>`;
   return shell(`
@@ -1201,8 +1405,14 @@ function secretReminder(session) {
   if (session.device !== "separate") return "";
   const secret = mySecret(session, ui.myId);
   if (!secret) return "";
-  if (secret.mission) return secretBox("" + X(secret.mission));
-  if (secret.faker) return secretBox("" + esc(L("youAreFaker")));
+  if (secret.mission) return secretBox("" + X(secret.mission)
+    + (secret.when ? `<br><small>${esc(L(secret.when === "now" ? "missionNow" : "missionLater"))}</small>` : ""));
+  if (secret.mrWhite) return secretBox("" + esc(L("youAreMrWhite"))
+    + (secret.hint ? `<br><small>${X(secret.hint)}</small>` : ""));
+  if (secret.faker && secret.close && secret.text) return secretBox("" + X(secret.text)
+    + `<br><small>${esc(L("closeWordNote"))}</small>`);
+  if (secret.faker) return secretBox("" + esc(L("youAreFaker"))
+    + (secret.hint ? `<br><small>${X(secret.hint)}</small>` : ""));
   if (secret.text) return secretBox("✓ " + X(secret.text));
   return "";
 }
@@ -1210,10 +1420,13 @@ function secretReminder(session) {
 function roundHeader(session) {
   const game = gameById(session.gameId);
   const d = session.data || {};
-  const showClock = d.endsAt && ["input", "clues"].includes(d.phase);
+  const showClock = d.endsAt && ["input", "clues", "vote", "pick", "guess", "subjectInput", "card", "defend", "countdown", "revealCountdown"].includes(d.phase);
   const h = helpFor(session.gameId);
   const firstTime = h && !localStorage.getItem("pd_seen_" + session.gameId);
+  const cb = d.comeback && session.players.find((p) => p.id === d.comeback.pid);
   return `<div class="center">
+    ${cb ? `<div class="comeback-banner" role="status">🔥 ${esc(L("comebackBanner", { name: cb.name }))}
+      ${num(d.comeback.earned) > 0 ? `<small>${esc(L("comebackEarned", { n: num(d.comeback.earned) }))}</small>` : ""}</div>` : ""}
     <span class="badge">${X(game.name)}</span>${helpBtn(session.gameId)}
     ${firstTime ? `<p class="hint-line">${esc(ui.lang === "bn" ? h.hint.bn : h.hint.en)}</p>` : ""}
     <span class="badge">${esc(L("round"))} ${num(session.round)} ${esc(L("of"))} ${num(session.totalRounds)}</span>
@@ -1271,7 +1484,7 @@ function fmtClock(endsAt) {
 function syncClocks() {
   const s = ui.session;
   if (!s || s.phase !== "play" || !s.data || !s.data.endsAt) return;
-  if (!["play", "discuss", "input", "clues"].includes(s.data.phase)) return;
+  if (!["play", "discuss", "input", "clues", "vote", "pick", "guess", "subjectInput", "card", "defend", "countdown", "revealCountdown"].includes(s.data.phase)) return;
   const left = clockLeft(s.data.endsAt);
   for (const id of ["#gameTimer", "#discussTimer", "#answerTimer"]) {
     const el = $(id);
@@ -1288,14 +1501,20 @@ function resultHtml(session) {
   switch (session.gameId) {
     case "faking":
       return `<div class="prompt">${r.caught ? esc(L("caughtFaker")) : esc(L("fakerEscaped"))}${r.tied && !r.caught ? " · " + esc(L("tie")) : ""}</div>
-        <p class="center">${esc(L("fakerWas"))}: <b>${name(r.fakerId, r.fakerName)}</b><br>
+        <p class="center">${(r.fakerNames || []).length > 1
+          ? esc(L("fakersWere")) + ": <b>" + r.fakerNames.map((n) => esc(n)).join(" · ") + "</b>"
+          : esc(L("fakerWas")) + ": <b>" + name(r.fakerId, r.fakerName) + "</b>"}
+        ${r.mrWhiteId ? "<br>" + esc(L("mrWhiteWas")) + ": <b>" + name(r.mrWhiteId, r.mrWhiteName) + "</b>" : ""}
+        ${r.category ? "<br><span class='muted'>" + esc(L("categoryLabel")) + ": " + X(r.category) + "</span>" : ""}<br>
         ${esc(L("wordWas"))}: <b style="color:var(--marigold)">${X(r.item)}</b>
         ${r.lastGuessRight ? "<br>" + (ui.lang === "bn" ? "শেষ আন্দাজে ধরে ফেলেছে!" : "Last guess saved the faker!") : ""}</p>${bars(session, r.votes)}`;
     case "maybe": {
-      const label = { bothKnow: L("bothKnow"), oneFaking: L("oneFaking"), bothFaking: L("bothFaking") }[r.truth];
+      const label = { bothKnow: L("bothKnow"), oneFaking: L("oneFaking"), bothFaking: L("bothFaking"), diff: L("diffQuestions") }[r.truth];
       return `<div class="prompt">${esc(label)}</div>
         <p class="center">${esc(L("wordWas"))}: <b style="color:var(--marigold)">${X(r.word)}</b>
-        ${r.fakerId ? "<br>" + esc(L("fakerWas")) + ": <b>" + name(r.fakerId, r.fakerName) + "</b>" : ""}</p>`;
+        ${r.wordB ? " · <b style='color:var(--marigold)'>" + X(r.wordB) + "</b><br><span class='muted'>" + esc(L("diffQuestionsNote")) + "</span>" : ""}
+        ${r.fakerId ? "<br>" + esc(L("fakerWas")) + ": <b>" + name(r.fakerId, r.fakerName) + "</b>" : ""}
+        ${r.series ? "<br>" + esc(L("seriesScore")) + ": " + session.players.map((pl) => esc(pl.name) + " " + num(r.series[pl.id])).join(" · ") : ""}</p>`;
     }
     case "secret":
       return `<div class="prompt">${esc(L("results"))}</div>` + session.players.map((p) => {
@@ -1309,11 +1528,15 @@ function resultHtml(session) {
       return `<div class="prompt">${name(r.holderId, r.holderName)}: ${num(r.correctCount)} ${esc(L("correct"))}</div>`;
     case "bomb":
       return `<div class="prompt">${esc(L("exploded"))}</div>
-        <p class="center"><b>${name(r.loserId, r.loserName)}</b> ${esc(L("bombHolder"))}<br><span class="muted">${X(r.category)}</span></p>`;
+        <p class="center"><b>${name(r.loserId, r.loserName)}</b> ${esc(L("bombHolder"))}<br><span class="muted">${X(r.category)}</span>
+        ${r.winnerId ? "<br><b>" + name(r.winnerId) + "</b> ♥" : ""}
+        ${r.loserTeam ? "<br>" + esc(L("teamLabel")) + " " + esc(String(r.loserTeam).toUpperCase()) : ""}
+        ${r.hearts ? "<br>" + session.players.map((pl) => esc(pl.name) + " " + "♥".repeat(Math.max(0, num(r.hearts[pl.id], 3)))).join(" · ") : ""}</p>`;
     case "justone":
       return `<div class="prompt">${r.right ? esc(L("correct")) : esc(L("miss"))}</div>
         <p class="center">${esc(L("wordWas"))}: <b style="color:var(--marigold)">${X(r.word)}</b><br>
-        <span class="muted">${esc(L("yourGuess"))}: ${esc(r.guess || "")}</span></p>`;
+        <span class="muted">${esc(L("yourGuess"))}: ${esc(r.guess || "")}</span>
+        ${r.teamTarget ? "<br>" + esc(L("teamScore")) + ": " + num(r.teamScore) + " / " + num(r.teamTarget) : ""}</p>`;
     case "emoji":
       return `<div class="emoji-big">${esc((r.item && r.item.e) || "😀")}</div>
         <p class="center">${r.winnerId ? "<b>" + name(r.winnerId) + "</b> · " + esc(L("firstCorrect")) : esc(L("nobody"))}<br>
@@ -1321,7 +1544,7 @@ function resultHtml(session) {
     case "caption":
       return `<div class="prompt">${X(r.prompt)}${r.tied ? " · " + esc(L("tie")) : ""}</div>` + (r.options || []).map((o) =>
         `<div class="player-row ${(r.winnerIds || []).includes(o.id) ? "winner" : ""}" style="margin-bottom:8px"><span class="avatar">${playerAvatar(o.id)}</span>
-         <span class="name">${esc(o.text)}<span class="sub muted" style="display:block;font-size:13px">${name(o.id, o.name)}</span></span>
+         <span class="name">${o.hidden ? esc(L("hiddenCaption")) : esc(o.text)}<span class="sub muted" style="display:block;font-size:13px">${name(o.id, o.name)}${(r.crownIds || []).includes(o.id) ? " · 👑 " + esc(L("crownWinner")) : ""}</span></span>
          <span class="score">${num(tallyVotes(r.votes)[o.id])}</span></div>`).join("");
     case "lie":
       return `<div class="prompt">${X(r.prompt.q)}</div>
@@ -1340,7 +1563,8 @@ function resultHtml(session) {
         <p class="center" style="font-size:19px">${X(r.card)}</p>
         <p class="center">${r.done ? "✓ " + esc(L("done")) : esc(L("skip"))}</p>`;
     case "twotruths":
-      return `<div class="prompt">${name(r.subjectId, r.subjectName)}${r.tied ? " · " + esc(L("tie")) : ""}</div>` + (r.statements || []).map((s, i) =>
+      return `<div class="prompt">${name(r.subjectId, r.subjectName)}${r.tied ? " · " + esc(L("tie")) : ""}</div>
+        ${r.story ? `<p class="center muted">${esc(r.story)}</p>` : ""}` + (r.statements || []).map((s, i) =>
         `<div class="player-row" style="margin-bottom:8px"><span class="avatar">${i === r.lieIndex ? "✕" : "✓"}</span>
          <span class="name">${esc(s)}</span>
          <span class="score">${num(Object.values(r.votes || {}).filter((v) => v === i).length)}</span></div>`).join("");
@@ -1373,6 +1597,7 @@ function resultHtml(session) {
             <span class="split-bar"><span style="width:${split.bPct}%"></span></span></div>
         </div>
         <p class="center muted">${session.players.map((p) => esc(p.name) + ": " + String(picks[p.id] || "").toUpperCase()).join(" · ")}
+        ${r.predicts && Object.keys(r.predicts).length ? "<br>" + esc(L("wyrPredict")) + ": " + session.players.map((pl) => esc(pl.name) + " → " + String(r.predicts[pl.id] || "—").toUpperCase()).join(" · ") : ""}
         <br>${esc(L("streak"))}: ${num(session.streak)} · ${esc(L("compatibility"))}: ${compatibility(session.compat.matches, session.compat.total)}%</p>`;
     }
     case "whoami":
@@ -1421,14 +1646,21 @@ function renderGameBody(session) {
         if (!secret || (secret.faker === false && !secret.text)) {
           return `<div class="card">${roundHeader(session)}${waitingBlock(session, d.ready)}</div>`;
         }
-        const html = secret.faker
-          ? (session.gameId === "faking" && d.mode === "number"
-              ? `${X(secret.text)}<br><small>${esc(L("youAreFaker"))}</small>`
-              : `${esc(L("youAreFaker"))}`)
-          : `✓ ${X(secret.text)}<br><small>${esc(L("youKnow"))}</small>`;
+        const html = secret.mrWhite
+          ? `${esc(L("youAreMrWhite"))}${secret.hint ? `<br><small>${X(secret.hint)}</small>` : ""}`
+          : secret.faker && secret.close && secret.text
+            ? `${X(secret.text)}<br><small>${esc(L("closeWordNote"))}</small>`
+            : secret.faker
+              ? (session.gameId === "faking" && d.mode === "number"
+                  ? `${X(secret.text)}<br><small>${esc(L("youAreFaker"))}</small>`
+                  : `${esc(L("youAreFaker"))}${secret.hint ? `<br><small>${X(secret.hint)}</small>` : ""}`)
+              : `✓ ${X(secret.text)}<br><small>${esc(L("youKnow"))}</small>`;
+        const orderLine = (d.speakingOrder || []).length
+          ? `<p class="center muted">${esc(L("speakingOrder"))}: ${d.speakingOrder.map((id) => esc(playerName(id))).join(" → ")}</p>` : "";
         return `<div class="card">${roundHeader(session)}
+          ${d.category ? `<p class="center"><span class="badge gold">${esc(L("categoryLabel"))}: ${X(d.category)}</span></p>` : ""}
           <p class="center muted">${playerAvatar(actor)} ${esc(playerName(actor))}</p>
-          ${secretBox(html)}
+          ${secretBox(html)}${orderLine}
           <div class="btnrow"><button class="btn block" data-act="ready">${esc(L("ready"))}</button></div>
           ${lockedList(session, d.ready)}</div>`;
       }
@@ -1445,7 +1677,9 @@ function renderGameBody(session) {
       if (d.phase === "discuss") {
         const canMove = session.device === "one" || ui.isHost;
         return `<div class="card center">${roundHeader(session)}
+          ${d.category ? `<p><span class="badge gold">${esc(L("categoryLabel"))}: ${X(d.category)}</span></p>` : ""}
           <div class="prompt">${esc(L("discuss"))}</div>
+          ${(d.speakingOrder || []).length ? `<p class="muted">${esc(L("speakingOrder"))}: ${d.speakingOrder.map((id) => esc(playerName(id))).join(" → ")}</p>` : ""}
           <div class="timer" id="discussTimer">${fmtClock(d.endsAt)}</div>
           ${secretReminder(session)}
           ${lockedList(session, Object.fromEntries(session.players.map((p) => [p.id, 1])))}
@@ -1472,7 +1706,7 @@ function renderGameBody(session) {
           </div>${lockedList(session, d.votes)}</div>`;
       }
       if (d.phase === "lastGuess") {
-        const amFaker = session.device === "one" || !!(mySecret(session, ui.myId) || {}).faker;
+        const amFaker = session.device === "one" || ui.myId === (d.guesserId || d.fakerId) || !!(mySecret(session, ui.myId) || {}).faker;
         if (!amFaker) return `<div class="card center">${roundHeader(session)}<div class="prompt">${esc(L("caughtFaker"))}</div><p class="muted">${esc(L("waitingOthers"))}</p></div>`;
         return `<div class="card">${roundHeader(session)}
           <div class="prompt">${esc(L("lastGuess"))}</div>
@@ -1491,10 +1725,15 @@ function renderGameBody(session) {
         }
         return `<div class="card">${roundHeader(session)}
           <p class="center muted">${playerAvatar(actor)} ${esc(playerName(actor))}</p>
-          ${secretBox("" + X(secret.mission))}
+          ${secretBox("" + X(secret.mission) + (secret.when ? `<br><small>${esc(L(secret.when === "now" ? "missionNow" : "missionLater"))}</small>` : ""))}
           <p class="center muted">${esc(L("secretMissionHelp"))}</p>
           <div class="btnrow"><button class="btn block" data-act="ready">${esc(L("ready"))}</button></div>
           ${lockedList(session, d.ready)}</div>`;
+      }
+      if (d.phase === "revealCountdown") {
+        return `<div class="card center">${roundHeader(session)}
+          <div class="prompt">${esc(L("revealIn"))}</div>
+          <div class="timer" id="gameTimer">${fmtClock(d.endsAt)}</div></div>`;
       }
       const claims = d.claims || {};
       const canEnd = session.device === "one" || ui.isHost;
@@ -1536,7 +1775,9 @@ function renderGameBody(session) {
         <div class="btnrow">
           <button class="btn marigold" data-act="foreCorrect">✓ ${esc(L("correct"))}</button>
           <button class="btn ghost" data-act="forePass" ${d.passesLeft === 0 ? "disabled" : ""}>${esc(L("pass"))}</button>
-        </div>` : ""}
+        </div>
+        <div class="btnrow"><button class="btn ghost block" data-act="tiltPlay">${esc(L(ui.tiltOn ? "tiltOn" : "tiltPlay"))}</button></div>
+        <p class="muted">${esc(L("tiltNote"))}</p>` : ""}
       </div>`;
     }
     case "bomb": {
@@ -1547,6 +1788,8 @@ function renderGameBody(session) {
         <div class="prompt">${X(d.category)}</div>
         <p style="font-size:20px"><b>${avatarHtml(holder.avatar || "", "av-inline")} ${esc(holder.name || "")}</b> ${esc(L("bombHolder"))}</p>
         <p class="muted">${esc(L("bombHelp"))}</p>
+        ${d.hearts ? `<p>${session.players.map((pl) => `${esc(pl.name)} ${"♥".repeat(Math.max(0, num(d.hearts[pl.id], 3)))}`).join(" · ")}</p>` : ""}
+        ${d.teams ? `<p>${session.players.map((pl) => `${esc(pl.name)} · ${esc(L("teamLabel"))} ${String(d.teams[pl.id] || "").toUpperCase()}`).join("<br>")}</p>` : ""}
         ${iHold ? `<button class="btn block" data-act="passBomb">${esc(L("passBomb"))}</button>` : `<p class="muted">${esc(L("waitingTurn"))}</p>`}
       </div>`;
     }
@@ -1558,6 +1801,7 @@ function renderGameBody(session) {
         if (submitted(d.submissions)) return `<div class="card">${roundHeader(session)}${waitingBlock(session, d.submissions, d.guesserId)}</div>`;
         const word = session.device === "one" || ui.isHost ? d.word : (mySecret(session, ui.myId) || {}).word;
         return `<div class="card">${roundHeader(session)}
+          ${d.teamTarget ? `<p class="center"><span class="badge gold">${esc(L("teamScore"))}: ${num(d.teamScore)} / ${num(d.teamTarget)}</span></p>` : ""}
           <p class="center muted">${esc(L("guesserIs"))}: <b>${esc(playerName(d.guesserId))}</b></p>
           <div class="prompt">${word ? X(word) : "…"}</div>
           ${inputBlock("clueInput", L("clueOneWord"), L("typeHere"), L("submitClue"), "sendClue")}
@@ -1597,18 +1841,40 @@ function renderGameBody(session) {
           ${lockedList(session, d.submissions)}</div>`;
       }
       if (d.phase === "vote") {
-        if (submitted(d.votes)) return `<div class="card">${roundHeader(session)}${waitingBlock(session, d.votes)}</div>`;
         const ownIndex = (mySecret(session, actor) || {}).optionIndex;
+        if (submitted(d.votes)) {
+          // crown vote stays open after the main vote is in
+          const canCrown = session.gameId === "caption" && (d.config || {}).captionAudience === "on"
+            && !(d.crownVotes || {})[actor];
+          if (!canCrown) return `<div class="card">${roundHeader(session)}${waitingBlock(session, d.votes)}</div>`;
+          return `<div class="card">${roundHeader(session)}
+            <div class="prompt">${X(d.prompt.q || d.prompt)}</div>
+            <p class="center muted">👑 ${esc(L("crownVote"))}</p>
+            <div class="options">${(d.options || []).map((o, i) => o.hidden || i === ownIndex ? ""
+              : `<button class="option" data-act="crownVote" data-v="${i}">${typeof o.text === "string" ? esc(o.text) : X(o.text)}</button>`).join("")}</div>
+            ${waitingBlock(session, d.votes)}</div>`;
+        }
         return `<div class="card">${roundHeader(session)}
           <div class="prompt">${X(d.prompt.q || d.prompt)}</div>
           <p class="center muted">${esc(L(session.gameId === "lie" ? "voteReal" : "voteFunniest"))}</p>
-          <div class="options">${(d.options || []).map((o, i) =>
-            `<button class="option" data-act="voteOption" data-v="${i}" ${i === ownIndex ? "disabled style='opacity:.45'" : ""}>${typeof o.text === "string" ? esc(o.text) : X(o.text)}</button>`).join("")}</div>
+          <div class="options">${(d.options || []).map((o, i) => o.hidden
+            ? `<button class="option" disabled style="opacity:.45">${esc(L("hiddenCaption"))}</button>`
+            : `<button class="option" data-act="voteOption" data-v="${i}" ${i === ownIndex ? "disabled style='opacity:.45'" : ""}>${typeof o.text === "string" ? esc(o.text) : X(o.text)}</button>
+               ${session.gameId === "caption" && (d.config || {}).captionAudience === "on" && i !== ownIndex
+                 ? `<button class="btn ghost" data-act="crownVote" data-v="${i}">👑 ${esc(L("crownVote"))}</button>` : ""}
+               ${session.gameId === "caption" && (session.device === "one" || ui.isHost)
+                 ? `<button class="btn ghost" data-act="hideCaption" data-v="${i}">${esc(L("hideCaption"))}</button>` : ""}`).join("")}</div>
           ${lockedList(session, d.votes)}</div>`;
       }
       break;
     }
     case "mostlikely": {
+      if (d.phase === "countdown") {
+        return `<div class="card center">${roundHeader(session)}
+          <div class="prompt">${X(d.prompt)}</div>
+          <p class="muted">${esc(L("countdownGo"))}</p>
+          <div class="timer" id="gameTimer">${fmtClock(d.endsAt)}</div></div>`;
+      }
       if (d.phase === "hostPick") {
         return `<div class="card">${roundHeader(session)}
           <div class="prompt">${X(d.prompt)}</div>
@@ -1680,6 +1946,7 @@ function renderGameBody(session) {
         return `<div class="card">${roundHeader(session)}
           <div class="prompt">${esc(playerName(d.subjectId))}</div>
           <p class="center muted">${esc(L("twoTruthsHelp"))}</p>
+          ${d.starter ? `<p class="center"><span class="badge gold">${esc(L("starterLabel"))}: ${X(d.starter)}</span></p>` : ""}
           ${[0, 1, 2].map((i) => `
             <div class="field"><label>${esc(L("statement"))} ${i + 1}</label>
               <input class="input" id="stmt${i}" maxlength="120" value="${esc(ui.form["stmt" + i] || "")}">
@@ -1696,15 +1963,29 @@ function renderGameBody(session) {
         return `<div class="card">${roundHeader(session)}
           <div class="prompt">${esc(L("voteLie"))}</div>
           <p class="center muted">${esc(L("subjectIs"))} ${esc(playerName(d.subjectId))}</p>
+          <div class="field"><label>${esc(L("confidenceBet"))}</label>
+            <div class="seg">${[[0, L("betNone")], [25, "25"], [50, "50"]].map(([v, label]) =>
+              `<button type="button" class="${num(ui.form.bet) === v ? "sel" : ""}" data-act="betPick" data-v="${v}">${esc(label)}</button>`).join("")}</div>
+            <p class="muted">${esc(L("betNote"))}</p></div>
           <div class="options">${(d.statements || []).map((s, i) =>
             `<button class="option" data-act="voteStatement" data-v="${i}">${esc(s)}</button>`).join("")}</div>
           ${lockedList(session, d.votes, d.subjectId)}</div>`;
+      }
+      if (d.phase === "story") {
+        const mine = session.device === "one" || ui.myId === d.subjectId;
+        return `<div class="card">${roundHeader(session)}
+          <div class="prompt">${esc(L("storyPrompt"))}</div>
+          <p class="center muted">${esc(playerName(d.subjectId))}</p>
+          ${mine ? inputBlock("storyInput", L("storyPrompt"), L("typeHere"), L("storySend"), "storySend", true)
+            : `<p class="center muted">${esc(L("waitingTurn"))}</p>`}
+        </div>`;
       }
       break;
     }
     case "knowme": {
       if (submitted(d.submissions)) return `<div class="card">${roundHeader(session)}<div class="prompt">${X(d.prompt)}</div><p class="center muted">${esc(L("answerLocked"))}</p>${lockedList(session, d.submissions)}</div>`;
       return `<div class="card">${roundHeader(session)}
+        ${d.knowStage && d.knowStage !== "mix" ? `<p class="center"><span class="badge gold">${esc(L("stage" + d.knowStage[0].toUpperCase() + d.knowStage.slice(1)))}</span></p>` : ""}
         <div class="prompt">${X(d.prompt)}</div>
         <p class="center muted">${playerAvatar(actor)} ${esc(playerName(actor))} · ${esc(L("knowMeHelp"))}</p>
         <div class="field"><label>${esc(L("yourAnswer"))}</label>
@@ -1718,13 +1999,45 @@ function renderGameBody(session) {
       if (submitted(d.submissions)) return `<div class="card">${roundHeader(session)}<div class="prompt">${X(d.prompt)}</div><p class="center muted">${esc(L("answerLocked"))}</p>${lockedList(session, d.submissions)}</div>`;
       return `<div class="card">${roundHeader(session)}
         ${d.daily ? `<p class="center"><span class="badge gold">${esc(L("dailyQuestion"))}</span></p>` : ""}
+        ${d.level ? `<p class="center"><span class="badge">${esc(L("levelLabel"))}: ${esc(L(d.level === "us" ? "deepUs" : d.level === "deep" ? "deepDeep" : "deepLight"))}</span></p>` : ""}
         <div class="prompt">${X(d.prompt)}</div>
         <p class="center muted">${playerAvatar(actor)} ${esc(playerName(actor))} · ${esc(L("deepHelp"))}</p>
         ${inputBlock("deepInput", L("yourAnswer"), L("typeHere"), L("locked"), "submitDeep", true)}
         ${lockedList(session, d.submissions)}</div>`;
     }
     case "wouldrather": {
-      if (submitted(d.submissions)) return `<div class="card">${roundHeader(session)}<div class="prompt">${esc(L("ratherPrompt"))}</div><p class="center muted">${esc(L("answerLocked"))}</p>${waitingBlock(session, d.submissions)}</div>`;
+      if (submitted(d.submissions) && d.phase === "pick") return `<div class="card">${roundHeader(session)}<div class="prompt">${esc(L("ratherPrompt"))}</div><p class="center muted">${esc(L("answerLocked"))}</p>${waitingBlock(session, d.submissions)}</div>`;
+      if (d.phase === "defend") {
+        return `<div class="card center">${roundHeader(session)}
+          <div class="prompt">${esc(L("defendPrompt"))}</div>
+          <div class="options">
+            <div class="option">A · ${X(d.prompt.a)}</div>
+            <div class="option">B · ${X(d.prompt.b)}</div>
+          </div>
+          <div class="timer" id="gameTimer">${fmtClock(d.endsAt)}</div>
+          ${session.device === "one" || ui.isHost
+            ? `<button class="btn block" data-act="defendDone">${esc(L("results"))} →</button>` : ""}
+        </div>`;
+      }
+      const predictOn = (d.config || {}).wyrPredict === "on";
+      if (predictOn && !ui.form.wyrPick) {
+        return `<div class="card">${roundHeader(session)}
+          <p class="center muted">${playerAvatar(actor)} ${esc(playerName(actor))} · ${esc(L("ratherHelp"))}</p>
+          <div class="prompt" style="padding-bottom:4px">${esc(L("ratherPrompt"))}</div>
+          <div class="options" style="margin-top:6px">
+            <button class="option" data-act="ratherStage" data-v="a">A · ${X(d.prompt.a)}</button>
+            <button class="option" data-act="ratherStage" data-v="b">B · ${X(d.prompt.b)}</button>
+          </div>${lockedList(session, d.submissions)}</div>`;
+      }
+      if (predictOn) {
+        return `<div class="card">${roundHeader(session)}
+          <p class="center muted">${playerAvatar(actor)} ${esc(playerName(actor))}</p>
+          <div class="prompt" style="padding-bottom:4px">${esc(L("predictLabel"))}</div>
+          <div class="options" style="margin-top:6px">
+            <button class="option" data-act="ratherPick" data-v="a">A · ${X(d.prompt.a)}</button>
+            <button class="option" data-act="ratherPick" data-v="b">B · ${X(d.prompt.b)}</button>
+          </div>${lockedList(session, d.submissions)}</div>`;
+      }
       return `<div class="card">${roundHeader(session)}
         <p class="center muted">${playerAvatar(actor)} ${esc(playerName(actor))} · ${esc(L("ratherHelp"))}</p>
         <div class="prompt" style="padding-bottom:4px">${esc(L("ratherPrompt"))}</div>
@@ -1751,6 +2064,10 @@ function renderGameBody(session) {
           ${(d.questions || []).map((q) => `<div class="feed-item"><span>❓</span><span>${esc(q.text)} ${q.answer ? "— <b>" + esc(q.answer === "yes" ? L("yes") : L("no")) + "</b>" : ""}</span></div>`).join("")}
         </div>
         ${iAmTurn ? `
+          <div class="locked-list" style="justify-content:flex-start;margin-bottom:10px">
+            ${["chipAlive", "chipAnimal", "chipFamous", "chipBd", "chipAnime", "chipFood", "chipPlace", "chipOld"].map((k) =>
+              `<button class="tag" data-act="chipAsk" data-v="${k}">${esc(L(k))}</button>`).join("")}
+          </div>
           ${inputBlock("questionInput", L("askQuestion"), L("typeHere"), L("submit"), "askQuestion")}
           <h3>${esc(L("guessCard"))}</h3>
           <div class="board">${(d.board || []).map((c) => `
@@ -1804,6 +2121,15 @@ function renderResults() {
     ? `<div class="compat-big">${compatibility(s.compat.matches, s.compat.total)}%</div>
        <p class="center muted">${esc(L("compatibility"))}</p>` : "";
   const votes = Object.values(s.againVotes || {});
+  const daily = solo.dailyStatus();
+  let funnelDismissed = false;
+  try { funnelDismissed = localStorage.getItem("pd_daily_funnel_dismiss") === daily.date; } catch {}
+  const dailyFunnel = !daily.allDone && !funnelDismissed ? `
+    <div class="daily-funnel">
+      <span>${esc(L("dailyFunnel", { n: ui.lang === "bn" ? daily.count.toLocaleString("bn-BD") : daily.count }))}</span>
+      <button class="btn marigold" data-act="goSoloFromResults">${esc(L("dailyFunnelBtn"))}</button>
+      <button class="btn ghost" data-act="dismissDailyFunnel" aria-label="${esc(L("dailyFunnelDismiss"))}">✕</button>
+    </div>` : "";
   const againCount = votes.filter((v) => v === "again").length;
   const changeCount = votes.filter((v) => v === "change").length;
   const myVote = (s.againVotes || {})[ui.myId];
@@ -1844,6 +2170,7 @@ function renderResults() {
           <button class="btn ghost" data-act="leave">${esc(L("home"))}</button>
         </div>
         ${changeList}
+        ${dailyFunnel}
         ${hostBar(s)}
       </div>
       ${sideColumn(s)}
@@ -1872,6 +2199,7 @@ function render() {
   else if (ui.screen === "oneSetup") html = renderOneSetup();
   else if (ui.screen === "create") html = renderCreate();
   else if (ui.screen === "join") html = renderJoin();
+  else if (ui.screen === "pair") html = renderPair();
   else if (ui.screen === "solo") html = shell(solo.renderShelf());
   else if (ui.screen === "soloGame") html = shell(solo.renderGame(ui.soloId));
   else html = renderHome();
@@ -1950,8 +2278,100 @@ function floatNewReactions() {
   }
 }
 
+// the chat button floats over the page, so when the
+// footer (star button) scrolls into view it lifts above
+// it instead of covering it. same for a sticky cta row
+function positionChatFab() {
+  const fab = document.querySelector(".chat-fab");
+  if (!fab) return;
+  let bottom = 16;
+  // lift above the footer and above the sticky action
+  // row, whichever is in the bottom zone right now
+  const obstacles = [document.querySelector(".footer"),
+    ...document.querySelectorAll(".wrap .btnrow.sticky-actions, .wrap .btn")];
+  for (const el of obstacles) {
+    if (!el) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.top < window.innerHeight && rect.bottom > window.innerHeight - 300) {
+      // only buttons the fab would actually sit on
+      const fabWidth = 150;
+      if (rect.right > window.innerWidth - fabWidth) {
+        bottom = Math.max(bottom, window.innerHeight - rect.top + 12);
+      }
+    }
+  bottom = Math.min(bottom, Math.round(window.innerHeight * 0.58));
+  }
+  fab.style.bottom = `calc(${Math.round(bottom)}px + env(safe-area-inset-bottom))`;
+}
+// swipe the sheet down to close it, thumb style
+function bindChatSwipe() {
+  const panel = document.querySelector(".chat-panel");
+  if (!panel || panel.dataset.swipeBound) return;
+  panel.dataset.swipeBound = "1";
+  let startY = null;
+  panel.addEventListener("pointerdown", (e) => {
+    // only from the grab zone, never while typing/scrolling msgs
+    if (e.target.closest(".chat-msgs, .chat-compose, button, input")) return;
+    startY = e.clientY;
+  });
+  panel.addEventListener("pointermove", (e) => {
+    if (startY === null) return;
+    const dy = e.clientY - startY;
+    if (dy > 0) panel.style.transform = `translateY(${dy}px)`;
+  });
+  const end = (e) => {
+    if (startY === null) return;
+    const dy = e.clientY - startY;
+    startY = null;
+    panel.style.transform = "";
+    if (dy > 90) {
+      const close = panel.querySelector('[data-act="chatClose"]');
+      if (close) close.click();
+    }
+  };
+  panel.addEventListener("pointerup", end);
+  panel.addEventListener("pointercancel", end);
+}
+let fabWired = false;
+function wireChatFab() {
+  if (fabWired) return;
+  fabWired = true;
+  let ticking = false;
+  const queue = () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => { ticking = false; positionChatFab(); });
+  };
+  window.addEventListener("scroll", queue, { passive: true });
+  window.addEventListener("resize", queue);
+  if (window.visualViewport) {
+    // keyboard open: chat sheet shrinks to the visible
+    // area instead of hiding the compose box under keys
+    const syncVv = () => {
+      document.documentElement.style.setProperty("--vvh", window.visualViewport.height + "px");
+      queue();
+    };
+    window.visualViewport.addEventListener("resize", syncVv);
+    syncVv();
+  }
+}
+
 function afterRender() {
   syncClocks();
+  wireChatFab();
+  // one sticky action row only: the first row with a
+  // primary button. leave/new-game rows stay in flow,
+  // two sticky rows would stack on top of each other
+  const rows = [...document.querySelectorAll(".wrap .btnrow, .wrap .solo-btnrow")];
+  rows.forEach((r) => r.classList.remove("sticky-actions"));
+  const primaryRow = rows.find((r) => r.querySelector(".btn:not(.ghost), .solo-btn:not(.solo-btn-ghost)"));
+  if (primaryRow && (ui.session || ui.screen === "soloGame") &&
+      !primaryRow.closest(".modal, .chat-panel, .solo-result, .solo-overlay")) {
+    primaryRow.classList.add("sticky-actions");
+  }
+  positionChatFab();
+  setTimeout(positionChatFab, 320);
+  bindChatSwipe();
   if (ui.screen === "soloGame" && ui.soloId) solo.mount(ui.soloId);
   bindCrop();
   floatNewReactions();
@@ -2370,6 +2790,7 @@ function maybeCueReveal(state) {
   if (key === lastRevealKey) return;
   lastRevealKey = key;
   if (s.data.phase === "roundEnd") cue("reveal");
+  if (s.data.phase === "choose" && s.gameId === "truthdare") cue("land");
   if (s.phase === "results") cue("win");
 }
 
@@ -2557,6 +2978,585 @@ async function shareResults() {
   }
 }
 
+// ---- async couples: daily question, no same-time room ----
+// answers live in a private doc only the owner can read.
+// the public pair doc only says who locked, plus a hash
+// of the locked answer. when both are done, each phone
+// publishes its own reveal and the hash proves it was not
+// changed after seeing the partner's. if live rules are
+// not pasted yet, everything falls back to a labelled
+// demo pair on this phone only
+const PAIR_POOL = (() => {
+  const seen = new Set();
+  const pool = [];
+  const add = (list) => {
+    for (const item of list || []) {
+      if (item && item.en && !seen.has(item.en)) { seen.add(item.en); pool.push(item); }
+    }
+  };
+  add(CONTENT.knowMe);
+  add(CONTENT.deepTalkDecks.light);
+  add(CONTENT.knowMeDecks.dating);
+  add(CONTENT.deepTalkDecks.us);
+  add(CONTENT.knowMeDecks.longterm);
+  add(CONTENT.deepTalkDecks.deep);
+  return pool;
+})();
+
+function pairQuestion(doc) {
+  if (!doc) return null;
+  return PAIR_POOL[doc.qid % PAIR_POOL.length] || PAIR_POOL[0];
+}
+function pairTransport() {
+  return ui.pair && ui.pair.demo ? demoTransport : transport;
+}
+function savePairLocal() {
+  try {
+    if (ui.pair) localStorage.setItem("pd_pair", JSON.stringify(ui.pair));
+    else localStorage.removeItem("pd_pair");
+  } catch {}
+}
+function loadPairLocal() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("pd_pair") || "null");
+    if (saved && /^\d{6}$/.test(saved.code || "") && (saved.side === "a" || saved.side === "b")) {
+      ui.pair = { code: saved.code, side: saved.side, name: cleanName(saved.name), demo: !!saved.demo };
+    }
+  } catch {}
+}
+loadPairLocal();
+
+function pairSides(doc) {
+  const mine = ui.pair && ui.pair.side === "b" ? "b" : "a";
+  const theirs = mine === "a" ? "b" : "a";
+  return {
+    mine, theirs,
+    myName: doc ? doc[mine + "Name"] : "",
+    theirName: doc ? doc[theirs + "Name"] : "",
+    myDone: doc ? doc[mine + "Done"] : false,
+    theirDone: doc ? doc[theirs + "Done"] : false,
+    myReveal: doc ? cleanReveal(doc[mine + "Reveal"]) : null,
+    theirReveal: doc ? cleanReveal(doc[theirs + "Reveal"]) : null,
+    theirHash: doc ? doc[theirs + "Hash"] : "",
+  };
+}
+
+function pairStatus(doc) {
+  if (!ui.pair) return "none";
+  if (ui.pairEnded) return "ended";
+  if (!doc) return "loading";
+  if (!doc.bUid) return "waitingJoin";
+  const s = pairSides(doc);
+  if (s.myReveal && s.theirReveal) return "revealed";
+  if (s.myDone && s.theirDone) return "revealPending";
+  if (s.myDone) return "waitingPartner";
+  if (s.theirDone) return "partnerDone";
+  return "needsAnswer";
+}
+
+function pairAnswerKey() {
+  return "pd_pair_answer_" + ui.pair.code + "_" + ui.pair.side;
+}
+function loadPairAnswer(day) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(pairAnswerKey()) || "null");
+    if (saved && saved.day === day && saved.answer) return saved;
+  } catch {}
+  return null;
+}
+
+let pairRefreshing = false;
+let pairRevealCued = "";
+async function refreshPair() {
+  if (!ui.pair || pairRefreshing) return;
+  pairRefreshing = true;
+  try {
+    const got = await pairTransport().pairGet(ui.pair.code);
+    if (!got.ok || !got.doc) {
+      // gone or expired: the rules hide expired pairs too,
+      // so both read the same here
+      if (got.status === 404 || got.status === 403) ui.pairEnded = true;
+      return;
+    }
+    let doc = cleanPairDoc(got.doc);
+    if (!doc) { ui.pairEnded = true; return; }
+    if (doc.expiresAt && doc.expiresAt < Date.now()) { ui.pairEnded = true; ui.pairDoc = doc; return; }
+    ui.pairEnded = false;
+    const today = dayKey();
+    const s = pairSides(doc);
+    const pendingReveal = s.myDone && s.theirDone && !(s.myReveal && s.theirReveal);
+    // a new day opens a fresh question, but never wipes a
+    // reveal that both already earned
+    if (doc.day < today && !pendingReveal) {
+      const fields = {
+        day: today, qid: pairQuestionIndex(today, PAIR_POOL.length),
+        aDone: false, bDone: false, aHash: "", bHash: "",
+        aReveal: "", bReveal: "", updatedAt: Date.now(),
+        expiresAt: Date.now() + 90 * 24 * 60 * 60 * 1000,
+      };
+      const res = await pairTransport().pairUpdate(ui.pair.code, fields);
+      if (res.ok) doc = { ...doc, ...fields };
+    }
+    ui.pairDoc = doc;
+    // both done: publish my own reveal. the second phone
+    // to publish also settles the streak for the day
+    const now = pairSides(doc);
+    if (now.myDone && now.theirDone && !now.myReveal) {
+      let mine = loadPairAnswer(doc.day);
+      if (!mine) {
+        const priv = await pairTransport().pairPrivateGet(ui.pair.code, ui.pair.side);
+        if (priv.ok && priv.doc && priv.doc.answerJson) {
+          try {
+            const parsed = JSON.parse(priv.doc.answerJson);
+            if (parsed.day === doc.day && parsed.answer) mine = parsed;
+          } catch {}
+        }
+      }
+      if (mine) {
+        const fields = {
+          [now.mine + "Reveal"]: JSON.stringify({
+            answer: mine.answer, guess: mine.guess || "", salt: mine.salt || "",
+          }),
+          updatedAt: Date.now(),
+          expiresAt: Date.now() + 90 * 24 * 60 * 60 * 1000,
+        };
+        if (now.theirReveal && doc.lastDay !== doc.day) {
+          fields.streak = pairStreakNext(doc.streak, doc.lastDay, doc.day);
+          fields.lastDay = doc.day;
+        }
+        const res = await pairTransport().pairUpdate(ui.pair.code, fields);
+        if (res.ok) {
+          ui.pairDoc = { ...doc, ...fields };
+          doc = ui.pairDoc;
+        }
+      }
+    }
+    // both revealed but the streak was never settled
+    // (both phones published at the same moment): settle now
+    const settled = pairSides(doc);
+    if (settled.myReveal && settled.theirReveal && doc.lastDay !== doc.day) {
+      const fields = {
+        streak: pairStreakNext(doc.streak, doc.lastDay, doc.day),
+        lastDay: doc.day, updatedAt: Date.now(),
+        expiresAt: Date.now() + 90 * 24 * 60 * 60 * 1000,
+      };
+      const res = await pairTransport().pairUpdate(ui.pair.code, fields);
+      if (res.ok) { ui.pairDoc = { ...doc, ...fields }; doc = ui.pairDoc; }
+    }
+    // check the partner reveal against its lock hash
+    const after = pairSides(doc);
+    if (after.theirReveal && after.theirHash) {
+      ui.pairVerified = await verifyReveal(doc.day, after.theirReveal, after.theirHash);
+    } else ui.pairVerified = null;
+    const status = pairStatus(doc);
+    const cueKey = ui.pair.code + "-" + doc.day;
+    if (status === "revealed" && pairRevealCued !== cueKey) {
+      pairRevealCued = cueKey;
+      if (ui.screen === "pair") { cue("reveal"); buzz([50, 40, 80]); }
+    }
+  } catch {} finally {
+    pairRefreshing = false;
+    if (!ui.session && (ui.screen === "pair" || ui.screen === "home" || ui.screen === "shelf")) render();
+  }
+}
+
+function freshPairDoc(name, uid) {
+  const today = dayKey();
+  return {
+    aUid: uid, bUid: "", aName: name, bName: "",
+    day: today, qid: pairQuestionIndex(today, PAIR_POOL.length),
+    aDone: false, bDone: false, aHash: "", bHash: "",
+    aReveal: "", bReveal: "", streak: 0, lastDay: "",
+    createdAt: Date.now(), updatedAt: Date.now(),
+    expiresAt: Date.now() + 90 * 24 * 60 * 60 * 1000,
+  };
+}
+
+async function createPair() {
+  const name = cleanName($("#pairName")?.value || ui.form.pairName || "");
+  if (!name) { ui.pairError = L("nameFirst"); render(); return; }
+  ui.pairBusy = "create"; ui.pairError = ""; render();
+  const uid = IS_LIVE ? await transport.myUid() : "";
+  if (IS_LIVE && uid) {
+    for (let i = 0; i < 5; i++) {
+      const code = makeRoomCode();
+      const res = await transport.pairCreate(code, freshPairDoc(name, uid));
+      if (res.ok) {
+        ui.pair = { code, side: "a", name, demo: false };
+        ui.pairEnded = false; savePairLocal();
+        ui.pairBusy = ""; cue("join"); await refreshPair(); render();
+        return;
+      }
+      // 403 means the new rules are not pasted yet, not a
+      // collision. fall through to the labelled demo pair
+      if (res.status === 403 || res.status === 0) break;
+    }
+  }
+  for (let i = 0; i < 5; i++) {
+    const code = makeRoomCode();
+    const res = await demoTransport.pairCreate(code, freshPairDoc(name, "demo-a"));
+    if (res.ok) {
+      ui.pair = { code, side: "a", name, demo: true };
+      ui.pairEnded = false; savePairLocal();
+      ui.pairBusy = ""; await refreshPair(); render();
+      return;
+    }
+  }
+  ui.pairBusy = ""; ui.pairError = L("syncError"); render();
+}
+
+async function joinPair() {
+  const name = cleanName($("#pairName")?.value || ui.form.pairName || "");
+  const code = String($("#pairCodeInput")?.value || ui.form.pairCodeInput || "").replace(/\D/g, "");
+  if (!name) { ui.pairError = L("nameFirst"); render(); return; }
+  if (!isValidCode(code)) { ui.pairError = L("pairWrongCode"); render(); return; }
+  if (joinAttemptsBlocked()) { ui.pairError = L("tooManyTries"); render(); return; }
+  ui.pairBusy = "join"; ui.pairError = ""; render();
+  const uid = IS_LIVE ? await transport.myUid() : "";
+  let got = IS_LIVE && uid ? await transport.pairGet(code) : { ok: false, status: 0 };
+  let demo = false;
+  if (!got.ok) {
+    const local = await demoTransport.pairGet(code);
+    if (local.ok) { got = local; demo = true; }
+  }
+  const doc = got.ok ? cleanPairDoc(got.doc) : null;
+  if (!doc) {
+    noteJoinTry();
+    ui.pairBusy = "";
+    ui.pairError = got.status === 403 ? L("pairDemoWhy") : L("pairWrongCode");
+    render();
+    return;
+  }
+  if (doc.expiresAt && doc.expiresAt < Date.now()) {
+    ui.pairBusy = ""; ui.pairError = L("pairExpired"); render();
+    return;
+  }
+  const myUid = demo ? "demo-b" : uid;
+  if (doc.aUid === myUid || doc.bUid === myUid) {
+    ui.pairBusy = ""; ui.pairError = L("pairOwnCode"); render();
+    return;
+  }
+  if (doc.bUid) {
+    ui.pairBusy = ""; ui.pairError = L("pairFull"); render();
+    return;
+  }
+  const fields = {
+    bUid: myUid, bName: name, updatedAt: Date.now(),
+    expiresAt: Date.now() + 90 * 24 * 60 * 60 * 1000,
+  };
+  const res = demo
+    ? await demoTransport.pairUpdate(code, fields)
+    : await transport.pairUpdate(code, fields);
+  if (!res.ok) {
+    ui.pairBusy = "";
+    ui.pairError = res.status === 403 ? L("pairDemoWhy") : L("pairFull");
+    render();
+    return;
+  }
+  ui.pair = { code, side: "b", name, demo };
+  ui.pairEnded = false; savePairLocal();
+  ui.pairBusy = ""; cue("join"); buzz(50);
+  await refreshPair(); render();
+}
+
+async function lockPairAnswer() {
+  const doc = ui.pairDoc;
+  if (!doc || !ui.pair) return;
+  if (doc.day !== dayKey()) {
+    // midnight crossed while this screen sat open: open
+    // today's question instead of locking yesterday's
+    await refreshPair();
+    ui.pairError = L("pairNextDay");
+    render();
+    return;
+  }
+  const answer = cleanPairText($("#pairAnswer")?.value || ui.form.pairAnswer || "");
+  const guess = cleanPairText($("#pairGuess")?.value || ui.form.pairGuess || "");
+  if (!answer) { ui.pairError = L("pairAnswerFirst"); render(); return; }
+  ui.pairBusy = "lock"; ui.pairError = ""; render();
+  const salt = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  const hash = await pairCommitment(doc.day, answer, guess, salt);
+  const mine = { day: doc.day, answer, guess, salt, hash };
+  try { localStorage.setItem(pairAnswerKey(), JSON.stringify(mine)); } catch {}
+  // private copy first, then the public lock flag. if the
+  // flag landed first and this phone died, the answer
+  // would be locked with nothing behind it
+  await pairTransport().pairPrivatePut(ui.pair.code, ui.pair.side, JSON.stringify(mine));
+  const side = ui.pair.side;
+  const res = await pairTransport().pairUpdate(ui.pair.code, {
+    [side + "Done"]: true, [side + "Hash"]: hash,
+    updatedAt: Date.now(),
+    expiresAt: Date.now() + 90 * 24 * 60 * 60 * 1000,
+  });
+  ui.pairBusy = "";
+  if (!res.ok) { ui.pairError = L("syncError"); render(); return; }
+  ui.form.pairAnswer = ""; ui.form.pairGuess = "";
+  cue("correct"); buzz(40);
+  await refreshPair(); render();
+}
+
+async function leavePair() {
+  if (!ui.pair) return;
+  const code = ui.pair.code;
+  const side = ui.pair.side;
+  try { await pairTransport().pairPrivateDelete(code, side); } catch {}
+  try { await pairTransport().pairDelete(code); } catch {}
+  try { localStorage.removeItem(pairAnswerKey()); } catch {}
+  ui.pair = null; ui.pairDoc = null; ui.pairEnded = false;
+  ui.pairConfirmLeave = false; savePairLocal();
+  render();
+}
+
+function pairBadgeText() {
+  const status = pairStatus(ui.pairDoc);
+  if (status === "partnerDone") return L("pairBadgeWaiting");
+  if (status === "revealPending" || status === "revealed") return L("pairBadgeReveal");
+  if (status === "needsAnswer") return L("pairBadgeAnswer");
+  return "";
+}
+
+function pairCard() {
+  const badge = ui.pair ? pairBadgeText() : "";
+  const streak = ui.pairDoc && ui.pairDoc.streak
+    ? `<span class="tag solid">${esc(L("pairStreak", { n: ui.pairDoc.streak }))}</span>` : "";
+  return `<div class="card pair-card">
+    <div class="pair-card-head"><h3>${esc(L("pairTitle"))}</h3>${helpBtn("pair")}</div>
+    <p>${esc(L("pairSub"))}</p>
+    <div class="meta">
+      ${badge ? `<span class="tag coral"><span class="dot-badge"></span>${esc(badge)}</span>` : ""}
+      ${streak}
+      ${ui.pair && ui.pair.demo ? `<span class="tag">${esc(L("demoSync"))}</span>` : ""}
+    </div>
+    <div class="btnrow">
+      <button class="btn marigold" data-act="goPair">${esc(ui.pair ? L("pairToday") : L("pairCreate"))} →</button>
+    </div>
+  </div>`;
+}
+
+function renderPair() {
+  const doc = ui.pairDoc;
+  const status = pairStatus(doc);
+  let inner = `<button class="pill" data-act="home">← ${esc(L("back"))}</button>
+    <h2 class="section">${esc(L("pairTitle"))} ${helpBtn("pair")}</h2>
+    <p class="path-sub">${esc(L("pairSub"))}</p>`;
+  if (ui.pairError) inner += `<p class="error-box">${esc(ui.pairError)}</p>`;
+  if (status === "loading") {
+    inner += `<div class="card center"><p>${esc(L("waitingOthers"))}</p>
+      <div class="btnrow"><button class="btn paper" data-act="pairRefresh">${esc(L("pairRefresh"))}</button></div></div>`;
+    return shell(inner);
+  }
+  if (!ui.pair || status === "ended") {
+    if (status === "ended") inner += `<div class="card center"><p>${esc(L("pairLeft"))}</p></div>`;
+    inner += `<div class="card">
+      <div class="field"><label>${esc(L("yourName"))}</label>
+        <input class="input" id="pairName" maxlength="18" value="${esc(ui.form.pairName || (ui.pair ? ui.pair.name : ""))}"
+          placeholder="${esc(L("yourName"))}" autocomplete="off"></div>
+      <button class="btn block" data-act="pairCreate" ${ui.pairBusy ? "disabled" : ""}>${esc(L("pairCreate"))}</button>
+      <div class="field"><label>${esc(L("pairCodeLabel"))}</label>
+        <input class="input code-input" id="pairCodeInput" inputmode="numeric" maxlength="7"
+          value="${esc(ui.form.pairCodeInput || "")}" placeholder="123 456" autocomplete="off"></div>
+      <button class="btn block marigold" data-act="pairJoin" ${ui.pairBusy ? "disabled" : ""}>${esc(L("pairJoin"))}</button>
+      <p class="muted">${esc(L("pairPrivacy"))}</p>
+    </div>`;
+    return shell(inner);
+  }
+  const s = pairSides(doc);
+  const question = pairQuestion(doc);
+  inner += `<div class="card pair-main">
+    <div class="pair-head">
+      <span class="badge">${esc(L("pairCodeLabel"))} ${esc(formatCode(ui.pair.code))}</span>
+      ${doc.streak ? `<span class="badge live">${esc(L("pairStreak", { n: doc.streak }))}</span>` : ""}
+      ${ui.pair.demo ? `<span class="badge">${esc(L("demoSync"))}</span>` : syncBadge()}
+    </div>`;
+  if (ui.pair.demo) inner += `<p class="pair-demo-note">${esc(L("pairDemo"))}<br><small>${esc(L("pairDemoWhy"))}</small></p>`;
+  if (status === "waitingJoin") {
+    inner += `<div class="center">
+      <button class="code-copy" data-act="pairCopy" aria-label="${esc(L("copyCode"))}">
+        <span class="code-big">${esc(formatCode(ui.pair.code))}</span>
+        <span class="code-copy-hint">${esc(L("copyCode"))}</span>
+      </button>
+      <p class="muted">${esc(L("pairShare"))}</p>
+      <p>${esc(L("pairWaitingJoin"))}</p>
+      ${ui.pair.demo ? `<div class="field"><label>${esc(L("yourName"))}</label>
+          <input class="input" id="pairDemoName" maxlength="18" value="${esc(ui.form.pairDemoName || "")}"
+            placeholder="${esc(L("yourName"))}" autocomplete="off"></div>
+        <button class="btn block marigold" data-act="pairDemoJoin">${esc(L("pairDemoJoin"))}</button>` : ""}
+    </div>`;
+  } else {
+    inner += `<p class="muted center" style="margin-bottom:2px">${esc(s.myName || ui.pair.name)} 💞 ${esc(s.theirName || "…")}</p>
+      <p class="muted center">${esc(L("pairToday"))} · ${esc(doc.day)}</p>
+      <div class="prompt pair-question">${X(question)}</div>`;
+    if (status === "needsAnswer" || status === "partnerDone") {
+      if (status === "partnerDone") {
+        inner += `<p class="center"><span class="tag coral">${esc(L("pairPartnerDone", { name: s.theirName }))}</span></p>`;
+      }
+      inner += `<div class="field"><label>${esc(L("pairYourAnswer"))}</label>
+          <textarea class="input" id="pairAnswer" rows="3" maxlength="240"
+            placeholder="${esc(L("typeHere"))}">${esc(ui.form.pairAnswer || "")}</textarea></div>
+        <div class="field"><label>${esc(L("pairGuess"))}</label>
+          <input class="input" id="pairGuess" maxlength="240" value="${esc(ui.form.pairGuess || "")}"
+            placeholder="${esc(L("pairGuessHint"))}" autocomplete="off">
+          <p class="muted">${esc(L("pairGuessHint"))}</p></div>
+        <button class="btn block" data-act="pairLock" ${ui.pairBusy ? "disabled" : ""}>${esc(L("pairLock"))}</button>
+        <p class="muted">${esc(L("pairPrivacy"))}</p>`;
+    } else if (status === "waitingPartner") {
+      const mine = loadPairAnswer(doc.day);
+      inner += `<div class="center">
+        <p><span class="tag solid">✓ ${esc(L("pairLocked"))}</span></p>
+        ${mine ? `<p class="muted">${esc(L("pairYourAnswer"))}: <b>${esc(mine.answer)}</b></p>` : ""}
+        <p>${esc(L("pairWaitingPartner", { name: s.theirName }))}</p>
+      </div>`;
+    } else if (status === "revealPending") {
+      inner += `<p class="center">${esc(L("pairWaitingReveal", { name: s.theirName }))}</p>`;
+    } else if (status === "revealed") {
+      const mine = s.myReveal;
+      const theirs = s.theirReveal;
+      const myGuessRight = mine.guess && guessMatches(mine.guess, [theirs.answer]);
+      const theirGuessRight = theirs.guess && guessMatches(theirs.guess, [mine.answer]);
+      const card = (name, reveal, guessRight, extra) => `<div class="pair-reveal-card">
+          <h4>${esc(name)}</h4>
+          <p class="pair-answer">${esc(reveal.answer)}</p>
+          ${reveal.guess ? `<p class="muted">${esc(L("pairGuess"))}: ${esc(reveal.guess)}
+            <span class="tag ${guessRight ? "solid" : ""}">${esc(L(guessRight ? "pairGuessRight" : "pairGuessWrong"))}</span></p>` : ""}
+          ${extra || ""}
+        </div>`;
+      inner += `<h3 class="center">${esc(L("pairRevealTitle"))}</h3>
+        <div class="pair-reveal">
+          ${card(s.myName || L("pairYou"), mine, myGuessRight)}
+          ${card(s.theirName, theirs, theirGuessRight,
+            ui.pairVerified === true ? `<p class="muted"><small>${esc(L("pairVerified"))}</small></p>`
+            : ui.pairVerified === false ? `<p class="error-box">${esc(L("pairMismatch"))}</p>` : "")}
+        </div>
+        <p class="center muted">${esc(L("pairTomorrow"))}</p>`;
+    }
+  }
+  inner += `<div class="btnrow">
+      <button class="btn paper" data-act="pairRefresh">${esc(L("pairRefresh"))}</button>
+      ${ui.pair.demo && doc.bUid ? `<button class="btn paper" data-act="pairSwitchSide">${esc(L("pairSwitchSide"))}</button>` : ""}
+      <button class="btn ghost" data-act="pairLeave">${esc(L("pairLeave"))}</button>
+    </div>
+    ${ui.pairConfirmLeave ? `<p class="error-box">${esc(L("pairLeaveConfirm"))}</p>
+      <div class="btnrow">
+        <button class="btn marigold" data-act="pairLeaveNo">${esc(L("stay"))}</button>
+        <button class="btn ghost" data-act="pairLeaveYes">${esc(L("pairLeave"))}</button>
+      </div>` : ""}
+  </div>`;
+  return shell(inner);
+}
+
+// ---- custom pack share-by-code ----
+// packs/{code} holds the prompts only, no names. anyone
+// with the code can read it for 30 days, like a room code
+async function sharePack() {
+  const s = ui.session;
+  if (!s) return;
+  const prompts = $("#customPrompts")?.value ?? ui.form.config?.customPrompts ?? "";
+  const words = $("#customWords")?.value ?? ui.form.config?.customWords ?? "";
+  let items = String(prompts).split("\n").map((x) => x.trim()).filter(Boolean);
+  if (!items.length && s.gameId === "faking") items = parseCustomWords(words);
+  const pack = cleanPack({ gameId: s.gameId, title: "", items });
+  if (!pack) { toast(L("packEmpty")); return; }
+  const now = Date.now();
+  const doc = {
+    packJson: JSON.stringify(pack), gameId: pack.gameId,
+    ownerUid: "", createdAt: now, expiresAt: now + 30 * 24 * 60 * 60 * 1000,
+  };
+  const uid = IS_LIVE ? await transport.myUid() : "";
+  if (IS_LIVE && uid) {
+    doc.ownerUid = uid;
+    for (let i = 0; i < 5; i++) {
+      const code = makeRoomCode();
+      const res = await transport.packCreate(code, doc);
+      if (res.ok) {
+        ui.packCode = code; ui.packDemo = false;
+        cue("join"); render();
+        return;
+      }
+      if (res.status === 403 || res.status === 0) break;
+    }
+  }
+  doc.ownerUid = "demo";
+  for (let i = 0; i < 5; i++) {
+    const code = makeRoomCode();
+    const res = await demoTransport.packCreate(code, doc);
+    if (res.ok) {
+      ui.packCode = code; ui.packDemo = true;
+      render();
+      return;
+    }
+  }
+  toast(L("syncError"));
+}
+
+async function fetchPack(code) {
+  if (IS_LIVE) {
+    const got = await transport.packGet(code);
+    if (got.ok && got.doc) {
+      const pack = cleanPack(got.doc.packJson);
+      if (pack && pack.gameId === got.doc.gameId
+        && num(got.doc.expiresAt) > Date.now()) return { pack, demo: false };
+      return null;
+    }
+  }
+  const local = await demoTransport.packGet(code);
+  if (local.ok && local.doc) {
+    const pack = cleanPack(local.doc.packJson);
+    if (pack && num(local.doc.expiresAt) > Date.now()) return { pack, demo: true };
+  }
+  return null;
+}
+
+function applyPackToConfig(pack) {
+  ui.form.config = ui.form.config || {};
+  ui.form.config.customPrompts = pack.items.join("\n");
+  ui.form.config.useCustom = "yes";
+  if (pack.gameId === "faking") {
+    ui.form.config.customWords = pack.items.join(", ").slice(0, 500);
+    ui.form.config.pack = "custom";
+  }
+  saveGameConfig();
+}
+
+async function loadPack(code, fromConfig) {
+  const clean = String(code || "").replace(/\D/g, "");
+  if (!isValidCode(clean)) { toast(L("packWrong")); return; }
+  if (joinAttemptsBlocked()) { toast(L("tooManyTries")); return; }
+  const found = await fetchPack(clean);
+  if (!found) { noteJoinTry(); toast(L("packWrong")); return; }
+  const game = gameById(found.pack.gameId);
+  const gameName = game ? pickText(ui.lang, game.name) : found.pack.gameId;
+  if (fromConfig && ui.session) {
+    if (found.pack.gameId !== ui.session.gameId) {
+      toast(L("packWrongGame", { game: gameName }));
+      return;
+    }
+    applyPackToConfig(found.pack);
+    ui.form.packNote = found.demo
+      ? L("packLoadedDemo", { n: found.pack.items.length })
+      : L("packLoaded", { n: found.pack.items.length, game: gameName });
+    cue("correct"); render();
+    return;
+  }
+  try { localStorage.setItem("pd_pending_pack", JSON.stringify(found.pack)); } catch {}
+  if (game && game.paths.length === 1) ui.homePath = game.paths[0];
+  toast(L("packSavedPending", { game: gameName }));
+  render();
+}
+
+function packHomeCard() {
+  return `<div class="card pack-card">
+    <div class="pair-card-head"><h3>${esc(L("packTitle"))}</h3>${helpBtn("pack")}</div>
+    <p>${esc(L("packSub"))}</p>
+    <div class="pack-load-row">
+      <input class="input code-input" id="packCodeHome" inputmode="numeric" maxlength="7"
+        value="${esc(ui.form.packCodeHome || "")}" placeholder="123 456" autocomplete="off"
+        aria-label="${esc(L("packCodeLabel"))}">
+      <button class="btn marigold" data-act="packLoadHome">${esc(L("packLoad"))}</button>
+    </div>
+  </div>`;
+}
+
+
 const ACTIONS = {
   lang() {
     ui.lang = ui.lang === "bn" ? "en" : "bn";
@@ -2566,6 +3566,19 @@ const ACTIONS = {
   sound() {
     ui.sound = !ui.sound;
     localStorage.setItem("pd_sound", ui.sound ? "on" : "off");
+    if (ui.sound) { unlockAudio(); cue("test"); buzz(40); }
+    render();
+  },
+  soundTest() {
+    // the verify button: turns sound on, unlocks in this tap,
+    // plays the test cue and buzzes. if it is still silent on
+    // iphone, the silent switch or volume is the reason
+    ui.sound = true;
+    localStorage.setItem("pd_sound", "on");
+    unlockAudio();
+    cue("test");
+    buzz([50, 40, 50]);
+    toast(L("soundTestNote"));
     render();
   },
   async install() {
@@ -2579,7 +3592,62 @@ const ACTIONS = {
   backDevice() { ui.screen = "device"; render(); },
   backShelf() { ui.screen = "shelf"; ui.error = ""; render(); },
   goJoin() { ui.screen = "join"; ui.error = ""; render(); },
+  goPair() {
+    ui.screen = "pair"; ui.pairError = "";
+    render(); refreshPair();
+  },
+  pairCreate() { createPair(); },
+  pairJoin() { joinPair(); },
+  pairLock() { lockPairAnswer(); },
+  pairRefresh() { refreshPair(); },
+  pairLeave() { ui.pairConfirmLeave = true; render(); },
+  pairLeaveNo() { ui.pairConfirmLeave = false; render(); },
+  pairLeaveYes() { leavePair(); },
+  async pairDemoJoin() {
+    if (!ui.pair || !ui.pair.demo) return;
+    const name = cleanName($("#pairDemoName")?.value || ui.form.pairDemoName || "");
+    if (!name) { ui.pairError = L("nameFirst"); render(); return; }
+    const res = await demoTransport.pairUpdate(ui.pair.code, {
+      bUid: "demo-b", bName: name, updatedAt: Date.now(),
+      expiresAt: Date.now() + 90 * 24 * 60 * 60 * 1000,
+    });
+    if (res.ok) { ui.pair.side = "b"; ui.pair.name = name; savePairLocal(); }
+    await refreshPair(); render();
+  },
+  pairSwitchSide() {
+    if (!ui.pair || !ui.pair.demo) return;
+    ui.pair.side = ui.pair.side === "a" ? "b" : "a";
+    savePairLocal(); render(); refreshPair();
+  },
+  async pairCopy() {
+    if (!ui.pair) return;
+    try {
+      await navigator.clipboard.writeText(ui.pair.code);
+      toast(L("codeCopied")); cue("pop");
+    } catch { toast(formatCode(ui.pair.code)); }
+  },
+  packShare() { sharePack(); },
+  packLoadHome() { loadPack($("#packCodeHome")?.value || ui.form.packCodeHome, false); },
+  packLoadConfig() { loadPack($("#packCodeConfig")?.value || ui.form.packCodeConfig, true); },
+  async packCopy() {
+    if (!ui.packCode) return;
+    try {
+      await navigator.clipboard.writeText(ui.packCode);
+      toast(L("codeCopied")); cue("pop");
+    } catch { toast(formatCode(ui.packCode)); }
+  },
   goSolo() { ui.screen = "solo"; ui.soloId = ""; render(); },
+  dismissDailyFunnel() {
+    try { localStorage.setItem("pd_daily_funnel_dismiss", solo.dailyStatus().date); } catch {}
+    render();
+  },
+  async goSoloFromResults() {
+    // leaving the finished room for solo, same cleanup as leave
+    await ACTIONS.leaveYes();
+    ui.screen = "solo";
+    ui.soloId = "";
+    render();
+  },
   game(el) {
     ui.gameId = el.dataset.v;
     ui.error = "";
@@ -2670,7 +3738,7 @@ const ACTIONS = {
     if (words) ui.form.config.customWords = words.value;
     const prompts = $("#customPrompts");
     if (prompts) ui.form.config.customPrompts = prompts.value;
-    const numeric = ["rounds", "answerSecs", "discussSecs", "foreheadSecs", "passLimit", "maxPlayers"];
+    const numeric = ["rounds", "answerSecs", "discussSecs", "foreheadSecs", "passLimit", "maxPlayers", "impostors", "justTarget"];
     ui.form.config[el.dataset.name] = numeric.includes(el.dataset.name)
       ? Number(el.dataset.v) : el.dataset.v;
     // presets set a bundle, any later tweak flips to custom
@@ -2807,7 +3875,7 @@ const ACTIONS = {
     const value = ($("#guessInput")?.value || "").trim();
     if (!value) return;
     ui.form.guessInput = "";
-    act({ type: "lastGuess", playerId: ui.session.device === "one" ? ui.session.data.fakerId : ui.myId, value });
+    act({ type: "lastGuess", playerId: ui.session.device === "one" ? (ui.session.data.guesserId || ui.session.data.fakerId) : ui.myId, value });
   },
   claim(el) { act({ type: "claim", playerId: el.dataset.v || actorId(ui.session) }); },
   caught(el) { myAction("caught", el.dataset.v); },
@@ -2823,7 +3891,34 @@ const ACTIONS = {
   foreCorrect() {
     const judge = ui.session.players.find((p) => p.id !== ui.session.data.holderId);
     act({ type: "correct", playerId: ui.session.device === "one" ? (judge || {}).id : ui.myId });
-    cue("pop"); buzz(35);
+    cue("correct"); buzz(35);
+  },
+  async tiltPlay() {
+    if (ui.tiltOn) return;
+    try {
+      const DOE = window.DeviceOrientationEvent;
+      if (!DOE) throw new Error("no tilt");
+      if (typeof DOE.requestPermission === "function") {
+        const granted = await DOE.requestPermission();
+        if (granted !== "granted") throw new Error("denied");
+      }
+      let armed = true;
+      window.addEventListener("deviceorientation", (event) => {
+        if (!ui.tiltOn || !ui.session || ui.session.gameId !== "forehead") return;
+        const beta = num(event.beta, 90);
+        // phone held upright on the forehead: beta near 90.
+        // nod down past 55 = correct, tip back past 125 = pass,
+        // and it must return to level before it can fire again
+        if (armed && beta < 55) { armed = false; ACTIONS.foreCorrect(); }
+        else if (armed && beta > 125) { armed = false; ACTIONS.forePass(); }
+        else if (beta > 75 && beta < 105) armed = true;
+      });
+      ui.tiltOn = true;
+      toast(L("tiltOn"));
+    } catch {
+      toast(L("tiltDenied"));
+    }
+    render();
   },
   forePass() {
     const judge = ui.session.players.find((p) => p.id !== ui.session.data.holderId);
@@ -2835,6 +3930,8 @@ const ACTIONS = {
     if (!value) return;
     ui.form.guessInput = "";
     act({ type: "guess", playerId: ui.session.data.guesserId, value });
+    const r = ui.session.data.result;
+    if (ui.session.data.phase === "roundEnd" && r) cue(r.right ? "correct" : "wrong");
   },
   emojiGuess() {
     const value = ($("#guessInput")?.value || "").trim();
@@ -2842,6 +3939,8 @@ const ACTIONS = {
     ui.form.guessInput = "";
     const actor = actorId(ui.session);
     act({ type: "guess", playerId: actor, value });
+    if (ui.session.data.phase === "guess" && ui.session.data.lastWrong === actor) cue("wrong");
+    if (ui.session.data.phase === "roundEnd") cue("correct");
     if (ui.session.device === "one") {
       if (ui.session.data.phase === "guess" && ui.session.data.lastWrong === actor) toast(L("tryAgain"));
       ui.emojiTurn = ((ui.emojiTurn || 0) + 1) % ui.session.players.length;
@@ -2870,7 +3969,20 @@ const ACTIONS = {
     ui.form.stmt0 = ui.form.stmt1 = ui.form.stmt2 = "";
     act({ type: "statements", playerId: ui.session.data.subjectId, value: { texts, lieIndex } });
   },
-  voteStatement(el) { act({ type: "vote", playerId: actorId(ui.session), value: Number(el.dataset.v) }); },
+  voteStatement(el) {
+    act({ type: "vote", playerId: actorId(ui.session), value: { idx: Number(el.dataset.v), bet: num(ui.form.bet) } });
+    ui.form.bet = 0;
+  },
+  betPick(el) { ui.form.bet = Number(el.dataset.v); render(); },
+  storySend() {
+    const value = ($("#storyInput")?.value || "").trim();
+    ui.form.storyInput = "";
+    act({ type: "story", playerId: ui.session.data.subjectId, value });
+  },
+  crownVote(el) { act({ type: "crownVote", playerId: actorId(ui.session), value: Number(el.dataset.v) }); },
+  hideCaption(el) { myAction("hideCaption", Number(el.dataset.v)); },
+  chipAsk(el) { act({ type: "question", playerId: ui.session.data.turnId, value: L(el.dataset.v) }); },
+  defendDone() { myAction("defendDone"); },
   submitKnow() {
     const answer = ($("#knowAnswer")?.value || "").trim();
     const guess = ($("#knowGuess")?.value || "").trim();
@@ -2884,7 +3996,13 @@ const ACTIONS = {
     ui.form.deepInput = "";
     act({ type: "submit", playerId: actorId(ui.session), value });
   },
-  ratherPick(el) { act({ type: "pick", playerId: actorId(ui.session), value: el.dataset.v }); },
+  ratherStage(el) { ui.form.wyrPick = el.dataset.v; render(); },
+  ratherPick(el) {
+    const predictOn = ((ui.session.data.config || {}).wyrPredict === "on") && ui.form.wyrPick;
+    const value = predictOn ? { pick: ui.form.wyrPick, predict: el.dataset.v } : el.dataset.v;
+    ui.form.wyrPick = "";
+    act({ type: "pick", playerId: actorId(ui.session), value });
+  },
   askQuestion() {
     const value = ($("#questionInput")?.value || "").trim();
     if (!value) return;
@@ -2894,6 +4012,9 @@ const ACTIONS = {
   answerYN(el) { myAction("answerYN", el.dataset.v); },
   boardCard(el) {
     act({ type: "guessCard", playerId: ui.session.data.turnId, value: el.dataset.v });
+    const d = ui.session.data;
+    if (d.phase === "roundEnd") cue(d.result && d.result.right ? "correct" : "wrong");
+    else if (d.pops) cue("wrong");
     buzz(50);
   },
   giveUp() { act({ type: "giveUp", playerId: ui.session.data.turnId }); },
@@ -2994,12 +4115,23 @@ setInterval(() => {
   }
   if (s.paused) return;
   syncClocks();
-  if (d.endsAt && ["play", "discuss", "input", "clues"].includes(d.phase)) {
+  if (d.endsAt && d.phase !== "roundEnd") {
     const left = clockLeft(d.endsAt);
+    if ((d.phase === "countdown" || d.phase === "revealCountdown")
+      && left >= 1 && left <= 3 && ui.lastCountCue !== s.round + "-" + d.phase + "-" + left) {
+      ui.lastCountCue = s.round + "-" + d.phase + "-" + left;
+      cue("count");
+      buzz(30);
+    }
     if (left <= 0 && hostSide) {
-      buzz([80, 60, 80]);
-      if (s.gameId === "forehead" && d.phase === "play") myAction("timeUp");
-      else if (d.phase !== "play") myAction("answerTimeUp");
+      if (d.phase === "countdown") myAction("countdownDone");
+      else if (d.phase === "revealCountdown") myAction("revealDone");
+      else if (d.phase === "defend") myAction("defendDone");
+      else {
+        buzz([80, 60, 80]);
+        if (s.gameId === "forehead" && d.phase === "play") myAction("timeUp");
+        else myAction("answerTimeUp");
+      }
     }
   }
   if (s.gameId === "bomb" && d.phase === "play" && hostSide && Date.now() >= d.explodeAt) {
@@ -3074,3 +4206,10 @@ if (IS_LIVE) {
 
 render();
 restoreSeat();
+// async pair: check on open for the home badge, then keep
+// the pair screen fresh while it is open. slow poll on
+// purpose, this is a once-a-day question, not a room
+if (ui.pair) refreshPair();
+setInterval(() => {
+  if (ui.pair && !ui.session && (ui.screen === "pair" || ui.screen === "home")) refreshPair();
+}, 6000);

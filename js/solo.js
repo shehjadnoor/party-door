@@ -4,8 +4,9 @@
 import {
   GROUP_CATEGORIES, RIDDLES, QUIZ, WYR,
   HIGHER_LOWER_ITEMS, HIGHER_LOWER_PAIRS, MEMORY_SYMBOLS,
-} from "./solo-content.js?v=12";
-import { helpFor } from "./help.js?v=12";
+  BOT_PLAYERS, BOT_WORDS, DAILY_WORDS,
+} from "./solo-content.js?v=14";
+import { helpFor } from "./help.js?v=14";
 
 export const SOLO_GAMES = [
   { id: "daily-groups", kind: "daily", mins: 4, tone: "marigold", mark: "16",
@@ -35,6 +36,15 @@ export const SOLO_GAMES = [
   { id: "memory", kind: "anytime", mins: 2, tone: "paper", mark: "★",
     name: { en: "Memory Match", bn: "জোড়া মেলাও" },
     sub: { en: "Find all 8 pairs", bn: "৮ জোড়াই খুঁজে বের করো" } },
+  { id: "impostor-bots", kind: "anytime", mins: 3, tone: "coral", mark: "?",
+    name: { en: "Impostor vs Bots", bn: "বটদের মাঝে ফাঁকিবাজ" },
+    sub: { en: "You plus 5 bots, one is faking", bn: "তুমি আর ৫ বট, একজন ফাঁকি দিচ্ছে" } },
+  { id: "daily-word", kind: "anytime", mins: 2, tone: "marigold", mark: "অ",
+    name: { en: "Daily Word", bn: "আজকের শব্দ" },
+    sub: { en: "Guess today's word in 6 tries", bn: "৬ চেষ্টায় আজকের শব্দটা ধরো" } },
+  { id: "custom", kind: "anytime", mins: 2, tone: "paper", mark: "+",
+    name: { en: "Make Your Own", bn: "নিজের বানানো" },
+    sub: { en: "Your own quiz and riddles, on this phone", bn: "নিজের কুইজ আর ধাঁধা, এই ফোনেই" } },
 ];
 
 export const DAILY_IDS = ["daily-groups", "daily-riddle", "daily-quiz"];
@@ -193,8 +203,31 @@ export function quizForDate(dateKey) {
     ...take("bd", QUIZ_BD_PER_DAY, "quiz-bd"),
     ...take("global", QUIZ_PER_DAY - QUIZ_BD_PER_DAY, "quiz-global"),
   ];
-  // same set next cycle, different order on the day
-  return seededShuffle(block, "quiz-order:" + dateKey);
+  // category rotation: spread categories through the day
+  // so no two neighbours share a category when avoidable.
+  // the set itself is unchanged, only the running order
+  const shuffled = seededShuffle(block, "quiz-order:" + dateKey);
+  const out = [];
+  const pool = [...shuffled];
+  while (pool.length) {
+    const lastCat = out.length ? out[out.length - 1].cat.en : "";
+    // pick from the biggest remaining category that is
+    // not the previous one, so a dominant category
+    // (bangladesh x3) still spreads through the day
+    const counts = {};
+    for (const q of pool) counts[q.cat.en] = (counts[q.cat.en] || 0) + 1;
+    let idx = -1;
+    let bestCount = -1;
+    pool.forEach((q, i) => {
+      if (q.cat.en !== lastCat && counts[q.cat.en] > bestCount) {
+        bestCount = counts[q.cat.en];
+        idx = i;
+      }
+    });
+    if (idx < 0) idx = 0;
+    out.push(pool.splice(idx, 1)[0]);
+  }
+  return out;
 }
 
 export const GROUP_COLORS = ["yellow", "green", "blue", "purple"];
@@ -311,6 +344,17 @@ export function effectiveStreak(streak, dateKey) {
   return { count: 0, frozen: false, freezeAvailable };
 }
 
+// streak badges at 3, 7 and 14 days
+export const STREAK_MILESTONES = [3, 7, 14];
+export function streakBadge(count) {
+  let badge = 0;
+  for (const m of STREAK_MILESTONES) if (count >= m) badge = m;
+  return badge;
+}
+export function nextStreakMilestone(count) {
+  return STREAK_MILESTONES.find((m) => count < m) || 0;
+}
+
 export function wyrPercent(a, b) {
   const total = (Number(a) || 0) + (Number(b) || 0);
   if (!total) return { aPct: 0, bPct: 0, total: 0 };
@@ -324,15 +368,146 @@ export function checkHigherLower(current, challenger, choice) {
     : challenger.value < current.value;
 }
 export function pickChallenger(current, rand = Math.random, avoidIds = [], scope = "all") {
-  const options = HIGHER_LOWER_ITEMS.filter((item) => {
-    if (scope !== "all" && item.scope !== scope) return false;
+  const pick = (wantScope) => HIGHER_LOWER_ITEMS.filter((item) => {
+    if (wantScope !== "all" && item.scope !== wantScope) return false;
     if (item.metric !== current.metric || item.id === current.id) return false;
     if (avoidIds.includes(item.id)) return false;
     const ratio = Math.max(item.value, current.value) / Math.min(item.value, current.value);
     return ratio >= 1.08;
   });
+  // a scope with too few of this metric falls back to all,
+  // so the run never dead-ends on a missing challenger
+  let options = pick(scope);
+  if (!options.length && scope !== "all") options = pick("all");
+  if (!options.length) options = pick("all").length ? pick("all") : HIGHER_LOWER_ITEMS.filter((i) => i.metric === current.metric && i.id !== current.id);
   if (!options.length) return null;
   return options[Math.floor(rand() * options.length)];
+}
+
+// daily word. bangla tiles are akshara (grapheme
+// clusters), so conjuncts and kar signs never split.
+// intl.segmenter does the splitting; the fallback keeps
+// combining marks glued to their base letter
+export function graphemes(text) {
+  const clean = String(text || "").normalize("NFC").trim();
+  if (typeof Intl !== "undefined" && Intl.Segmenter) {
+    const seg = new Intl.Segmenter("bn", { granularity: "grapheme" });
+    return [...seg.segment(clean)].map((part) => part.segment);
+  }
+  return clean.match(/[^\u09be-\u09cc\u09cd\u0981-\u0983\u09c1-\u09c4\u09d7][\u09be-\u09cc\u09cd\u0981-\u0983\u09c1-\u09c4\u09d7]*/g) || [...clean];
+}
+export function dailyWordForDate(dateKey, lang) {
+  const pool = lang === "bn" ? DAILY_WORDS.bn : DAILY_WORDS.en;
+  return pool[cyclePick(pool.length, dateKey, "daily-word-" + (lang === "bn" ? "bn" : "en"))];
+}
+// wordle-style marks, duplicate aware: exact first,
+// then present counts only what is left unmatched
+export function scoreWordGuess(guessTiles, answerTiles) {
+  const marks = guessTiles.map(() => "absent");
+  const left = {};
+  answerTiles.forEach((tile, i) => {
+    if (guessTiles[i] === tile) marks[i] = "exact";
+    else left[tile] = (left[tile] || 0) + 1;
+  });
+  guessTiles.forEach((tile, i) => {
+    if (marks[i] === "exact") return;
+    if (left[tile] > 0) { marks[i] = "present"; left[tile]--; }
+  });
+  return marks;
+}
+export const WORD_MARKS = { exact: "🟩", present: "🟨", absent: "⬜" };
+
+// impostor vs bots. scripted, no ai: honest bots give
+// real clues, the impostor hides behind a vague one.
+// difficulty moves how sharp the bots vote
+export function createBotRound(rand = Math.random, difficulty = "normal", forceRole = "") {
+  const word = BOT_WORDS[Math.floor(rand() * BOT_WORDS.length)];
+  const youImpostor = forceRole === "impostor" ? true
+    : forceRole === "honest" ? false : rand() < 0.35;
+  const impostorBot = youImpostor ? -1 : Math.floor(rand() * BOT_PLAYERS.length);
+  const clueOrder = seededShuffle([0, 1, 2], rand);
+  const vagueOrder = seededShuffle([0, 1], rand);
+  const bots = BOT_PLAYERS.map((bot, i) => {
+    const isImpostor = i === impostorBot;
+    const clueIdx = isImpostor
+      ? vagueOrder[0]
+      : clueOrder[i % clueOrder.length];
+    return {
+      ...bot,
+      isImpostor,
+      clue: isImpostor
+        ? { en: word.vague.en[clueIdx], bn: word.vague.bn[clueIdx] }
+        : { en: word.clues.en[clueIdx], bn: word.clues.bn[clueIdx] },
+      // how suspicious the clue reads, 0 clean to 2 vague
+      suspicion: isImpostor ? (difficulty === "hard" ? 1 : 2) : (difficulty === "easy" ? 0 : (i % 3 === 0 ? 1 : 0)),
+    };
+  });
+  return { word, youImpostor, impostorBot, bots, difficulty };
+}
+// bots vote: mostly at the most suspicious clue, with
+// difficulty deciding how often they get fooled. when
+// you are the impostor, your clue quality is the tell
+export function botVotes(round, yourSuspicion = 1, rand = Math.random) {
+  const accuracy = { easy: 0.85, normal: 0.7, hard: 0.55 }[round.difficulty] || 0.7;
+  return round.bots.map((bot) => {
+    if (round.youImpostor) {
+      // suspicion 0 blends in, 2 sticks out
+      const pYou = [0.15, 0.45, 0.8][Math.max(0, Math.min(2, yourSuspicion))] * (round.difficulty === "easy" ? 1.1 : round.difficulty === "hard" ? 0.85 : 1);
+      if (rand() < Math.min(0.92, pYou)) return "you";
+      const others = round.bots.filter((b) => b.id !== bot.id);
+      return others[Math.floor(rand() * others.length)].id;
+    }
+    if (bot.isImpostor) {
+      const others = round.bots.filter((b) => b.id !== bot.id);
+      return others[Math.floor(rand() * others.length)].id;
+    }
+    if (rand() < accuracy) return round.bots[round.impostorBot].id;
+    const others = round.bots.filter((b) => b.id !== bot.id && !b.isImpostor);
+    return others.length && rand() < 0.8
+      ? others[Math.floor(rand() * others.length)].id : "you";
+  });
+}
+
+// weekly same-phone league: daily scores by name
+export function leagueStandings(league, week) {
+  const rows = (league && league[week]) || [];
+  return [...rows]
+    .map((row) => ({
+      name: row.name,
+      total: Object.values(row.days || {}).reduce((a, b) => a + (Number(b) || 0), 0),
+      days: Object.keys(row.days || {}).length,
+    }))
+    .sort((a, b) => b.total - a.total || b.days - a.days);
+}
+export function leagueAddScore(league, week, name, dateKey, score) {
+  const next = { ...(league || {}) };
+  const rows = [...(next[week] || [])];
+  const clean = String(name || "").trim().slice(0, 24);
+  if (!clean) return next;
+  const at = rows.findIndex((r) => r.name.toLowerCase() === clean.toLowerCase());
+  if (at >= 0) {
+    rows[at] = { ...rows[at], days: { ...(rows[at].days || {}), [dateKey]: Math.max(0, Math.round(score) || 0) } };
+  } else {
+    rows.push({ name: clean, days: { [dateKey]: Math.max(0, Math.round(score) || 0) } });
+  }
+  next[week] = rows.slice(0, 24);
+  return next;
+}
+
+// share card text wrapping, plain and testable
+export function wrapCardLines(text, maxChars = 26) {
+  const out = [];
+  for (const raw of String(text || "").split("\n")) {
+    let line = raw;
+    while (line.length > maxChars) {
+      let cut = line.lastIndexOf(" ", maxChars);
+      if (cut < 8) cut = maxChars;
+      out.push(line.slice(0, cut).trim());
+      line = line.slice(cut).trim();
+    }
+    out.push(line);
+  }
+  return out.filter((l, i) => l || i === 0);
 }
 
 // block yard pieces, cells are [row, col] from top-left
@@ -475,6 +650,7 @@ export function createSnakeState(rand = Math.random) {
     snake: [{ x: mid, y: mid }, { x: mid - 1, y: mid }, { x: mid - 2, y: mid }],
     dir: { x: 1, y: 0 },
     nextDir: { x: 1, y: 0 },
+    dirQueue: [],
     food: { x: mid + 4, y: mid },
     score: 0,
     eaten: 0,
@@ -494,23 +670,34 @@ export function spawnSnakeFood(state, rand = Math.random) {
   return empty.length ? empty[Math.floor(rand() * empty.length)] : { x: -1, y: -1 };
 }
 export function setSnakeDirection(state, dir) {
-  // no instant reverse into your own neck
-  if (state.snake.length > 1 && dir.x === -state.dir.x && dir.y === -state.dir.y) return state;
-  return { ...state, nextDir: dir };
+  // buffer up to two turns, so a fast up-then-left swipe
+  // pair both land instead of the second being dropped.
+  // each turn is checked against the last queued one,
+  // never against a stale heading, so no neck reversals
+  const queue = Array.isArray(state.dirQueue) ? [...state.dirQueue] : [];
+  const last = queue[queue.length - 1] || state.nextDir || state.dir;
+  if (dir.x === last.x && dir.y === last.y) return state;
+  if (state.snake.length > 1 && dir.x === -last.x && dir.y === -last.y) return state;
+  if (queue.length >= 2) return state;
+  queue.push(dir);
+  return { ...state, dirQueue: queue, nextDir: queue[0] };
 }
 export function stepSnake(state, rand = Math.random) {
   if (state.over) return state;
-  const dir = state.nextDir;
+  const queue = Array.isArray(state.dirQueue) ? [...state.dirQueue] : [];
+  const dir = queue.length ? queue.shift() : state.nextDir;
   const head = { x: state.snake[0].x + dir.x, y: state.snake[0].y + dir.y };
   const eating = head.x === state.food.x && head.y === state.food.y;
   const body = eating ? state.snake : state.snake.slice(0, -1);
   const hitWall = head.x < 0 || head.y < 0 || head.x >= state.size || head.y >= state.size;
   const hitSelf = body.some((s) => s.x === head.x && s.y === head.y);
-  if (hitWall || hitSelf) return { ...state, dir, over: true };
+  if (hitWall || hitSelf) return { ...state, dir, dirQueue: [], nextDir: dir, over: true };
   const snake = [head, ...body];
   const next = {
     ...state,
     dir,
+    dirQueue: queue,
+    nextDir: queue[0] || dir,
     snake,
     score: state.score + (eating ? 10 : 0),
     eaten: state.eaten + (eating ? 1 : 0),
@@ -619,7 +806,7 @@ export function createSolo(ctx = {}) {
       options: [[3, "3 · hard", "৩ · কঠিন"], [4, "4", "৪"], [6, "6 · chill", "৬ · আরাম"]] },
     "daily-riddle": { key: "startClues", label: ["Clues at start", "শুরুতে ক্লু"], def: 1,
       options: [[1, "1", "১"], [2, "2", "২"]] },
-    "daily-quiz": { key: "timerSecs", label: ["Timer per question", "প্রতি প্রশ্নে সময়"], def: 0,
+    "daily-quiz": { key: "timerSecs", label: ["Timer per question", "প্রতি প্রশ্নে সময়"], def: 15,
       options: [[0, "Off", "বন্ধ"], [10, "10s", "১০ সে"], [15, "15s", "১৫ সে"], [30, "30s", "৩০ সে"]] },
     "wyr": { key: "roundLen", label: ["Round length", "রাউন্ড কত লম্বা"], def: 10,
       options: [[5, "5 picks", "৫টা"], [10, "10 picks", "১০টা"], [0, "Endless", "শেষ নাই"]] },
@@ -633,6 +820,10 @@ export function createSolo(ctx = {}) {
       options: [[1024, "1024", "১০২৪"], [2048, "2048", "২০৪৮"], [4096, "4096", "৪০৯৬"]] },
     "memory": { key: "pairs", label: ["Pairs", "জোড়া"], def: 8,
       options: [[6, "6 · easy", "৬ · সহজ"], [8, "8", "৮"], [12, "12 · hard", "১২ · কঠিন"]] },
+    "impostor-bots": { key: "difficulty", label: ["Bot sharpness", "বট কত চালাক"], def: "normal",
+      options: [["easy", "Easy", "সহজ"], ["normal", "Normal", "সাধারণ"], ["hard", "Hard", "কঠিন"]] },
+    "daily-word": { key: "tries", label: ["Tries", "কয়বার চেষ্টা"], def: 6,
+      options: [[6, "6", "৬"], [8, "8 · chill", "৮ · আরাম"]] },
   };
   let soloCfg = storeGet("pd_solo_cfg", {});
   let showTweak = "";
@@ -654,13 +845,25 @@ export function createSolo(ctx = {}) {
       </div></div>`;
   }
 
+  let celebrated = storeGet("pd_solo_milestone", "");
   function saveDaily() {
     storeSet("pd_solo_daily", daily);
     const done = dailyDone();
     if (done.count === 3) {
       streak = applyDailyCompletion(streak, daily.date);
       storeSet("pd_solo_streak", streak);
+      const badge = streakBadge(streak.count);
+      if (badge && streak.count === badge && celebrated !== daily.date + ":" + badge) {
+        celebrated = daily.date + ":" + badge;
+        storeSet("pd_solo_milestone", celebrated);
+        cue("daily");
+        toast(L(`${badge}-day streak badge earned!`, `${fmt(badge)} দিনের ধারার ব্যাজ পেয়ে গেছো!`));
+      }
     }
+  }
+  function dailyScore() {
+    ensureDaily();
+    return quizScore() * 10 + (daily.riddle.points || 0) + (daily.groups.status === "won" ? 50 : 0);
   }
   function dailyDone() {
     ensureDaily();
@@ -683,7 +886,26 @@ export function createSolo(ctx = {}) {
       streak: eff.count,
       frozen: eff.frozen,
       freezeAvailable: eff.freezeAvailable,
+      badge: streakBadge(eff.count),
+      nextMilestone: nextStreakMilestone(eff.count),
     };
+  }
+  let league = storeGet("pd_solo_league", {});
+  function leagueHtml(status) {
+    const week = weekKey(daily.date);
+    const rows = leagueStandings(league, week);
+    const table = rows.length ? `<ol class="solo-league">${rows.map((row, i) => `
+      <li><span>${fmt(i + 1)}</span><strong>${esc(row.name)}</strong>
+      <span>${fmt(row.total)} ${esc(L("pts", "পয়েন্ট"))} · ${fmt(row.days)} ${esc(L("days", "দিন"))}</span></li>`).join("")}</ol>` : "";
+    const entry = status.allDone ? `
+      <div class="solo-field">
+        <label for="solo-league-name">${esc(L("Add today's score", "আজকের স্কোর যোগ করো"))} (${fmt(dailyScore())} ${esc(L("pts", "পয়েন্ট"))})</label>
+        <input id="solo-league-name" class="solo-input" type="text" maxlength="24" autocomplete="off"
+          placeholder="${esc(L("Your name", "তোমার নাম"))}">
+      </div>
+      <div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-marigold" data-act="solo:league:add">${esc(L("Add to league", "লিগে যোগ করো"))}</button></div>`
+      : `<p class="solo-note">${esc(L("Finish today's Daily 3, then add your score here. Same phone, friends take turns.", "আজকের ৩টা শেষ করে স্কোর যোগ করো। একই ফোনে বন্ধুরা পালা করে খেলতে পারে।"))}</p>`;
+    return `<h3 class="solo-section">${esc(L("This week's league", "এই সপ্তাহের লিগ"))}</h3>${table}${entry}`;
   }
   function saveBest() { storeSet("pd_solo_best", best); }
   function bumpBest(key, value) {
@@ -700,6 +922,21 @@ export function createSolo(ctx = {}) {
   }
 
   let wyrState = { order: seededShuffle(WYR.map((_, i) => i)), pos: 0, picked: "", counts: null, source: "", pending: false };
+  let botState = null;
+  let wordStore = storeGet("pd_solo_word", null);
+  function wordState() {
+    ensureDaily();
+    if (!wordStore || wordStore.date !== daily.date) {
+      wordStore = { date: daily.date, bn: { guesses: [], status: "playing" }, en: { guesses: [], status: "playing" } };
+      storeSet("pd_solo_word", wordStore);
+    }
+    return wordStore[lang()];
+  }
+  let customStore = storeGet("pd_solo_custom", { riddles: [], quiz: [] });
+  if (!Array.isArray(customStore.riddles)) customStore.riddles = [];
+  if (!Array.isArray(customStore.quiz)) customStore.quiz = [];
+  let customPlay = null;
+  let customMsg = "";
   let higherState = runs.higher && runs.higher.current ? runs.higher : null;
   if (!higherState) {
     const first = HIGHER_LOWER_ITEMS[Math.floor(Math.random() * HIGHER_LOWER_ITEMS.length)];
@@ -742,8 +979,14 @@ export function createSolo(ctx = {}) {
     else { currentId = null; rerender(); }
   }
 
-  // share text builders, spoiler free
-  function shareTextFor(kind) {
+  function siteUrl() {
+    if (typeof ctx.siteUrl === "function") return ctx.siteUrl();
+    if (typeof location !== "undefined" && location.origin) return location.origin + location.pathname;
+    return "https://shehjadnoor.github.io/party-door/";
+  }
+  // share text builders, spoiler free. every share
+  // carries the site link so a forwarded card recruits
+  function shareTextRaw(kind) {
     ensureDaily();
     const bn = lang() === "bn";
     const head = bn ? `PartyDoor একা খেলো · ${daily.date}` : `PartyDoor Solo · ${daily.date}`;
@@ -780,20 +1023,99 @@ export function createSolo(ctx = {}) {
     if (kind === "memory") {
       return bn ? `PartyDoor জোড়া মেলাও: ${fmt(memoryState.moves)} চালে শেষ` : `PartyDoor Memory Match: done in ${memoryState.moves} moves`;
     }
+    if (kind === "word") {
+      const st = wordState();
+      const grid = st.guesses.map((g) => g.marks.map((m) => WORD_MARKS[m]).join("")).join("\n");
+      const line = st.status === "won"
+        ? (bn ? `আজকের শব্দ ${fmt(st.guesses.length)} চেষ্টায় ধরে ফেলেছি` : `Daily Word solved in ${st.guesses.length} tries`)
+        : (bn ? "আজকের শব্দটা আমাকে হারিয়েছে" : "The Daily Word beat me today");
+      return `${head}\n${line}\n${grid}`;
+    }
+    if (kind === "bots") {
+      const line = botState && botState.won
+        ? (bn ? "বটদের মাঝে ফাঁকিবাজকে ধরে ফেলেছি!" : "Caught the impostor among the bots!")
+        : (bn ? "বটদের ফাঁকিবাজটা পালিয়ে গেল" : "The bot impostor got away");
+      return `${head}\n${line}`;
+    }
     // whole daily card
     const status = dailyStatus();
     const marks = DAILY_IDS.map((id) => status.done[id] ? "🟩" : "⬜").join("");
     const quizLine = daily.quiz.status !== "playing" ? ` · ${bn ? "কুইজ" : "Quiz"} ${fmt(quizScore())}/${fmt(10)}` : "";
     return `${head}\n${marks} ${fmt(status.count)}/${fmt(3)}${quizLine}\n${bn ? `ধারা ${fmt(status.streak)} দিন` : `Streak ${status.streak} days`}`;
   }
-  function doShare(kind) {
+  function shareTextFor(kind) {
+    const raw = shareTextRaw(kind);
+    const url = siteUrl();
+    return url && !raw.includes(url) ? raw + "\n" + url : raw;
+  }
+  // poster png card, same look as the party result card
+  function makeSoloCard(kind) {
+    if (typeof document === "undefined") return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = 1080; canvas.height = 1350;
+    const c = canvas.getContext("2d");
+    c.fillStyle = "#1d3fe0"; c.fillRect(0, 0, 1080, 1350);
+    c.fillStyle = "#ffc531"; c.fillRect(756, 72, 252, 252);
+    c.fillStyle = "#101e6e"; c.fillRect(828, 108, 108, 216);
+    c.fillStyle = "#ff5a4e";
+    c.beginPath(); c.moveTo(882, 108); c.lineTo(936, 324); c.lineTo(882, 324); c.closePath(); c.fill();
+    c.fillStyle = "#fff7e8";
+    c.beginPath(); c.arc(920, 208, 10, 0, 7); c.fill();
+    c.textAlign = "left";
+    c.font = "190px Anton, 'Archivo Black', Arial, sans-serif";
+    c.fillStyle = "#fff7e8"; c.fillText("PARTY", 64, 252);
+    c.fillStyle = "#ffc531"; c.fillText("DOOR", 64, 428);
+    const doorW = c.measureText("DOOR").width;
+    c.fillStyle = "#ff5a4e"; c.fillText(".", 64 + doorW, 428);
+    const lines = wrapCardLines(shareTextRaw(kind), 30).slice(0, 9);
+    let y = 580;
+    lines.forEach((line, i) => {
+      c.font = (i === 0 ? "800 52px" : "700 46px") + " 'Hind Siliguri', system-ui, sans-serif";
+      c.fillStyle = i === 0 ? "#ffc531" : "#fff7e8";
+      c.fillText(line, 68, y);
+      y += 74;
+    });
+    c.font = "700 40px 'Hind Siliguri', system-ui, sans-serif";
+    c.fillStyle = "#c9d2ff";
+    c.fillText(siteUrl().replace(/^https?:\/\//, ""), 68, 1278);
+    return canvas;
+  }
+  async function shareCardFile(kind) {
+    const canvas = makeSoloCard(kind);
+    if (!canvas || !canvas.toBlob) return false;
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) return false;
+    const file = new File([blob], "partydoor-solo.png", { type: "image/png" });
+    if (typeof navigator !== "undefined" && navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], text: shareTextFor(kind) });
+      return true;
+    }
+    return false;
+  }
+  function downloadCard(kind) {
+    const canvas = makeSoloCard(kind);
+    if (!canvas) { toast(L("Card not available here", "এখানে কার্ড হবে না")); return; }
+    const a = document.createElement("a");
+    a.download = "partydoor-solo.png";
+    a.href = canvas.toDataURL("image/png");
+    a.click();
+    cue("win");
+  }
+  async function doShare(kind) {
     const value = shareTextFor(kind);
     cue("pop");
+    try {
+      // png card + text first; apps that refuse files
+      // (messenger on some phones) get the text + link
+      if (await shareCardFile(kind)) return;
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    }
     if (typeof ctx.shareText === "function") { ctx.shareText(value); return; }
     if (typeof navigator !== "undefined" && navigator.share) {
       navigator.share({ text: value }).catch(() => {});
     } else if (typeof navigator !== "undefined" && navigator.clipboard) {
-      navigator.clipboard.writeText(value).then(() => toast(L("Copied", "কপি হয়েছে"))).catch(() => {});
+      navigator.clipboard.writeText(value).then(() => toast(L("Copied — paste it anywhere", "কপি হয়েছে — যেখানে খুশি পেস্ট করো"))).catch(() => {});
     } else {
       toast(value);
     }
@@ -806,6 +1128,7 @@ export function createSolo(ctx = {}) {
   function resultActions(kind) {
     return `<div class="solo-btnrow">
       <button type="button" class="solo-btn solo-btn-coral" data-act="solo:share" data-v="${esc(kind)}">${esc(L("Share result", "রেজাল্ট শেয়ার করো"))}</button>
+      <button type="button" class="solo-btn solo-btn-paper" data-act="solo:shareCard" data-v="${esc(kind)}">${esc(L("PNG card", "ছবির কার্ড"))}</button>
       <button type="button" class="solo-btn solo-btn-paper" data-act="solo:invite">${esc(L("Invite friends", "বন্ধুদের ডাকো"))}</button>
     </div>`;
   }
@@ -861,6 +1184,8 @@ export function createSolo(ctx = {}) {
         <p>${esc(L("Bored alone? Daily puzzles plus quick games, no room code needed.", "একা বোর লাগছে? আজকের পাজল আর ঝটপট গেম, রুম কোড লাগবে না।"))}</p>
         <div class="solo-chips">
           <span class="solo-chip solo-chip-solid">★ ${esc(L("Streak", "ধারা"))} ${fmt(status.streak)} ${esc(L("days", "দিন"))}</span>
+          ${status.badge ? `<span class="solo-chip solo-chip-badge">★ ${fmt(status.badge)} ${esc(L("day badge", "দিনের ব্যাজ"))}</span>` : ""}
+          ${status.nextMilestone ? `<span class="solo-chip">${esc(L("Next badge at", "পরের ব্যাজ"))} ${fmt(status.nextMilestone)} ${esc(L("days", "দিনে"))}</span>` : ""}
           <span class="solo-chip">${esc(L("Today", "আজ"))} ${fmt(status.count)}/${fmt(3)}</span>
           <span class="solo-chip">${status.frozen
             ? esc(L("Freeze is saving your streak today", "আজ ফ্রিজ তোমার ধারা বাঁচাচ্ছে"))
@@ -869,10 +1194,13 @@ export function createSolo(ctx = {}) {
               : esc(L("Freeze used this week", "এই সপ্তাহের ফ্রিজ শেষ"))}</span>
         </div>
       </div>
+      ${status.allDone && status.badge && status.streak === status.badge
+        ? `<p class="solo-msg solo-milestone" role="status">★ ${esc(L(`${status.badge}-day streak! Badge earned. Keep it going tomorrow.`, `${fmt(status.badge)} দিনের ধারা! ব্যাজ পেয়ে গেছো। কালও চালিয়ে যাও।`))}</p>` : ""}
       <h3 class="solo-section">${esc(L("Daily 3", "আজকের ৩টা"))}</h3>
       <p class="solo-note">${esc(L("Same puzzles for everyone today. Finish all 3 to keep the streak.", "আজ সবার জন্য একই পাজল। ধারা ধরে রাখতে ৩টাই শেষ করো।"))}</p>
       <div class="solo-rows">${dailyRows}</div>
       ${status.count ? `<div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-marigold" data-act="solo:share" data-v="daily">${esc(L("Share today's card", "আজকের কার্ড শেয়ার করো"))}</button></div>` : ""}
+      ${leagueHtml(status)}
       <h3 class="solo-section">${esc(L("Anytime", "যেকোনো সময়"))}</h3>
       <div class="solo-grid">${anytimeCards}</div>
       <div class="solo-btnrow">
@@ -1015,6 +1343,7 @@ export function createSolo(ctx = {}) {
         <span>${esc(L("Score", "স্কোর"))} ${fmt(quizScore())}</span>
       </div>
       <div class="solo-progress"><span style="width:${(state.idx / 10) * 100}%"></span></div>
+      <p class="solo-note">${esc(L("Today's mix", "আজকের মিশ্রণ"))}: ${[...new Set(questions.map((x) => x.cat[lang()]))].map((c) => `<span class="solo-scope">${esc(c)}</span>`).join(" ")}</p>
       <div class="solo-meta-row">
         ${Number(tweakVal("daily-quiz")) ? `<span class="solo-qtime" data-solo-qtime>${fmt(Number(tweakVal("daily-quiz")))}</span>` : ""}
       </div>
@@ -1037,8 +1366,8 @@ export function createSolo(ctx = {}) {
       } else if (wyrState.counts) {
         const pct = wyrPercent(wyrState.counts.a, wyrState.counts.b);
         const label = wyrState.source === "everyone"
-          ? L(`from ${fmt(pct.total)} votes`, `${fmt(pct.total)} ভোট থেকে`)
-          : L(`on this phone · ${fmt(pct.total)} votes`, `এই ফোনে · ${fmt(pct.total)} ভোট`);
+          ? L(`everyone's votes · ${fmt(pct.total)} votes`, `সবার ভোট · ${fmt(pct.total)} ভোট`)
+          : L(`on this phone only for now · ${fmt(pct.total)} votes`, `আপাতত এই ফোনের ভোটই · ${fmt(pct.total)} ভোট`);
         reveal = `<div class="solo-split">
           <div class="solo-bar-row"><span>${text(item.a)}</span><strong>${fmt(pct.aPct)}%</strong></div>
           <div class="solo-bar"><span style="width:${pct.aPct}%"></span></div>
@@ -1073,6 +1402,7 @@ export function createSolo(ctx = {}) {
         ? `<span class="solo-hl-value">${fmtVal(item.value)} <small>${text(item.unit)}</small></span>`
         : `<span class="solo-hl-value solo-hl-hidden">?</span>
            <small>${text(item.unit)}</small>`}
+      ${item.asOf ? `<small class="solo-asof">${esc(L("figures as of", "হিসাব"))} ${esc(lang() === "bn" ? String(item.asOf).replace(/\d/g, (d) => "০১২৩৪৫৬৭৮৯"[d]) : item.asOf)}</small>` : ""}
     </div>`;
   }
   function renderHigher() {
@@ -1089,7 +1419,7 @@ export function createSolo(ctx = {}) {
           ? esc(L("Right!", "ঠিক!"))
           : esc(L("Wrong way. Run over.", "উল্টো হলো। ধারা শেষ।"))}</p>
         ${bar(a)}${bar(b)}
-        <p class="solo-note">${text(b.unit)} · ${esc(L("rounded figures", "গোল করে দেওয়া হিসাব"))}</p>
+        <p class="solo-note">${text(b.unit)} · ${esc(L("rounded figures", "গোল করে দেওয়া হিসাব"))}${b.asOf ? ` · ${esc(L("as of", "হিসাব"))} ${esc(lang() === "bn" ? String(b.asOf).replace(/\d/g, (d) => "০১২৩৪৫৬৭৮৯"[d]) : b.asOf)}` : ""}</p>
         ${s.status === "over"
           ? `${resultActions("higher")}
              <div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-marigold" data-act="solo:hl:restart">${esc(L("Play again", "আবার খেলো"))}</button></div>`
@@ -1167,7 +1497,7 @@ export function createSolo(ctx = {}) {
       <div class="solo-canvas-wrap">
         <canvas class="solo-canvas" data-solo-snake width="360" height="360" aria-label="${esc(L("Snake board", "সাপের বোর্ড"))}"></canvas>
         ${s.status !== "playing" ? `<div class="solo-overlay">
-          <p>${s.status === "over" ? esc(L("Game over.", "খেলা শেষ।")) : s.status === "paused" ? esc(L("Paused", "থামানো আছে")) : esc(L("Swipe, use the pad, or arrow keys.", "সোয়াইপ করো, প্যাড বা অ্যারো কি ব্যবহার করো।"))}</p>
+          <p>${s.status === "over" ? esc(L("Game over.", "খেলা শেষ।")) : s.status === "paused" ? esc(L("Paused", "থামানো আছে")) : `<span class="solo-touch-hint">${esc(L("Swipe on the board to turn.", "বোর্ডে সোয়াইপ করলেই ঘুরবে।"))}</span><span class="solo-keys-hint">${esc(L("Arrow keys or WASD to turn.", "অ্যারো কি বা WASD দিয়ে ঘোরাও।"))}</span>`}</p>
           ${s.status === "over" ? `<p class="solo-score-big">${fmt(s.score)}</p>` : ""}
           <button type="button" class="solo-btn solo-btn-marigold" data-act="${s.status === "over" ? "solo:snake:restart" : "solo:snake:start"}">
             ${esc(s.status === "over" ? L("Play again", "আবার খেলো") : s.status === "paused" ? L("Resume", "আবার শুরু") : L("Start", "শুরু করো"))}</button>
@@ -1193,7 +1523,7 @@ export function createSolo(ctx = {}) {
         ${bestLine("merge", "Best", "সেরা")}
         <button type="button" class="solo-pill" data-act="solo:merge:pause">${esc(s.status === "paused" ? L("Resume", "আবার শুরু") : L("Pause", "থামাও"))}</button>
       </div>
-      <p class="solo-note">${esc(L("Swipe or use arrows. Same numbers merge.", "সোয়াইপ করো বা অ্যারো ব্যবহার করো। একই সংখ্যা মিলে যাবে।"))}</p>
+      <p class="solo-note"><span class="solo-touch-hint">${esc(L("Swipe the board. Same numbers merge.", "বোর্ডে সোয়াইপ করো। একই সংখ্যা মিলে যাবে।"))}</span><span class="solo-keys-hint">${esc(L("Arrow keys or WASD. Same numbers merge.", "অ্যারো কি বা WASD। একই সংখ্যা মিলে যাবে।"))}</span></p>
       <div class="solo-merge-wrap" data-solo-merge>
         <div class="solo-merge-board">${tiles}</div>
         ${s.status === "paused" ? `<div class="solo-overlay"><p>${esc(L("Paused", "থামানো আছে"))}</p>
@@ -1237,6 +1567,197 @@ export function createSolo(ctx = {}) {
     </section>`;
   }
 
+  function botClueOptions(round) {
+    const w = round.word;
+    const other = BOT_WORDS.find((x) => x.id !== w.id && x.cat.en === w.cat.en) || BOT_WORDS[0];
+    const mk = (clue, suspicion) => ({ clue, suspicion });
+    const options = round.youImpostor
+      ? [mk({ en: w.vague.en[0], bn: w.vague.bn[0] }, 1),
+         mk({ en: w.vague.en[1], bn: w.vague.bn[1] }, 1),
+         mk({ en: other.clues.en[0], bn: other.clues.bn[0] }, 2),
+         mk({ en: other.clues.en[1], bn: other.clues.bn[1] }, 2)]
+      : [mk({ en: w.clues.en[0], bn: w.clues.bn[0] }, 0),
+         mk({ en: w.clues.en[1], bn: w.clues.bn[1] }, 0),
+         mk({ en: w.vague.en[0], bn: w.vague.bn[0] }, 1),
+         mk({ en: other.clues.en[0], bn: other.clues.bn[0] }, 2)];
+    return seededShuffle(options, "bot-clues:" + w.id + ":" + Date.now());
+  }
+  function startBots() {
+    const round = createBotRound(Math.random, String(tweakVal("impostor-bots") || "normal"));
+    botState = { phase: "card", round, options: botClueOptions(round), yourClue: null, votes: null, yourVote: "", won: false };
+  }
+  function renderBots() {
+    const game = gameById("impostor-bots");
+    if (!botState) {
+      return `<section class="solo-root">${header(game)}
+        <p class="solo-note">${esc(L("You and 5 bots get a secret word. One of you does not know it. Give a clue, read theirs, then vote the faker out.", "তুমি আর ৫ বট একটা গোপন শব্দ পাবে। একজন সেটা জানবে না। ক্লু দাও, ওদেরটা পড়ো, তারপর ফাঁকিবাজকে ভোটে বের করো।"))}</p>
+        ${best.botsWins ? `<p class="solo-best">${esc(L("Rounds won", "জেতা রাউন্ড"))} ${fmt(best.botsWins)}</p>` : ""}
+        <div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-coral" data-act="solo:bots:start">${esc(L("Start round", "রাউন্ড শুরু করো"))}</button></div>
+      </section>`;
+    }
+    const st = botState;
+    const round = st.round;
+    let body = "";
+    if (st.phase === "card") {
+      body = `<div class="solo-result solo-reveal">
+        <p class="solo-note">${esc(L("Category", "বিষয়"))}: <strong>${text(round.word.cat)}</strong></p>
+        ${round.youImpostor
+          ? `<p class="solo-result-big">${esc(L("You are the impostor!", "তুমিই ফাঁকিবাজ!"))}</p>
+             <p>${esc(L("You do not know the word. Blend in with a safe clue.", "তুমি শব্দটা জানো না। নিরাপদ ক্লু দিয়ে মিশে যাও।"))}</p>`
+          : `<p class="solo-note">${esc(L("Your secret word", "তোমার গোপন শব্দ"))}</p>
+             <p class="solo-answer">${text(round.word.word)}</p>`}
+        <div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-coral" data-act="solo:bots:clues">${esc(L("Give my clue", "আমার ক্লু দিই"))}</button></div>
+      </div>`;
+    } else if (st.phase === "clues") {
+      body = `<p class="solo-prompt">${esc(L("Pick your clue", "তোমার ক্লুটা বেছে নাও"))}</p>
+        <div class="solo-options">${st.options.map((opt, i) => `
+          <button type="button" class="solo-option" data-act="solo:bots:clue" data-v="${i}">${text(opt.clue)}</button>`).join("")}
+        </div>
+        <p class="solo-note">${esc(L("Too vague looks fake. Too specific helps the impostor.", "বেশি ঘোলাটে হলে ফাঁকিবাজ মনে হবে। বেশি স্পষ্ট হলে ফাঁকিবাজ সুবিধা পাবে।"))}</p>`;
+    } else if (st.phase === "vote") {
+      const rows = round.bots.map((bot) => `
+        <div class="solo-bot-row">
+          <strong>${text(bot.name)}</strong>
+          <span>“${text(bot.clue)}”</span>
+          ${round.youImpostor ? "" : `<button type="button" class="solo-pill" data-act="solo:bots:vote" data-v="${esc(bot.id)}">${esc(L("Vote", "ভোট"))}</button>`}
+        </div>`).join("");
+      body = `<p class="solo-prompt">${esc(L("Everyone's clues", "সবার ক্লু"))}</p>
+        <div class="solo-bot-row solo-bot-you"><strong>${esc(L("You", "তুমি"))}</strong><span>“${text(st.yourClue.clue)}”</span></div>
+        ${rows}
+        ${round.youImpostor
+          ? `<p class="solo-note">${esc(L("The bots are deciding who looks fake…", "বটরা ঠিক করছে কাকে ফাঁকিবাজ মনে হচ্ছে…"))}</p>
+             <div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-coral" data-act="solo:bots:reveal">${esc(L("See the vote", "ভোট দেখো"))}</button></div>`
+          : `<p class="solo-note">${esc(L("Tap Vote on who you think is faking.", "যাকে ফাঁকিবাজ মনে হয় তার পাশে ভোট চাপো।"))}</p>`}`;
+    } else {
+      const tally = {};
+      for (const v of [...(st.votes || []), ...(st.yourVote ? [st.yourVote] : [])]) tally[v] = (tally[v] || 0) + 1;
+      const nameOf = (id) => id === "you" ? L("You", "তুমি") : text((round.bots.find((b) => b.id === id) || {}).name);
+      const voteLines = round.bots.map((bot, i) => `
+        <li><strong>${text(bot.name)}</strong> ${esc(L("voted", "ভোট দিল"))} ${esc(nameOf(st.votes[i]))}
+        <small>${bot.isImpostor ? esc(L("the impostor deflecting", "ফাঁকিবাজটা ঘুরিয়ে দিল")) : esc(L("judged the clues", "ক্লু দেখে বিচার করল"))}</small></li>`).join("");
+      body = `<div class="solo-result solo-reveal">
+        <p class="solo-result-big">${st.won
+          ? esc(round.youImpostor ? L("You fooled the bots!", "বটদের ঠকিয়ে দিলে!") : L("Impostor caught!", "ফাঁকিবাজ ধরা পড়ল!"))
+          : esc(round.youImpostor ? L("The bots caught you.", "বটরা তোমাকে ধরে ফেলল।") : L("The impostor escaped.", "ফাঁকিবাজটা পালিয়ে গেল।"))}</p>
+        <p>${esc(L("The word was", "শব্দটা ছিল"))} <strong>${text(round.word.word)}</strong> · ${esc(L("Impostor", "ফাঁকিবাজ"))}: <strong>${esc(round.youImpostor ? L("You", "তুমি") : nameOf(round.bots[round.impostorBot].id))}</strong></p>
+        <p class="solo-note">${esc(L("Votes", "ভোট"))}: ${Object.entries(tally).map(([id, n]) => `${esc(nameOf(id))} ${fmt(n)}`).join(" · ")}</p>
+        <ol class="solo-review">${voteLines}</ol>
+        ${resultActions("bots")}
+        <div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-marigold" data-act="solo:bots:start">${esc(L("Play again", "আবার খেলো"))}</button></div>
+      </div>`;
+    }
+    return `<section class="solo-root">${header(game)}${body}</section>`;
+  }
+
+  function renderWord() {
+    const game = gameById("daily-word");
+    const st = wordState();
+    const answer = dailyWordForDate(daily.date, lang());
+    const answerTiles = graphemes(answer);
+    const tries = Number(tweakVal("daily-word")) || 6;
+    const rows = [];
+    for (let r = 0; r < tries; r++) {
+      const guess = st.guesses[r];
+      const tiles = answerTiles.map((_, i) => guess
+        ? `<span class="solo-wordtile solo-wordtile-${guess.marks[i]}">${esc(guess.tiles[i] || "")}</span>`
+        : `<span class="solo-wordtile"></span>`).join("");
+      rows.push(`<div class="solo-wordrow">${tiles}</div>`);
+    }
+    const used = {};
+    for (const g of st.guesses) g.tiles.forEach((tile, i) => {
+      const rank = { absent: 0, present: 1, exact: 2 };
+      if (!used[tile] || rank[g.marks[i]] > rank[used[tile]]) used[tile] = g.marks[i];
+    });
+    const usedChips = Object.entries(used).map(([tile, mark]) =>
+      `<span class="solo-usedchip solo-wordtile-${mark}">${esc(tile)}</span>`).join("");
+    let body = "";
+    if (st.status === "playing") {
+      body = `<div class="solo-field">
+          <label for="solo-word-input">${esc(lang() === "bn"
+            ? `তোমার আন্দাজ (${fmt(answerTiles.length)} অক্ষর)`
+            : `Your guess (${answerTiles.length} letters)`)}</label>
+          <input id="solo-word-input" class="solo-input" type="text" autocomplete="off"
+            placeholder="${esc(lang() === "bn" ? "শব্দটা লেখো…" : "Type a word…")}">
+        </div>
+        ${st.msg ? `<p class="solo-msg" role="status">${esc(st.msg)}</p>` : ""}
+        <div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-coral" data-act="solo:word:guess">${esc(L("Guess", "আন্দাজ করো"))}</button></div>
+        <p class="solo-note">${esc(lang() === "bn"
+          ? "সবুজ মানে ঠিক জায়গায়, হলুদ মানে শব্দে আছে কিন্তু অন্য জায়গায়। যেকোনো ৩ অক্ষরের শব্দই চলবে।"
+          : "Green is the right spot, yellow is in the word elsewhere. Any 5-letter guess counts.")}</p>`;
+    } else {
+      body = `<div class="solo-result solo-reveal">
+        <p class="solo-result-big">${st.status === "won"
+          ? esc(L("Got it!", "ধরে ফেলেছো!"))
+          : esc(L("Out of tries.", "চেষ্টা শেষ।"))}</p>
+        <p class="solo-answer">${esc(answer)}</p>
+        ${resultActions("word")}
+      </div>`;
+    }
+    return `<section class="solo-root">${header(game)}
+      <div class="solo-wordboard">${rows.join("")}</div>
+      ${usedChips ? `<div class="solo-usedchips">${usedChips}</div>` : ""}
+      ${body}</section>`;
+  }
+
+  function renderCustom() {
+    const game = gameById("custom");
+    if (customPlay) {
+      const item = customPlay.kind === "riddle"
+        ? customStore.riddles.find((r) => r.id === customPlay.id)
+        : customStore.quiz.find((q) => q.id === customPlay.id);
+      if (!item) customPlay = null;
+      else {
+        const body = customPlay.done
+          ? `<div class="solo-result solo-reveal"><p class="solo-result-big">${esc(customPlay.msg)}</p>
+             <div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-marigold" data-act="solo:custom:back">${esc(L("Back to my list", "আমার তালিকায় ফিরো"))}</button></div></div>`
+          : customPlay.kind === "riddle"
+            ? `<p class="solo-prompt">${esc(item.clue)}</p>
+               <div class="solo-field"><label for="solo-custom-input">${esc(L("Your guess", "তোমার আন্দাজ"))}</label>
+               <input id="solo-custom-input" class="solo-input" type="text" autocomplete="off"></div>
+               ${customPlay.msg ? `<p class="solo-msg">${esc(customPlay.msg)}</p>` : ""}
+               <div class="solo-btnrow">
+                 <button type="button" class="solo-btn solo-btn-coral" data-act="solo:custom:guess">${esc(L("Guess", "আন্দাজ করো"))}</button>
+                 <button type="button" class="solo-btn solo-btn-ghost" data-act="solo:custom:back">${esc(L("Back", "ফিরো"))}</button>
+               </div>`
+            : `<p class="solo-prompt">${esc(item.q)}</p>
+               <div class="solo-options">${customPlay.options.map((opt, i) => `
+                 <button type="button" class="solo-option" data-act="solo:custom:answer" data-v="${i}">${esc(opt)}</button>`).join("")}
+               </div>
+               <div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-ghost" data-act="solo:custom:back">${esc(L("Back", "ফিরো"))}</button></div>`;
+        return `<section class="solo-root">${header(game)}${body}</section>`;
+      }
+    }
+    const riddleRows = customStore.riddles.map((r) => `
+      <div class="solo-bot-row"><span>${esc(r.clue)}</span>
+        <button type="button" class="solo-pill" data-act="solo:custom:playRiddle" data-v="${esc(r.id)}">${esc(L("Play", "খেলো"))}</button>
+        <button type="button" class="solo-pill" data-act="solo:custom:delRiddle" data-v="${esc(r.id)}" aria-label="${esc(L("Delete", "মুছে দাও"))}">✕</button>
+      </div>`).join("");
+    const quizRows = customStore.quiz.map((q) => `
+      <div class="solo-bot-row"><span>${esc(q.q)}</span>
+        <button type="button" class="solo-pill" data-act="solo:custom:playQuiz" data-v="${esc(q.id)}">${esc(L("Play", "খেলো"))}</button>
+        <button type="button" class="solo-pill" data-act="solo:custom:delQuiz" data-v="${esc(q.id)}" aria-label="${esc(L("Delete", "মুছে দাও"))}">✕</button>
+      </div>`).join("");
+    const field = (id, label, ph) => `<div class="solo-field"><label for="${id}">${esc(label)}</label>
+      <input id="${id}" class="solo-input" type="text" maxlength="140" autocomplete="off" placeholder="${esc(ph)}"></div>`;
+    return `<section class="solo-root">${header(game)}
+      <p class="solo-note">${esc(L("Saved only on this phone. Make inside-joke riddles and quiz questions for friends.", "শুধু এই ফোনেই সেভ থাকে। বন্ধুদের জন্য ভেতরের মজার ধাঁধা আর কুইজ বানাও।"))}</p>
+      ${customMsg ? `<p class="solo-msg" role="status">${esc(customMsg)}</p>` : ""}
+      <h3 class="solo-section">${esc(L("New riddle", "নতুন ধাঁধা"))}</h3>
+      ${field("solo-custom-clue", L("Clue", "ক্লু"), L("It rings but has no mouth…", "বাজে কিন্তু মুখ নেই…"))}
+      ${field("solo-custom-answer", L("Answer", "উত্তর"), L("Bell", "ঘণ্টা"))}
+      <div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-marigold" data-act="solo:custom:addRiddle">${esc(L("Save riddle", "ধাঁধা সেভ করো"))}</button></div>
+      ${riddleRows}
+      <h3 class="solo-section">${esc(L("New quiz question", "নতুন কুইজ প্রশ্ন"))}</h3>
+      ${field("solo-custom-q", L("Question", "প্রশ্ন"), L("Who eats the most biryani?", "বিরিয়ানি সবচেয়ে বেশি খায় কে?"))}
+      ${field("solo-custom-correct", L("Correct answer", "সঠিক উত্তর"), "")}
+      ${field("solo-custom-wrong1", L("Wrong option 1", "ভুল অপশন ১"), "")}
+      ${field("solo-custom-wrong2", L("Wrong option 2", "ভুল অপশন ২"), "")}
+      ${field("solo-custom-wrong3", L("Wrong option 3", "ভুল অপশন ৩"), "")}
+      <div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-marigold" data-act="solo:custom:addQuiz">${esc(L("Save question", "প্রশ্ন সেভ করো"))}</button></div>
+      ${quizRows}
+    </section>`;
+  }
+
   function renderGame(id) {
     ensureDaily();
     currentId = id;
@@ -1250,6 +1771,9 @@ export function createSolo(ctx = {}) {
       case "snake": return renderSnake();
       case "merge": return renderMerge();
       case "memory": return renderMemory();
+      case "impostor-bots": return renderBots();
+      case "daily-word": return renderWord();
+      case "custom": return renderCustom();
       default:
         currentId = null;
         return renderShelf();
@@ -1272,7 +1796,18 @@ export function createSolo(ctx = {}) {
       return true;
     }
     if (act === "share") { doShare(v || "daily"); return true; }
+    if (act === "shareCard") { downloadCard(v || "daily"); return true; }
     if (act === "invite") { doInvite(); return true; }
+    if (act === "league:add") {
+      const input = typeof document !== "undefined" ? document.querySelector("#solo-league-name") : null;
+      const name = input ? input.value : "";
+      if (!name.trim()) { toast(L("Write your name first", "আগে নামটা লেখো")); return true; }
+      league = leagueAddScore(league, weekKey(daily.date), name, daily.date, dailyScore());
+      storeSet("pd_solo_league", league);
+      cue("win");
+      rerender();
+      return true;
+    }
 
     if (act === "tweakOpen") { showTweak = showTweak === v ? "" : v; cue("tap"); rerender(); return true; }
     if (act === "tweak") {
@@ -1434,12 +1969,16 @@ export function createSolo(ctx = {}) {
         if (typeof ctx.voteWyr === "function") {
           wyrState.pending = true;
           wyrState.counts = null;
+          const votedItemId = item.id;
+          const votedPos = wyrState.pos;
           rerender();
           // real aggregate counts only. if the call fails or
           // returns nothing, fall back to this phone's votes.
           Promise.resolve()
             .then(() => ctx.voteWyr(item.id, wyrState.picked))
             .then((counts) => {
+              // a slow vote must not land on the next question
+              if (wyrState.pos !== votedPos || WYR[wyrState.order[wyrState.pos % wyrState.order.length]].id !== votedItemId) return;
               if (counts && Number.isFinite(Number(counts.a)) && Number.isFinite(Number(counts.b))) {
                 wyrState.counts = { a: Number(counts.a), b: Number(counts.b) };
                 wyrState.source = "everyone";
@@ -1449,6 +1988,7 @@ export function createSolo(ctx = {}) {
               }
             })
             .catch(() => {
+              if (wyrState.pos !== votedPos) return;
               wyrState.counts = { ...wyrLocal[item.id] };
               wyrState.source = "phone";
             })
@@ -1577,7 +2117,11 @@ export function createSolo(ctx = {}) {
       const s = snakeState;
       if (act === "snake:dir") {
         const dirs = { up: { x: 0, y: -1 }, down: { x: 0, y: 1 }, left: { x: -1, y: 0 }, right: { x: 1, y: 0 } };
-        if (dirs[v]) snakeState = { ...setSnakeDirection(s, dirs[v]), status: s.status };
+        if (dirs[v]) {
+          const next = setSnakeDirection(s, dirs[v]);
+          if (next !== s && typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(8);
+          snakeState = { ...next, status: s.status };
+        }
         return true;
       }
       if (act === "snake:start") {
@@ -1669,11 +2213,150 @@ export function createSolo(ctx = {}) {
       return true;
     }
 
+    if (act.startsWith("bots:")) {
+      if (act === "bots:start") { cue("pop"); startBots(); rerender(); return true; }
+      if (!botState) return true;
+      const st = botState;
+      if (act === "bots:clues") { cue("tap"); st.phase = "clues"; }
+      else if (act === "bots:clue") {
+        st.yourClue = st.options[Number(v)] || st.options[0];
+        st.phase = "vote";
+        cue("pop");
+      } else if (act === "bots:vote" || act === "bots:reveal") {
+        st.yourVote = act === "bots:vote" ? v : "";
+        st.votes = botVotes(st.round, st.yourClue ? st.yourClue.suspicion : 1);
+        const tally = {};
+        for (const vote of [...st.votes, ...(st.yourVote ? [st.yourVote] : [])]) tally[vote] = (tally[vote] || 0) + 1;
+        const top = Math.max(...Object.values(tally));
+        const leaders = Object.keys(tally).filter((id) => tally[id] === top);
+        if (st.round.youImpostor) {
+          st.won = !(leaders.length === 1 && leaders[0] === "you");
+        } else {
+          const impostorId = st.round.bots[st.round.impostorBot].id;
+          st.won = leaders.length === 1 && leaders[0] === impostorId;
+        }
+        st.phase = "result";
+        if (st.won) { best.botsWins = (best.botsWins || 0) + 1; saveBest(); cue("win"); }
+        else cue("error");
+      } else return false;
+      rerender();
+      return true;
+    }
+
+    if (act.startsWith("word:")) {
+      if (act !== "word:guess") return false;
+      const st = wordState();
+      if (st.status !== "playing") return true;
+      const input = typeof document !== "undefined" ? document.querySelector("#solo-word-input") : null;
+      const raw = (input ? input.value : (v || "")).trim();
+      const answer = dailyWordForDate(daily.date, lang());
+      const answerTiles = graphemes(answer);
+      const guessTiles = lang() === "bn" ? graphemes(raw) : [...raw.toLowerCase()];
+      if (guessTiles.length !== answerTiles.length) {
+        st.msg = lang() === "bn"
+          ? `${fmt(answerTiles.length)} অক্ষরের শব্দ লাগবে`
+          : `Needs ${answerTiles.length} letters`;
+        toast(st.msg);
+        rerender();
+        return true;
+      }
+      if (lang() === "en" && !/^[a-z]+$/.test(raw.toLowerCase())) {
+        st.msg = "Letters only";
+        rerender();
+        return true;
+      }
+      const marks = scoreWordGuess(guessTiles, answerTiles);
+      st.guesses = [...st.guesses, { text: raw, tiles: guessTiles, marks }];
+      st.msg = "";
+      if (marks.every((m) => m === "exact")) { st.status = "won"; cue("win"); }
+      else if (st.guesses.length >= (Number(tweakVal("daily-word")) || 6)) { st.status = "lost"; cue("error"); }
+      else cue("pop");
+      storeSet("pd_solo_word", wordStore);
+      rerender();
+      return true;
+    }
+
+    if (act.startsWith("custom:")) {
+      const read = (id) => {
+        const el = typeof document !== "undefined" ? document.querySelector("#" + id) : null;
+        return el ? el.value.trim() : "";
+      };
+      const saveCustom = () => storeSet("pd_solo_custom", customStore);
+      if (act === "custom:addRiddle") {
+        const clue = read("solo-custom-clue");
+        const answer = read("solo-custom-answer");
+        if (!clue || !answer) { customMsg = L("Write a clue and an answer first.", "আগে ক্লু আর উত্তর লেখো।"); }
+        else {
+          customStore.riddles = [...customStore.riddles, { id: "r" + Date.now().toString(36), clue: clue.slice(0, 140), answer: answer.slice(0, 80) }].slice(-50);
+          saveCustom();
+          customMsg = L("Riddle saved on this phone.", "ধাঁধা এই ফোনে সেভ হয়েছে।");
+          cue("pop");
+        }
+      } else if (act === "custom:addQuiz") {
+        const q = read("solo-custom-q");
+        const correct = read("solo-custom-correct");
+        const wrongs = [read("solo-custom-wrong1"), read("solo-custom-wrong2"), read("solo-custom-wrong3")].filter(Boolean);
+        if (!q || !correct || wrongs.length < 3) { customMsg = L("Fill the question, correct answer and 3 wrong options.", "প্রশ্ন, সঠিক উত্তর আর ৩টা ভুল অপশন লেখো।"); }
+        else if (new Set([correct, ...wrongs].map((x) => x.toLowerCase())).size !== 4) { customMsg = L("Options must all be different.", "অপশনগুলো সব আলাদা হতে হবে।"); }
+        else {
+          customStore.quiz = [...customStore.quiz, { id: "q" + Date.now().toString(36), q: q.slice(0, 140), correct: correct.slice(0, 80), wrongs: wrongs.map((x) => x.slice(0, 80)) }].slice(-50);
+          saveCustom();
+          customMsg = L("Question saved on this phone.", "প্রশ্ন এই ফোনে সেভ হয়েছে।");
+          cue("pop");
+        }
+      } else if (act === "custom:delRiddle") {
+        customStore.riddles = customStore.riddles.filter((r) => r.id !== v);
+        saveCustom(); cue("tap");
+      } else if (act === "custom:delQuiz") {
+        customStore.quiz = customStore.quiz.filter((q) => q.id !== v);
+        saveCustom(); cue("tap");
+      } else if (act === "custom:playRiddle") {
+        customPlay = { kind: "riddle", id: v, msg: "", done: false };
+        cue("tap");
+      } else if (act === "custom:playQuiz") {
+        const item = customStore.quiz.find((q) => q.id === v);
+        if (!item) return true;
+        customPlay = { kind: "quiz", id: v, msg: "", done: false,
+          options: seededShuffle([item.correct, ...item.wrongs], "custom:" + Date.now()) };
+        cue("tap");
+      } else if (act === "custom:guess") {
+        const item = customStore.riddles.find((r) => r.id === (customPlay && customPlay.id));
+        const input = typeof document !== "undefined" ? document.querySelector("#solo-custom-input") : null;
+        const guess = input ? input.value : (v || "");
+        if (!item || !guess.trim()) { toast(L("Type a guess first", "আগে আন্দাজ লেখো")); return true; }
+        if (normalizeGuess(guess) === normalizeGuess(item.answer)) {
+          customPlay.done = true;
+          customPlay.msg = L("Got it! Answer: ", "ধরে ফেলেছো! উত্তর: ") + item.answer;
+          cue("win");
+        } else {
+          customPlay.msg = L("Not it. Try again.", "হলো না। আবার চেষ্টা করো।");
+          cue("error");
+        }
+      } else if (act === "custom:answer") {
+        const item = customStore.quiz.find((q) => q.id === (customPlay && customPlay.id));
+        if (!item) return true;
+        const picked = customPlay.options[Number(v)];
+        customPlay.done = true;
+        customPlay.msg = picked === item.correct
+          ? L("Correct!", "ঠিক!")
+          : L("Not quite. Answer: ", "হলো না। উত্তর: ") + item.correct;
+        cue(picked === item.correct ? "win" : "error");
+      } else if (act === "custom:back") {
+        customPlay = null;
+        cue("tap");
+      } else return false;
+      rerender();
+      return true;
+    }
+
     return false;
   }
 
   // mount and cleanup
+  let rafId = 0;
   function unmount() {
+    if (rafId && typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(rafId);
+    rafId = 0;
     for (const timer of timers) {
       clearInterval(timer);
       clearTimeout(timer);
@@ -1689,10 +2372,18 @@ export function createSolo(ctx = {}) {
     timers.push(timer);
     return timer;
   }
-  function drawSnake() {
+  // prevSnake + alpha let the body glide between grid
+  // steps instead of jumping cell to cell
+  let prevSnake = null;
+  function drawSnake(alpha = 1) {
     if (typeof document === "undefined") return;
     const canvas = document.querySelector("[data-solo-snake]");
     if (!canvas || !canvas.getContext) return;
+    // crisp on retina phones, sized to the real board
+    const cssSize = canvas.clientWidth || 360;
+    const dpr = Math.min(3, (typeof window !== "undefined" && window.devicePixelRatio) || 1);
+    const px = Math.round(cssSize * dpr);
+    if (canvas.width !== px) { canvas.width = px; canvas.height = px; }
     const context = canvas.getContext("2d");
     const s = snakeState;
     const cell = canvas.width / s.size;
@@ -1702,7 +2393,7 @@ export function createSolo(ctx = {}) {
     for (let y = 0; y < s.size; y++) {
       for (let x = 0; x < s.size; x++) {
         context.beginPath();
-        context.arc(x * cell + cell / 2, y * cell + cell / 2, 1.6, 0, Math.PI * 2);
+        context.arc(x * cell + cell / 2, y * cell + cell / 2, Math.max(1.4, cell * 0.07), 0, Math.PI * 2);
         context.fill();
       }
     }
@@ -1710,33 +2401,63 @@ export function createSolo(ctx = {}) {
     context.beginPath();
     context.arc(s.food.x * cell + cell / 2, s.food.y * cell + cell / 2, cell * 0.38, 0, Math.PI * 2);
     context.fill();
-    s.snake.forEach((part, i) => {
-      context.fillStyle = i === 0 ? "#ffc531" : i % 2 ? "#fff7e8" : "#ffc531";
-      const pad = i === 0 ? 1 : 2;
-      context.beginPath();
-      context.roundRect(part.x * cell + pad, part.y * cell + pad, cell - pad * 2, cell - pad * 2, 5);
-      context.fill();
+    const prev = prevSnake && prevSnake.length ? prevSnake : s.snake;
+    const pos = s.snake.map((part, i) => {
+      const from = prev[Math.min(i, prev.length - 1)] || part;
+      // a turn can put prev two cells away after growth;
+      // only glide one cell, never slide across the board
+      const gx = Math.abs(part.x - from.x) <= 1 ? from.x + (part.x - from.x) * alpha : part.x;
+      const gy = Math.abs(part.y - from.y) <= 1 ? from.y + (part.y - from.y) * alpha : part.y;
+      return { x: gx, y: gy };
     });
+    // body as one rounded ribbon, head on top
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    for (let i = pos.length - 1; i > 0; i--) {
+      context.strokeStyle = i % 2 ? "#fff7e8" : "#ffc531";
+      context.lineWidth = cell * 0.78;
+      context.beginPath();
+      context.moveTo(pos[i].x * cell + cell / 2, pos[i].y * cell + cell / 2);
+      context.lineTo(pos[i - 1].x * cell + cell / 2, pos[i - 1].y * cell + cell / 2);
+      context.stroke();
+    }
+    if (pos.length) {
+      context.fillStyle = "#ffc531";
+      context.beginPath();
+      context.arc(pos[0].x * cell + cell / 2, pos[0].y * cell + cell / 2, cell * 0.46, 0, Math.PI * 2);
+      context.fill();
+      context.strokeStyle = "#101e6e";
+      context.lineWidth = Math.max(2, cell * 0.09);
+      context.stroke();
+    }
     const scoreEl = document.querySelector("[data-solo-snake-score]");
     if (scoreEl) scoreEl.textContent = fmt(s.score);
   }
+  // fire on finger move, not finger lift: the turn lands
+  // the moment the swipe crosses ~18px, and the anchor
+  // resets so a second swipe in the same touch queues too
   function attachSwipe(selector, onDir) {
     if (typeof document === "undefined") return;
     const el = document.querySelector(selector);
     if (!el || el.dataset.soloBound) return;
     el.dataset.soloBound = "1";
-    let startX = 0;
-    let startY = 0;
+    let anchor = null;
     el.addEventListener("pointerdown", (event) => {
-      startX = event.clientX;
-      startY = event.clientY;
+      anchor = { x: event.clientX, y: event.clientY, id: event.pointerId };
+      try { el.setPointerCapture(event.pointerId); } catch { /* fine */ }
     });
-    el.addEventListener("pointerup", (event) => {
-      const dx = event.clientX - startX;
-      const dy = event.clientY - startY;
-      if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+    el.addEventListener("pointermove", (event) => {
+      if (!anchor || event.pointerId !== anchor.id) return;
+      const dx = event.clientX - anchor.x;
+      const dy = event.clientY - anchor.y;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 18) return;
+      event.preventDefault();
       onDir(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up"));
-    });
+      anchor = { x: event.clientX, y: event.clientY, id: event.pointerId };
+    }, { passive: false });
+    const end = () => { anchor = null; };
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
   }
   function mount(id) {
     unmount();
@@ -1751,6 +2472,14 @@ export function createSolo(ctx = {}) {
       const tag = event.target && event.target.tagName;
       if (currentId === "daily-riddle" && event.key === "Enter" && tag === "INPUT") {
         handle("solo:riddle:guess", null);
+        return;
+      }
+      if (currentId === "daily-word" && event.key === "Enter" && tag === "INPUT") {
+        handle("solo:word:guess", null);
+        return;
+      }
+      if (currentId === "custom" && event.key === "Enter" && tag === "INPUT" && customPlay) {
+        handle("solo:custom:guess", null);
         return;
       }
       if (tag === "INPUT" || tag === "TEXTAREA") return;
@@ -1785,23 +2514,35 @@ export function createSolo(ctx = {}) {
       drawSnake();
       attachSwipe("[data-solo-snake]", (dir) => handle("solo:snake:dir", { dataset: { v: dir } }));
       if (snakeState.status === "playing") {
-        let last = 0;
-        every(40, () => {
-          const now = Date.now();
-          if (now - last < snakeSpeedMs(snakeState) * ({ calm: 1.5, normal: 1, fast: 0.65 }[tweakVal("snake")] || 1)) return;
-          last = now;
-          const before = snakeState.score;
-          snakeState = { ...stepSnake(snakeState), status: "playing" };
-          if (snakeState.score > before) { cue("pop"); bumpBest("snake", snakeState.score); }
-          drawSnake();
-          if (snakeState.over) {
-            snakeState = { ...snakeState, status: "over" };
-            bumpBest("snake", snakeState.score);
-            cue("error");
-            saveRuns();
-            rerender();
+        // animation frame loop: logic steps on its clock,
+        // drawing glides between steps at screen refresh
+        const stepMs = () => snakeSpeedMs(snakeState) * ({ calm: 1.5, normal: 1, fast: 0.65 }[tweakVal("snake")] || 1);
+        let lastStep = performance.now();
+        prevSnake = snakeState.snake;
+        const frame = (now) => {
+          if (currentId !== "snake" || snakeState.status !== "playing") return;
+          let guard = 0;
+          while (now - lastStep >= stepMs() && guard++ < 4) {
+            lastStep += stepMs();
+            prevSnake = snakeState.snake;
+            const before = snakeState.score;
+            snakeState = { ...stepSnake(snakeState), status: "playing" };
+            if (snakeState.score > before) { cue("pop"); bumpBest("snake", snakeState.score); }
+            if (snakeState.over) {
+              snakeState = { ...snakeState, status: "over" };
+              bumpBest("snake", snakeState.score);
+              cue("error");
+              saveRuns();
+              drawSnake(1);
+              rerender();
+              return;
+            }
           }
-        });
+          if (now - lastStep >= stepMs()) lastStep = now;
+          drawSnake(Math.min(1, (now - lastStep) / stepMs()));
+          rafId = requestAnimationFrame(frame);
+        };
+        rafId = requestAnimationFrame(frame);
       }
     }
     if (currentId === "merge") {
@@ -1845,5 +2586,5 @@ export function createSolo(ctx = {}) {
     }
   }
 
-  return { renderShelf, renderGame, handle, mount, unmount, dailyStatus };
+  return { renderShelf, renderGame, handle, mount, unmount, dailyStatus, shareTextFor };
 }

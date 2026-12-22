@@ -1,6 +1,6 @@
 // room sync. demo = tabs on one device. firebase = real separate phones.
-import { FIREBASE_CONFIG } from "./firebase-config.js?v=12";
-import { REACTIONS, cleanAvatar, cleanChatList, freshPresenceCount, num, sanitizeSessionNumbers } from "./logic.js?v=12";
+import { FIREBASE_CONFIG } from "./firebase-config.js?v=14";
+import { REACTIONS, cleanAvatar, cleanChatList, freshPresenceCount, num, sanitizeSessionNumbers } from "./logic.js?v=14";
 
 export const IS_LIVE = !!FIREBASE_CONFIG;
 
@@ -34,7 +34,16 @@ export function publicSession(session) {
   delete d.mySecret;
   delete d.used;
   delete d.fakerId;
+  delete d.fakerIds;
+  delete d.mrWhiteId;
+  delete d.guesserId;
   delete d.truth;
+  delete d.itemB;
+  delete d.bets;
+  delete d.pendingResult;
+  // result only travels once the round is truly over
+  // (story / defend phases hold it back on the host)
+  if (d.phase !== "roundEnd") delete d.result;
   // emoji guests need the emojis, never the answer behind them
   if (copy.gameId === "emoji" && d.item && d.item.e) d.item = { e: String(d.item.e) };
   else delete d.item;
@@ -55,8 +64,13 @@ export function publicSession(session) {
   if (d.votes && d.phase !== "roundEnd") {
     d.votes = Object.fromEntries(Object.keys(d.votes).map((id) => [id, true]));
   }
-  // vote options stay anonymous: text only, no author, no real flag
-  if (d.options) d.options = d.options.map((o) => ({ text: o.text }));
+  if (d.crownVotes && d.phase !== "roundEnd") {
+    d.crownVotes = Object.fromEntries(Object.keys(d.crownVotes).map((id) => [id, true]));
+  }
+  // vote options stay anonymous: text only, no author, no real
+  // flag, and a host-hidden caption never travels at all
+  if (d.options) d.options = d.options.map((o) => o.hidden
+    ? { text: "", hidden: true } : { text: o.text });
   return copy;
 }
 
@@ -66,7 +80,7 @@ export function publicSession(session) {
 export function needsPrivate(room) {
   if (!room || room.phase !== "play" || !room.data) return false;
   const phase = room.data.phase;
-  if (["secret", "clues", "discuss", "vote", "call"].includes(phase)) return true;
+  if (["secret", "clues", "discuss", "vote", "call", "lastGuess"].includes(phase)) return true;
   // play phase holds secrets only in these games
   if (phase === "play") return ["secret", "forehead", "whoami"].includes(room.gameId);
   return false;
@@ -90,7 +104,7 @@ export async function adoptHandover(transport, code, session, uid) {
   return { ok: true, session: adopted };
 }
 
-class DemoTransport {
+export class DemoTransport {
   constructor() {
     this.kind = "demo";
     this.channel = null;
@@ -173,8 +187,67 @@ class DemoTransport {
 
   async fetchStats() { return null; }
   async bumpStat() {}
+  async voteWyr() { return null; }
   async heartbeat() {}
   async clearPresence() {}
+
+  // demo pair + pack: same shapes as firestore, stored on
+  // this device only. the ui labels them demo, always
+  storeGet(key) {
+    try { return JSON.parse(localStorage.getItem(key) || "null"); } catch { return null; }
+  }
+  storeSet(key, value) {
+    try {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, JSON.stringify(value));
+    } catch {}
+  }
+  async myUid() { return ""; }
+  async pairCreate(code, doc) {
+    if (this.storeGet("pd_pair_" + code)) return { ok: false, status: 409, demo: true };
+    this.storeSet("pd_pair_" + code, doc);
+    return { ok: true, status: 200, demo: true };
+  }
+  async pairGet(code) {
+    const doc = this.storeGet("pd_pair_" + code);
+    return { ok: !!doc, status: doc ? 200 : 404, doc, demo: true };
+  }
+  async pairUpdate(code, fields) {
+    const doc = this.storeGet("pd_pair_" + code);
+    if (!doc) return { ok: false, status: 404, demo: true };
+    // join race guard, same as the rules: first joiner wins
+    if (fields.bUid && doc.bUid && doc.bUid !== fields.bUid) {
+      return { ok: false, status: 403, demo: true };
+    }
+    Object.assign(doc, fields);
+    this.storeSet("pd_pair_" + code, doc);
+    return { ok: true, status: 200, demo: true };
+  }
+  async pairDelete(code) {
+    this.storeSet("pd_pair_" + code, null);
+    return { ok: true, status: 200, demo: true };
+  }
+  async pairPrivatePut(code, side, answerJson) {
+    this.storeSet("pd_pair_priv_" + code + "_" + side, { answerJson, updatedAt: Date.now() });
+    return { ok: true, status: 200, demo: true };
+  }
+  async pairPrivateGet(code, side) {
+    const doc = this.storeGet("pd_pair_priv_" + code + "_" + side);
+    return { ok: !!doc, status: doc ? 200 : 404, doc, demo: true };
+  }
+  async pairPrivateDelete(code, side) {
+    this.storeSet("pd_pair_priv_" + code + "_" + side, null);
+    return { ok: true, status: 200, demo: true };
+  }
+  async packCreate(code, doc) {
+    if (this.storeGet("pd_pack_" + code)) return { ok: false, status: 409, demo: true };
+    this.storeSet("pd_pack_" + code, doc);
+    return { ok: true, status: 200, demo: true };
+  }
+  async packGet(code) {
+    const doc = this.storeGet("pd_pack_" + code);
+    return { ok: !!doc, status: doc ? 200 : 404, doc, demo: true };
+  }
 
   close() {
     if (this.channel) this.channel.close();
@@ -564,6 +637,48 @@ class FirebaseTransport {
     return false;
   }
 
+  // would-you-rather aggregate: wyr/{itemId} holds {a, b}.
+  // same trust model as stats: rules allow exactly +1 on
+  // one side per write. until the new rules are pasted the
+  // read/write is refused and this returns null, so the ui
+  // honestly labels the split as this-phone-only
+  async voteWyr(itemId, side) {
+    if (!/^[a-z0-9-]{1,40}$/i.test(String(itemId || ""))) return null;
+    if (side !== "a" && side !== "b") return null;
+    try {
+      await this.auth();
+      for (let i = 0; i < 4; i++) {
+        const res = await fetch(this.base() + "/wyr/" + itemId, { headers: this.headers() });
+        if (res.status === 404) {
+          const first = { a: side === "a" ? 1 : 0, b: side === "b" ? 1 : 0 };
+          const made = await fetch(this.base() + "/wyr/" + itemId + "?currentDocument.exists=false", {
+            method: "PATCH", headers: this.headers(),
+            body: JSON.stringify({ fields: this.fields(first) }),
+          });
+          if (made.ok) return first;
+          if (made.status === 403) return null;
+          continue;
+        }
+        if (res.status === 403) return null;
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => ({}));
+        const cur = this.unfields(data.fields);
+        const next = { a: Number(cur.a) || 0, b: Number(cur.b) || 0 };
+        next[side] += 1;
+        const url = this.base() + "/wyr/" + itemId + "?currentDocument.updateTime=" +
+          encodeURIComponent(data.updateTime || "");
+        const put = await fetch(url, {
+          method: "PATCH", headers: this.headers(),
+          body: JSON.stringify({ fields: this.fields(next) }),
+        });
+        if (put.ok) return next;
+        if (put.status === 403) return null;
+        // version clash: someone voted at the same moment, retry
+      }
+    } catch {}
+    return null;
+  }
+
   // one doc per room, written by the host, no room code in it.
   // readers only count docs fresher than ~100 seconds
   async heartbeat(players) {
@@ -583,6 +698,98 @@ class FirebaseTransport {
         method: "DELETE", headers: this.headers(),
       });
     } catch {}
+  }
+
+  // ---- async couples + pack codes ----
+  // pair docs are flat fields on purpose: the rules can
+  // then allow each phone to touch only its own slots.
+  // answers stay in pairs/{code}/private/{uid}, readable
+  // only by the owner, until both are done and each phone
+  // publishes its own reveal into the pair doc
+  async myUid() {
+    try { await this.auth(); return this.uid; } catch { return ""; }
+  }
+
+  // create only if missing, so a code collision is a
+  // refusal the caller can retry with a fresh code
+  async createDoc(path, obj) {
+    await this.auth();
+    const res = await fetch(this.base() + "/" + path + "?currentDocument.exists=false", {
+      method: "PATCH", headers: this.headers(),
+      body: JSON.stringify({ fields: this.fields(obj) }),
+    });
+    return { ok: res.ok, status: res.status };
+  }
+
+  // partial update: without the mask firestore would
+  // replace the whole doc and wipe the partner's slots
+  async patchFields(path, obj) {
+    await this.auth();
+    const mask = Object.keys(obj)
+      .map((k) => "updateMask.fieldPaths=" + encodeURIComponent(k)).join("&");
+    const res = await fetch(this.base() + "/" + path + "?" + mask, {
+      method: "PATCH", headers: this.headers(),
+      body: JSON.stringify({ fields: this.fields(obj) }),
+    });
+    return { ok: res.ok, status: res.status };
+  }
+
+  async pairCreate(code, doc) {
+    try { return await this.createDoc("pairs/" + code, doc); }
+    catch { return { ok: false, status: 0 }; }
+  }
+  async pairGet(code) {
+    try {
+      const got = await this.getStatus("pairs/" + code);
+      return { ok: got.ok, status: got.status, doc: got.doc };
+    } catch { return { ok: false, status: 0, doc: null }; }
+  }
+  async pairUpdate(code, fields) {
+    try { return await this.patchFields("pairs/" + code, fields); }
+    catch { return { ok: false, status: 0 }; }
+  }
+  async pairDelete(code) {
+    try {
+      await this.auth();
+      const res = await fetch(this.base() + "/pairs/" + code, {
+        method: "DELETE", headers: this.headers(),
+      });
+      return { ok: res.ok, status: res.status };
+    } catch { return { ok: false, status: 0 }; }
+  }
+  async pairPrivatePut(code, side, answerJson) {
+    try {
+      await this.auth();
+      return await this.patchFields("pairs/" + code + "/private/" + this.uid, {
+        ownerUid: this.uid, answerJson, updatedAt: Date.now(),
+      });
+    } catch { return { ok: false, status: 0 }; }
+  }
+  async pairPrivateGet(code) {
+    try {
+      await this.auth();
+      const got = await this.getStatus("pairs/" + code + "/private/" + this.uid);
+      return { ok: got.ok, status: got.status, doc: got.doc };
+    } catch { return { ok: false, status: 0, doc: null }; }
+  }
+  async pairPrivateDelete(code) {
+    try {
+      await this.auth();
+      const res = await fetch(this.base() + "/pairs/" + code + "/private/" + this.uid, {
+        method: "DELETE", headers: this.headers(),
+      });
+      return { ok: res.ok, status: res.status };
+    } catch { return { ok: false, status: 0 }; }
+  }
+  async packCreate(code, doc) {
+    try { return await this.createDoc("packs/" + code, doc); }
+    catch { return { ok: false, status: 0 }; }
+  }
+  async packGet(code) {
+    try {
+      const got = await this.getStatus("packs/" + code);
+      return { ok: got.ok, status: got.status, doc: got.doc };
+    } catch { return { ok: false, status: 0, doc: null }; }
   }
 
   close() {

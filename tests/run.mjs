@@ -1,12 +1,15 @@
 // run: node tests/run.mjs
 import { CONTENT } from "../js/content.js";
-import { GAMES, applyAction, cleanConfig, gameById, minPlayers, newPlayer, newSession } from "../js/games.js";
+import { CUSTOM_GAMES, GAMES, applyAction, cleanConfig, deckInfo, gameById, minPlayers, newPlayer, newSession } from "../js/games.js";
 import { STRINGS } from "../js/i18n.js";
 import {
-  checkActionSender, compatibility, escapeHtml, formatCode, formatCount, freshPresenceCount, guessMatches, isValidCode, makeRoomCode,
-  parseCustomWords, parseSavedSession, pendingPlayers, pickSplit, roomExpired, sanitizeSessionNumbers, survivingClues, topVoted, uniqueName,
+  PACK_GAMES, checkActionSender, cleanPack, cleanPairDoc, cleanReveal, comebackTarget,
+  compatibility, dayKey, escapeHtml, formatCode, formatCount, freshPresenceCount, guessMatches,
+  isValidCode, makeRoomCode, pairCommitment, pairQuestionIndex, pairStreakNext, prevDayKey,
+  cluesNear, parseCustomWords, parseSavedSession, pendingPlayers, pickSplit, roomExpired,
+  sanitizeSessionNumbers, survivingClues, topVoted, uniqueName, verifyReveal,
 } from "../js/logic.js";
-import { adoptHandover, needsPrivate, publicSession } from "../js/transport.js";
+import { DemoTransport, adoptHandover, needsPrivate, publicSession } from "../js/transport.js";
 import { HELP, helpFor } from "../js/help.js";
 import { readFileSync } from "node:fs";
 
@@ -697,7 +700,7 @@ check("unique name with number fits cap",
   const optionsAt = app.indexOf('data-act="ratherPick"', ratherAt);
   check("rather prompt right above choices", ratherAt > -1 && promptAt > -1 && promptAt < optionsAt);
   check("sound cues soft types only", !/type:\s*"(square|sawtooth)"/.test(app) && app.includes('"triangle"'));
-  check("sound master gain modest", app.includes("audioMaster.gain.value = 0.3"));
+  check("sound master gain phone-audible", app.includes("audioMaster.gain.value = 0.85") && app.includes("createDynamicsCompressor"));
   check("sound gentle attack", app.includes("now + 0.018"));
   check("sound lowpass warmth", app.includes('filter.type = "lowpass"'));
   check("sound toggle gates buzz", app.includes("function buzz(pattern = 40) {\n  if (!ui.sound) return;"));
@@ -707,7 +710,7 @@ check("unique name with number fits cap",
   check("dvh viewport", css.includes("100dvh"));
   check("overscroll guarded in room", css.includes("html.in-room, body.in-room { overscroll-behavior-y: none; }"));
   check("tap targets 48", css.includes(".pill { min-height: 48px"));
-  check("assets v12 in index", index.includes("?v=12"));
+  check("assets v14 in index", index.includes("?v=14"));
 }
 
 // v10: flicker guard, pull-refresh scope, update banner, restore toast
@@ -722,7 +725,7 @@ check("unique name with number fits cap",
   check("pull refresh free outside room", !/^html \{[^}]*overscroll/m.test(css) && app.includes('classList.toggle("in-room", !!ui.session)'));
   check("update banner tap only", app.includes("updateNow") && app.includes("SKIP_WAITING") && sw.includes("SKIP_WAITING"));
   check("sw waits for tap", !sw.includes(".then(() => self.skipWaiting())"));
-  check("sw cache purge old", sw.includes("partydoor-v12") && sw.includes("caches.delete"));
+  check("sw cache purge old", sw.includes("partydoor-v14") && sw.includes("caches.delete"));
   check("update check periodic", app.includes("reg.update()") && app.includes("30 * 60 * 1000"));
   check("no forced reload on update", app.includes("if (updateTapped) location.reload()"));
   check("restore toast wording en", STRINGS.en.rejoin === "You're back — still in the room");
@@ -731,8 +734,8 @@ check("unique name with number fits cap",
   check("no beforeunload popup", !app.includes("beforeunload"));
   const modules = ["app", "games", "transport"].map((n) =>
     fs.readFileSync(new URL("../js/" + n + ".js", import.meta.url), "utf8")).join("\n");
-  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=12"'));
-  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=12") && sw.includes("js/transport.js?v=12"));
+  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=14"'));
+  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=14") && sw.includes("js/transport.js?v=14"));
 }
 
 
@@ -747,9 +750,9 @@ check("unique name with number fits cap",
   const index = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const sw = fs.readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 
-  check("assets v12", index.includes("?v=12") && !index.includes("?v=10"));
-  check("sw cache v12", sw.includes("partydoor-v12") && sw.includes("js/app.js?v=12"));
-  check("module imports v12", app.includes('from "./i18n.js?v=12"') && !app.includes("?v=10"));
+  check("assets v14", index.includes("?v=14") && !index.includes("?v=10"));
+  check("sw cache v14", sw.includes("partydoor-v14") && sw.includes("js/app.js?v=14"));
+  check("module imports v14", app.includes('from "./i18n.js?v=14"') && !app.includes("?v=10"));
 
   // avatars
   check("poster avatars 24+", POSTER_AVATARS.length >= 24);
@@ -1008,12 +1011,13 @@ check("unique name with number fits cap",
 {
   const app = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
   check("clock guard monotonic", app.includes("clockGuard") && app.includes("left > clockGuard.shown"));
-  check("clock resync after render", app.includes("function syncClocks()") && app.includes("syncClocks();\n  if (ui.screen"));
+  check("clock resync after render", app.includes("function syncClocks()") && app.includes("syncClocks();") && app.includes("function afterRender()"));
   check("help button shelf+config+game", (app.match(/helpBtn\(/g) || []).length >= 3);
   check("help pauses host clock", app.includes("helpPaused") && app.includes('myAction("pause", true)'));
   const ids = [...GAMES.map((g) => g.id),
-    "daily-groups", "daily-riddle", "daily-quiz", "wyr", "higher-lower", "block-yard", "snake", "merge", "memory"];
-  check("help covers 16 party + 9 solo", ids.every((id) => helpFor(id)));
+    "daily-groups", "daily-riddle", "daily-quiz", "wyr", "higher-lower", "block-yard", "snake", "merge", "memory",
+    "impostor-bots", "daily-word", "custom"];
+  check("help covers 16 party + 12 solo", ids.every((id) => helpFor(id)));
   check("help bn+en complete", ids.every((id) => {
     const h = HELP[id];
     return h.goal.en && h.goal.bn && h.steps.en.length >= 3 && h.steps.bn.length === h.steps.en.length
@@ -1053,6 +1057,413 @@ check("unique name with number fits cap",
     !!applyAction(td2, { type: "bottleDone", playerId: td2.players[1].id }).error);
   check("choose blocked while bottle spins",
     !!applyAction(td2, { type: "choose", playerId: td2.data.currentId, value: "truth" }).error);
+}
+
+// v14 mobile pro pass
+{
+  const rd = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8");
+  const app = rd("js/app.js"), styles = rd("css/styles.css"), soloCss = rd("css/solo.css");
+  const solo = rd("js/solo.js"), index = rd("index.html");
+  check("assets v14", index.includes("?v=14"));
+  check("chat fab lifts above footer", app.includes("positionChatFab") && app.includes("obstacles"));
+  check("chat fab hidden while open", app.includes("fab-hidden"));
+  check("chat swipe down closes", app.includes("bindChatSwipe"));
+  check("keyboard viewport var", app.includes("--vvh") && styles.includes("var(--vvh"));
+  check("dpad hidden on touch", soloCss.includes("(hover: none) and (pointer: coarse)") && soloCss.includes(".solo-dpad { display: none; }"));
+  check("swipe fires on move", solo.includes("pointermove") && solo.includes("setPointerCapture"));
+  check("snake glide raf", solo.includes("requestAnimationFrame(frame)") && solo.includes("prevSnake"));
+  check("sticky thumb actions mobile", styles.includes(".wrap .btnrow") && styles.includes("position: sticky"));
+  check("pinch zoom not disabled", !index.includes("user-scalable=no") && !index.includes("maximum-scale"));
+}
+
+
+// wave 1: party game depth
+function makeCfg(gameId, path, count, cfg = {}) {
+  const host = newPlayer("Host", "🦊", true);
+  const s = newSession({ path, device: "separate", gameId, hostPlayer: host, code: "483920", maxPlayers: 12 });
+  for (let i = 1; i < count; i++) {
+    applyAction(s, { type: "join", playerId: "", player: newPlayer("P" + i, "🐼") });
+  }
+  applyAction(s, { type: "toConfig", playerId: host.id });
+  const res = applyAction(s, { type: "config", playerId: host.id, value: { rounds: 3, ...cfg } });
+  if (res.error) throw new Error("config failed " + gameId + " " + res.error);
+  return s;
+}
+{
+  // forehead correct redraw stays in the custom deck (the leak bug)
+  const s = makeCfg("forehead", "friends", 3,
+    { useCustom: "yes", customPrompts: "AlphaOne\nBetaTwo\nGammaThree" });
+  const judge = s.players.find((x) => x.id !== s.data.holderId);
+  const seen = new Set([s.data.word.en]);
+  for (let i = 0; i < 2; i++) {
+    applyAction(s, { type: "correct", playerId: judge.id });
+    seen.add(s.data.word.en);
+  }
+  check("forehead correct keeps custom deck",
+    [...seen].every((w) => ["AlphaOne", "BetaTwo", "GammaThree"].includes(w)) && seen.size === 3);
+}
+{
+  // faking depth: category, order fairness, close word, hint, 2 impostors, mr white
+  let fair = true;
+  for (let i = 0; i < 40; i++) {
+    const s = makeCfg("faking", "friends", 6,
+      { impostors: 2, closeWord: "on", mrWhite: "on", hint: "on" });
+    const first = s.data.speakingOrder[0];
+    if (s.data.fakerIds.includes(first) || first === s.data.mrWhiteId) fair = false;
+    if (i === 0) {
+      check("faking category public", !!s.data.category.en && !!publicSession(s).data.category);
+      check("faking two impostors dealt", s.data.fakerIds.length === 2);
+      const fakerSecret = s.data.secrets[s.data.fakerIds[0]];
+      check("close word dealt to impostor", fakerSecret.close && fakerSecret.text.en !== s.data.item.en);
+      check("hint dealt to impostor", !!fakerSecret.hint);
+      const white = s.data.secrets[s.data.mrWhiteId];
+      check("mr white has no word", white.mrWhite && white.text === null);
+      const pub = publicSession(s);
+      check("public hides faker ids and mr white", !pub.data.fakerIds && !pub.data.mrWhiteId);
+      check("speaking order covers room", s.data.speakingOrder.length === 6);
+    }
+  }
+  check("impostor never speaks first (40 deals)", fair);
+  // mr white caught -> last guess can save him
+  const s = makeCfg("faking", "friends", 5, { mrWhite: "on" });
+  for (const pl of s.players) applyAction(s, { type: "ready", playerId: pl.id });
+  applyAction(s, { type: "toVote", playerId: s.hostId });
+  for (const pl of s.players) {
+    const target = pl.id === s.data.mrWhiteId
+      ? s.players.find((x) => x.id !== pl.id && x.id !== s.data.fakerId).id
+      : s.data.mrWhiteId;
+    applyAction(s, { type: "vote", playerId: pl.id, value: target });
+  }
+  check("mr white caught asks last guess", s.data.phase === "lastGuess" && s.data.guesserId === s.data.mrWhiteId);
+  const white = s.players.find((x) => x.id === s.data.mrWhiteId);
+  applyAction(s, { type: "lastGuess", playerId: white.id, value: s.data.item.en });
+  check("mr white guess pays", s.data.phase === "roundEnd" && white.score === 150);
+  check("result names mr white", s.data.result.mrWhiteId === white.id);
+}
+{
+  // custom content for every party game, stripped from guests
+  check("custom covers all 16 games", CUSTOM_GAMES.length === 16
+    && GAMES.every((g) => CUSTOM_GAMES.includes(g.id)));
+  const cases = [
+    ["lie", "friends", 3, "MyQ? | MyA", (s) => s.data.prompt.q.en === "MyQ?" && s.data.prompt.a.en === "MyA"],
+    ["emoji", "friends", 3, "🍵🚲 | cha stall", (s) => s.data.item.en === "cha stall"],
+    ["justone", "friends", 3, "MyWord", (s) => s.data.word.en === "MyWord"],
+    ["secret", "friends", 3, "Get {name} to wink", (s) => Object.values(s.data.secrets).every((x) => x.mission.en.includes("wink") && !x.mission.en.includes("{name}"))],
+    ["whoami", "friends", 3, "MyHero | my tag", (s) => Object.values(s.data.cards).every((c) => c.en === "MyHero")],
+    ["wouldrather", "partner", 2, "Cha date | Rickshaw", (s) => s.data.prompt.a.en === "Cha date" && s.data.prompt.b.en === "Rickshaw"],
+    ["maybe", "partner", 2, "MyMaybeWord", (s) => s.data.item.en === "MyMaybeWord"],
+    ["twotruths", "friends", 3, "My starter line", (s) => s.data.starter.en === "My starter line"],
+  ];
+  for (const [game, path, n, line, ok] of cases) {
+    const s = makeCfg(game, path, n, { useCustom: "yes", customPrompts: line });
+    check("custom deck works: " + game, ok(s));
+    const pub = JSON.stringify(publicSession(s));
+    check("custom prompts stripped for guests: " + game,
+      !publicSession(s).data.config.customPrompts && !pub.includes("customPrompts"));
+  }
+  // secret custom mission text itself never travels publicly
+  const sec = makeCfg("secret", "friends", 3, { useCustom: "yes", customPrompts: "TopSecretMissionXYZ" });
+  check("custom mission hidden from guests", !JSON.stringify(publicSession(sec)).includes("TopSecretMissionXYZ"));
+}
+{
+  // partner depth
+  const deep = makeCfg("deeptalk", "partner", 2, { deepDeck: "ladder", rounds: 4 });
+  check("deep ladder starts light", deep.data.level === "light");
+  const deepUs = makeCfg("deeptalk", "partner", 2, { deepDeck: "us" });
+  check("deep about-us deck", CONTENT.deepTalkDecks.us.some((x) => x.en === deepUs.data.prompt.en));
+  const know = makeCfg("knowme", "partner", 2, { knowStage: "new" });
+  check("knowme new stage deck", CONTENT.knowMeDecks.new.some((x) => x.en === know.data.prompt.en));
+  const maybe = makeCfg("maybe", "partner", 2, { maybeDiff: "on", maybeSeries: "on" });
+  check("maybe best of 7 rounds", maybe.totalRounds === 7);
+  check("maybe diff words differ", maybe.data.truth === "diff" && maybe.data.item.en !== maybe.data.itemB.en);
+  const [a, b] = maybe.players;
+  check("maybe diff secrets differ",
+    maybe.data.secrets[a.id].text.en !== maybe.data.secrets[b.id].text.en);
+  for (const pl of maybe.players) applyAction(maybe, { type: "ready", playerId: pl.id });
+  applyAction(maybe, { type: "toVote", playerId: maybe.hostId });
+  for (const pl of maybe.players) applyAction(maybe, { type: "call", playerId: pl.id, value: "faking" });
+  check("maybe diff call scores + series win",
+    maybe.data.phase === "roundEnd" && a.score === 100 && maybe.maybeWins[a.id] === 1);
+  check("maybe diff result hides nothing needed", maybe.data.result.wordB.en === maybe.data.itemB.en);
+}
+{
+  // two truths: starter, bet, story reveal
+  const s = makeCfg("twotruths", "friends", 4, { storyReveal: "on" });
+  check("twotruths starter dealt", !!s.data.starter.en);
+  const subject = s.players.find((x) => x.id === s.data.subjectId);
+  applyAction(s, { type: "statements", playerId: subject.id, value: { texts: ["one", "two", "three"], lieIndex: 1 } });
+  const voters = s.players.filter((x) => x.id !== subject.id);
+  applyAction(s, { type: "vote", playerId: voters[0].id, value: { idx: 1, bet: 50 } });
+  applyAction(s, { type: "vote", playerId: voters[1].id, value: { idx: 0, bet: 25 } });
+  applyAction(s, { type: "vote", playerId: voters[2].id, value: 1 });
+  check("story phase before reveal", s.data.phase === "story");
+  check("story phase hides result publicly", !publicSession(s).data.result);
+  applyAction(s, { type: "story", playerId: subject.id, value: "never happened" });
+  check("bet win pays bonus", voters[0].score === 150);
+  check("bet loss costs", voters[1].score === -25);
+  check("story in result", s.data.result.story === "never happened");
+}
+{
+  // per-game depth
+  const td = makeCfg("truthdare", "friends", 3,
+    { useCustom: "yes", customPrompts: "Tell {name} a secret", tdHere: "on" });
+  applyAction(td, { type: "spin", playerId: td.hostId });
+  applyAction(td, { type: "bottleDone", playerId: td.hostId });
+  applyAction(td, { type: "choose", playerId: td.data.currentId, value: "truth" });
+  check("td {name} substituted", !td.data.card.en.includes("{name}") && td.data.card.en.startsWith("Tell "));
+  const lie = makeCfg("lie", "friends", 3, { lieDeck: "aboutUs" });
+  check("lie about-us deck", CONTENT.lieAboutUs.some((x) => x.q.en === lie.data.prompt.q.en));
+  const cap = makeCfg("caption", "friends", 4, { captionAudience: "on" });
+  for (const pl of cap.players) applyAction(cap, { type: "submit", playerId: pl.id, value: "cap " + pl.name });
+  const ownIdx = cap.data.options.findIndex((o) => o.id === cap.players[1].id);
+  applyAction(cap, { type: "crownVote", playerId: cap.players[0].id, value: ownIdx });
+  const hideIdx = cap.data.options.findIndex((o) => o.id === cap.players[2].id);
+  applyAction(cap, { type: "hideCaption", playerId: cap.hostId, value: hideIdx });
+  check("host hides caption", cap.data.options[hideIdx].hidden === true);
+  check("hidden caption text stripped publicly",
+    publicSession(cap).data.options[hideIdx].text === "");
+  check("vote for hidden rejected",
+    !!applyAction(cap, { type: "vote", playerId: cap.players[3].id, value: hideIdx }).error);
+  for (const pl of cap.players) {
+    const idx = cap.data.options.findIndex((o) => o.id !== pl.id && !o.hidden);
+    applyAction(cap, { type: "vote", playerId: pl.id, value: idx });
+    if (pl.id !== cap.players[0].id) {
+      const crownIdx = cap.data.options.findIndex((o) =>
+        o.id === (pl.id === cap.players[1].id ? cap.players[0].id : cap.players[1].id));
+      applyAction(cap, { type: "crownVote", playerId: pl.id, value: crownIdx });
+    }
+  }
+  check("audience crown pays", cap.players[1].score >= 50 && cap.data.result.crownIds.includes(cap.players[1].id));
+  const most = makeCfg("mostlikely", "friends", 3, { countdown: "on" });
+  check("mostlikely countdown phase", most.data.phase === "countdown");
+  check("countdown early done rejected",
+    !!applyAction(most, { type: "countdownDone", playerId: most.hostId }).error);
+  most.data.endsAt = Date.now() - 1;
+  applyAction(most, { type: "countdownDone", playerId: most.hostId });
+  check("countdown opens vote", most.data.phase === "vote");
+  const wyr = makeCfg("wouldrather", "partner", 2, { deck: "bdLife", wyrPredict: "on", wyrDefend: "on" });
+  check("wyr bd life deck", CONTENT.wouldRatherBd.some((x) => x.a.en === wyr.data.prompt.a.en));
+  const [wa, wb] = wyr.players;
+  applyAction(wyr, { type: "pick", playerId: wa.id, value: { pick: "a", predict: "b" } });
+  applyAction(wyr, { type: "pick", playerId: wb.id, value: { pick: "b", predict: "a" } });
+  check("wyr defend phase", wyr.data.phase === "defend");
+  check("wyr defend hides result publicly", !publicSession(wyr).data.result);
+  applyAction(wyr, { type: "defendDone", playerId: wyr.hostId });
+  check("wyr predict bonus both", wa.score === 50 && wb.score === 50);
+  const em = makeCfg("emoji", "friends", 3, { emojiCat: "food" });
+  check("emoji food category", CONTENT.emojiDecks.food.some((x) => x.en === em.data.item.en));
+  check("justone near dupes cancel", cluesNear("cats", "cat") && cluesNear("hot", "hotter")
+    && survivingClues([{ id: "1", text: "running" }, { id: "2", text: "run" }, { id: "3", text: "sweet" }]).length === 1);
+  const just = makeCfg("justone", "friends", 4, { justTarget: 3 });
+  const givers = just.players.filter((x) => x.id !== just.data.guesserId);
+  ["alpha", "bravo", "charlie"].forEach((w, i) =>
+    applyAction(just, { type: "clue", playerId: givers[i].id, value: w }));
+  applyAction(just, { type: "guess", playerId: just.data.guesserId, value: just.data.word.en });
+  check("justone team score counts", just.justScore === 1 && just.data.result.teamTarget === 3);
+  const sec = makeCfg("secret", "friends", 4, { secretSplit: "on", secretReveal: "on" });
+  const whens = Object.values(sec.data.secrets).map((x) => x.when);
+  check("secret now/later split", whens.includes("now") && whens.includes("later"));
+  for (const pl of sec.players) applyAction(sec, { type: "ready", playerId: pl.id });
+  applyAction(sec, { type: "endMissions", playerId: sec.hostId });
+  check("secret reveal countdown", sec.data.phase === "revealCountdown");
+  check("reveal countdown hides missions", !JSON.stringify(publicSession(sec)).includes("pendingResult"));
+  sec.data.endsAt = Date.now() - 1;
+  applyAction(sec, { type: "revealDone", playerId: sec.hostId });
+  check("secret reveal lands", sec.data.phase === "roundEnd" && !!sec.data.result.missions);
+  const bomb = makeCfg("bomb", "friends", 3, { bombMode: "hearts" });
+  const holder = bomb.data.holderId;
+  bomb.data.explodeAt = Date.now() - 1;
+  applyAction(bomb, { type: "explode", playerId: bomb.hostId });
+  check("bomb hearts lose one and continue",
+    bomb.data.phase === "play" && bomb.bombHearts[holder] === 2);
+  const teams = makeCfg("bomb", "friends", 4, { bombMode: "teams" });
+  check("bomb teams assigned", Object.values(teams.data.teams).filter((t) => t === "a").length === 2);
+  teams.data.explodeAt = Date.now() - 1;
+  applyAction(teams, { type: "explode", playerId: teams.hostId });
+  check("bomb teams loser team named", !!teams.data.result.loserTeam);
+}
+{
+  // timers, deck info, host tools mid-game
+  const em = makeCfg("emoji", "friends", 3, { answerSecs: 30 });
+  check("emoji timer armed", em.data.endsAt > Date.now());
+  const who = makeCfg("whoami", "friends", 3, { answerSecs: 60 });
+  check("whoami timer armed", who.data.endsAt > Date.now());
+  const info = deckInfo({ gameId: "faking", path: "friends", used: {} }, { pack: "bd" });
+  check("deck info size", info.size === CONTENT.faking.bd.length && info.remaining === info.size);
+  const s = makeCfg("caption", "friends", 4, {});
+  const guest = s.players[1];
+  check("host locks mid-game", applyAction(s, { type: "lockRoom", playerId: s.hostId, value: true }).ok && s.joinLock);
+  check("host transfers mid-game",
+    applyAction(s, { type: "transferHost", playerId: s.hostId, value: guest.id }).ok && s.hostId === guest.id);
+  check("new host kicks mid-game",
+    applyAction(s, { type: "kick", playerId: guest.id, value: s.players[2].id }).ok && s.players.length === 3);
+  const pair = makeCfg("knowme", "partner", 2, {});
+  check("partner kick blocked mid-round",
+    !!applyAction(pair, { type: "kick", playerId: pair.hostId, value: pair.players[1].id }).error);
+  const app = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  check("forehead tilt wired", app.includes("deviceorientation") && app.includes("requestPermission"));
+  check("whoami chips wired", app.includes("chipAsk"));
+  check("custom prompts all games in ui", app.includes("CUSTOM_GAMES"));
+}
+
+
+{
+  // mobile sound: unlock in gesture, resume, test button, cue map
+  const app = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  check("audio unlock on gestures", app.includes("unlockAudio")
+    && app.includes('"touchend"') && app.includes("createBuffer(1, 1, 22050)"));
+  check("audio resume on visibility", app.includes("visibilitychange")
+    && app.includes("audioCtx.resume") && app.includes('"interrupted"'));
+  check("sound test button wired", app.includes('data-act="soundTest"') && app.includes("soundTest()"));
+  check("cue map meaningful only", ["correct", "wrong", "count", "land", "daily", "test"]
+    .every((n) => app.includes(n + "()")));
+  check("countdown last-3 cue", app.includes("lastCountCue") && app.includes('cue("count")'));
+  check("toggle gates vibration", app.includes("function buzz(pattern = 40) {\n  if (!ui.sound) return;"));
+}
+
+
+{
+  const css = readFileSync(new URL("../css/styles.css", import.meta.url), "utf8");
+  check("360 header fits sound test", css.includes(".topbar .pill { flex: 0 0 auto")
+    && css.includes(".brand .wordmark { font-size: 16px; }"));
+  check("scoreboard host buttons wrap", css.includes(".player-row { flex-wrap: wrap; }"));
+  check("chips are tap sized", css.includes(".locked-list button.tag { min-height: 44px"));
+}
+
+
+{
+  // wave 3: pack cleaning, caps, xss shape
+  check("pack games mirror custom games",
+    JSON.stringify(PACK_GAMES) === JSON.stringify(CUSTOM_GAMES));
+  const pack = cleanPack({ gameId: "caption", title: "x".repeat(80),
+    items: ["<script>alert(1)</script>", "  spaced   out ", "", "dup", "dup"] });
+  check("pack items cleaned and deduped",
+    pack.items.length === 3 && pack.items[1] === "spaced out" && pack.title.length === 40);
+  check("pack markup stays inert text",
+    escapeHtml(pack.items[0]).includes("&lt;script&gt;"));
+  check("pack item cap", cleanPack({ gameId: "lie",
+    items: Array.from({ length: 60 }, (_, i) => "q" + i) }).items.length === 40);
+  check("pack char cap", cleanPack({ gameId: "lie",
+    items: ["y".repeat(300)] }).items[0].length === 140);
+  check("pack bad game rejected", cleanPack({ gameId: "nope", items: ["a"] }) === null);
+  check("pack empty rejected", cleanPack({ gameId: "lie", items: [] }) === null);
+  check("pack oversize json rejected",
+    cleanPack(JSON.stringify({ gameId: "lie", items: ["z".repeat(7000)] })) === null);
+  check("pack control chars stripped",
+    cleanPack({ gameId: "lie", items: ["a\u0001b"] }).items[0] === "a b");
+}
+{
+  // wave 3: pair day, streak, commitment, doc cleaning
+  check("day key shape", /^\d{4}-\d{2}-\d{2}$/.test(dayKey(new Date(2026, 11, 22))));
+  check("prev day across month", prevDayKey("2026-03-01") === "2026-02-28");
+  check("pair streak grows", pairStreakNext(3, "2026-12-21", "2026-12-22") === 4);
+  check("pair streak restarts after miss", pairStreakNext(3, "2026-12-19", "2026-12-22") === 1);
+  check("pair streak same day no-op", pairStreakNext(3, "2026-12-22", "2026-12-22") === 3);
+  check("pair question deterministic",
+    pairQuestionIndex("2026-12-22", 90) === pairQuestionIndex("2026-12-22", 90));
+  const hash = await pairCommitment("2026-12-22", "cha", "coffee", "salt123");
+  check("reveal verifies against lock",
+    await verifyReveal("2026-12-22", { answer: "cha", guess: "coffee", salt: "salt123" }, hash));
+  check("changed answer fails lock",
+    !(await verifyReveal("2026-12-22", { answer: "biryani", guess: "coffee", salt: "salt123" }, hash)));
+  const doc = cleanPairDoc({ aUid: "u1", bUid: "", aName: "<b>A</b>", bName: "",
+    day: "2026-12-22", qid: 3, aDone: true, bDone: false, aHash: hash, bHash: "",
+    aReveal: "", bReveal: "", streak: 2, lastDay: "2026-12-21",
+    createdAt: 1, updatedAt: 2, expiresAt: 9999999999999, evil: "<script>" });
+  check("pair doc rebuilt from known fields",
+    doc && !("evil" in doc) && doc.aDone === true && doc.streak === 2);
+  check("pair doc bad day rejected", cleanPairDoc({ day: "tomorrow" }) === null);
+  check("reveal cleaned", cleanReveal(JSON.stringify(
+    { answer: " cha ", guess: "coffee", salt: "s1!" })).answer === "cha");
+  check("empty reveal rejected", cleanReveal("") === null);
+}
+{
+  // wave 3: demo transport pair + pack round trip
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  const demo = new DemoTransport();
+  const pairDoc = { aUid: "demo-a", bUid: "", aName: "A", bName: "",
+    day: dayKey(), qid: 1, aDone: false, bDone: false, aHash: "", bHash: "",
+    aReveal: "", bReveal: "", streak: 0, lastDay: "",
+    createdAt: Date.now(), updatedAt: Date.now(), expiresAt: Date.now() + 100000 };
+  check("demo pair create", (await demo.pairCreate("111222", pairDoc)).ok);
+  check("demo pair collision refused", !(await demo.pairCreate("111222", pairDoc)).ok);
+  check("demo pair join", (await demo.pairUpdate("111222",
+    { bUid: "demo-b", bName: "B" })).ok);
+  check("demo pair second joiner refused", !(await demo.pairUpdate("111222",
+    { bUid: "demo-c", bName: "C" })).ok);
+  await demo.pairPrivatePut("111222", "a", JSON.stringify({ answer: "cha" }));
+  const priv = await demo.pairPrivateGet("111222", "a");
+  check("demo private answer round trip",
+    priv.ok && JSON.parse(priv.doc.answerJson).answer === "cha");
+  check("demo private not in public doc",
+    !(await demo.pairGet("111222")).doc.aReveal);
+  check("demo pack create and load",
+    (await demo.packCreate("333444", { packJson: "{}", gameId: "lie",
+      ownerUid: "demo", createdAt: Date.now(), expiresAt: Date.now() + 1000 })).ok
+    && (await demo.packGet("333444")).ok);
+  check("demo pack collision refused",
+    !(await demo.packCreate("333444", { packJson: "{}" })).ok);
+  delete globalThis.localStorage;
+}
+{
+  // wave 3: comeback target and engine
+  const mk = (scores) => scores.map((score, i) => ({ id: "p" + i, name: "P" + i, score }));
+  check("comeback picks lone last", comebackTarget(mk([300, 100, 200])).id === "p1");
+  check("comeback tie at bottom means nobody", comebackTarget(mk([300, 100, 100])) === null);
+  check("comeback all tied means nobody", comebackTarget(mk([100, 100, 100])) === null);
+  check("comeback needs 3 players", comebackTarget(mk([300, 100])) === null);
+  check("comeback defaults on", cleanConfig({}).comeback === "on");
+  check("comeback explicit off", cleanConfig({ comeback: "off" }).comeback === "off");
+  // final round double points, announced in feed
+  const s = makeCfg("emoji", "friends", 3, { rounds: 2 });
+  applyAction(s, { type: "guess", playerId: s.players[2].id, value: s.data.item.en });
+  s.players[0].score = 300; s.players[1].score = 100; s.players[2].score = 200;
+  applyAction(s, { type: "next", playerId: s.hostId });
+  check("comeback announced for final round",
+    s.round === 2 && s.data.comeback && s.data.comeback.pid === s.players[1].id
+    && s.feed.some((f) => f.en.includes("comeback")));
+  // trailing player guesses right: 100 base, doubled to 200
+  applyAction(s, { type: "guess", playerId: s.players[1].id, value: s.data.item.en });
+  check("comeback doubles final round points", s.players[1].score === 300);
+  check("comeback earned tracked", s.data.comeback.earned === 100);
+  const off = makeCfg("emoji", "friends", 3, { rounds: 2, comeback: "off" });
+  applyAction(off, { type: "guess", playerId: off.players[2].id, value: off.data.item.en });
+  off.players[0].score = 300; off.players[1].score = 100; off.players[2].score = 200;
+  applyAction(off, { type: "next", playerId: off.hostId });
+  check("comeback off means no boost", !off.data.comeback);
+  const one = makeCfg("emoji", "friends", 3, { rounds: 1 });
+  check("comeback never in a one-round game", !one.data.comeback);
+  const tied = makeCfg("emoji", "friends", 3, { rounds: 2 });
+  applyAction(tied, { type: "guess", playerId: tied.players[2].id, value: tied.data.item.en });
+  tied.players.forEach((pl) => { pl.score = 100; });
+  applyAction(tied, { type: "next", playerId: tied.hostId });
+  check("comeback tied scores no boost", !tied.data.comeback);
+}
+{
+  // wave 3 wiring: ui, help, rules
+  const app = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  check("pair ui wired", app.includes("renderPair") && app.includes("pairCard()")
+    && app.includes('data-act="pairLock"') && app.includes("refreshPair"));
+  check("pack ui wired", app.includes("sharePack") && app.includes("loadPack")
+    && app.includes("pd_pending_pack"));
+  check("comeback ui wired", app.includes("comebackBanner")
+    && app.includes('seg("comeback"'));
+  check("pair help exists", !!helpFor("pair") && !!helpFor("pack"));
+  check("comeback in help", helpFor("faking").extra.en.includes("comeback"));
+  const setup = readFileSync(new URL("../SETUP_FIREBASE.md", import.meta.url), "utf8");
+  check("rules cover wyr pairs packs",
+    setup.includes("match /wyr/{itemId}")
+    && setup.includes("match /pairs/{code}")
+    && setup.includes("match /packs/{code}")
+    && setup.includes("match /private/{uid}"));
+  check("rules pair slots locked",
+    setup.includes("resource.data.aDone == false")
+    && setup.includes("resource.data.bDone == true"));
 }
 
 console.log("\n" + pass + " passed, " + fail + " failed");

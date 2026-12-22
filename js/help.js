@@ -675,20 +675,20 @@ export const HELP = {
         "Read the question and tap one of the 4 options.",
         "You see right away if you were right, and what the correct answer was.",
         "Tap Next and keep going through all 10 questions.",
-        "Optionally turn on the 15-second timer for extra pressure — time up counts as wrong.",
+        "A 15-second timer runs by default for pace — time up counts as wrong. Turn it off in Make it yours if you want it chill.",
         "At the end you get your score out of 10 and a review of every answer.",
       ],
       bn: [
         "প্রশ্নটা পড়ে ৪টা অপশনের একটায় ট্যাপ করো।",
         "সাথে সাথেই দেখবে ঠিক হলো কিনা, আর সঠিক উত্তরটা কী ছিল।",
         "পরেরটা চেপে ১০টা প্রশ্নই শেষ করো।",
-        "চাইলে ১৫ সেকেন্ডের টাইমার চালু করে বাড়তি চাপ নাও — সময় শেষ মানেই ভুল।",
+        "গতির জন্য ১৫ সেকেন্ডের টাইমার ডিফল্টে চালু থাকে — সময় শেষ মানেই ভুল। আরামে খেলতে চাইলে নিজের মতো সাজাও থেকে বন্ধ করো।",
         "শেষে ১০-এর মধ্যে তোমার স্কোর আর সব উত্তরের হিসাব দেখতে পাবে।",
       ],
     },
     controls: {
-      en: "Tap an option to answer, Next to move on. Keys 1–4 also answer. The timer pill turns the 15s clock on or off.",
-      bn: "উত্তর দিতে অপশনে ট্যাপ করো, এগোতে পরেরটা চাপো। কিবোর্ডে ১–৪ চাপলেও উত্তর হবে। টাইমার বাটনে ১৫ সেকেন্ডের ঘড়ি চালু বা বন্ধ হবে।",
+      en: "Tap an option to answer, Next to move on. Keys 1–4 also answer. Make it yours changes the timer (off, 10, 15 or 30 seconds).",
+      bn: "উত্তর দিতে অপশনে ট্যাপ করো, এগোতে পরেরটা চাপো। কিবোর্ডে ১–৪ চাপলেও উত্তর হবে। নিজের মতো সাজাও থেকে টাইমার বদলানো যাবে (বন্ধ, ১০, ১৫ বা ৩০ সেকেন্ড)।",
     },
     scoring: {
       en: "One point per correct answer, so your score is out of 10. Finishing counts toward your daily streak.",
@@ -927,8 +927,228 @@ export const HELP = {
       bn: "মনে মনে জায়গাটা বলো: “তারা, ওপরের বামে”। এতে বেশি মনে থাকে।",
     },
   },
+  "impostor-bots": {
+    goal: {
+      en: "You and 5 bots share a secret word. One of you is faking and does not know it.",
+      bn: "তুমি আর ৫ বট একটা গোপন শব্দ ভাগ করে নেবে। একজন ফাঁকি দিচ্ছে, সে শব্দটা জানে না।",
+    },
+    steps: {
+      en: [
+        "See your card: the word, or that you are the impostor (you only get the category).",
+        "Pick your clue from 4 options. Too vague looks fake; too specific helps the impostor.",
+        "Read every bot's clue. The impostor's clue is usually the vaguest one.",
+        "Vote for who is faking. Bots vote too, judging the clues.",
+        "The impostor is caught only with strictly the most votes. A tie at the top means escape.",
+      ],
+      bn: [
+        "তোমার কার্ড দেখো: শব্দটা, অথবা তুমিই ফাঁকিবাজ (তুমি শুধু বিষয়টা পাবে)।",
+        "৪টা অপশন থেকে তোমার ক্লু বেছে নাও। বেশি ঘোলাটে হলে ফাঁকিবাজ মনে হবে; বেশি স্পষ্ট হলে ফাঁকিবাজ সুবিধা পাবে।",
+        "সব বটের ক্লু পড়ো। ফাঁকিবাজের ক্লু সাধারণত সবচেয়ে ঘোলাটে হয়।",
+        "কে ফাঁকি দিচ্ছে ভোট দাও। বটরাও ক্লু দেখে ভোট দেবে।",
+        "ফাঁকিবাজ ধরা পড়বে শুধু একাই সবচেয়ে বেশি ভোট পেলে। ওপরে টাই হলে পালিয়ে যাবে।",
+      ],
+    },
+    controls: {
+      en: "Tap Start, pick a clue, then tap Vote beside a bot. Make it yours sets bot sharpness.",
+      bn: "শুরু চাপো, ক্লু বেছে নাও, তারপর বটের পাশে ভোট চাপো। নিজের মতো সাজাও থেকে বট কত চালাক সেটা ঠিক করা যাবে।",
+    },
+    scoring: {
+      en: "No points, just the win. Rounds won are saved on this phone.",
+      bn: "পয়েন্ট নেই, শুধু জয়টাই। জেতা রাউন্ড এই ফোনে সেভ থাকে।",
+    },
+    example: {
+      en: "The word is biryani. Real clues mention Friday and aloo. The faker says “everyone loves it” — that smells fake.",
+      bn: "শব্দটা বিরিয়ানি। আসল ক্লুতে শুক্রবার আর আলুর কথা আসে। ফাঁকিবাজ বলে “সবাই পছন্দ করে” — সেটাই সন্দেহজনক।",
+    },
+    hint: {
+      en: "As impostor, pick the clue that could fit half the category. As honest, be specific but not obvious.",
+      bn: "ফাঁকিবাজ হলে এমন ক্লু নাও যেটা বিষয়ের অর্ধেকে খাটে। সৎ হলে স্পষ্ট হও, কিন্তু একদম সরাসরি না।",
+    },
+  },
+  "daily-word": {
+    goal: {
+      en: "Guess today's word in 6 tries. Bangla words are 3 akshara; English words are 5 letters.",
+      bn: "৬ চেষ্টায় আজকের শব্দটা ধরো। বাংলা শব্দ ৩ অক্ষরের; ইংরেজি শব্দ ৫ অক্ষরের।",
+    },
+    steps: {
+      en: [
+        "Type a guess and tap Guess. Any word of the right length counts.",
+        "Green means right tile, right spot. Yellow means in the word, wrong spot.",
+        "Grey means not in the word at all.",
+        "Use the colours to narrow it down. A new word comes every day.",
+      ],
+      bn: [
+        "আন্দাজ লিখে আন্দাজ করো চাপো। ঠিক দৈর্ঘ্যের যেকোনো শব্দই চলবে।",
+        "সবুজ মানে ঠিক অক্ষর, ঠিক জায়গায়। হলুদ মানে শব্দে আছে, জায়গা ভুল।",
+        "ধূসর মানে শব্দে একদমই নেই।",
+        "রঙ দেখে আস্তে আস্তে কাছাকাছি যাও। প্রতিদিন নতুন শব্দ আসে।",
+      ],
+    },
+    controls: {
+      en: "Type the word and tap Guess, or press Enter. Make it yours can give 8 tries.",
+      bn: "শব্দটা লিখে আন্দাজ করো চাপো, বা এন্টার দাও। নিজের মতো সাজাও থেকে ৮ চেষ্টা নেওয়া যাবে।",
+    },
+    scoring: {
+      en: "Fewer tries is better. The share card shows only coloured squares, never the word.",
+      bn: "কম চেষ্টায় ধরতে পারলেই ভালো। শেয়ার কার্ডে শুধু রঙিন বর্গ দেখাবে, শব্দটা না।",
+    },
+    example: {
+      en: "Guess কলম and only ক turns green: the word starts with ক, but ল and ম are not in it.",
+      bn: "কলম আন্দাজ করে শুধু ক সবুজ হলে: শব্দটা ক দিয়ে শুরু, কিন্তু ল আর ম এতে নেই।",
+    },
+    hint: {
+      en: "First guess with common letters, then reuse every green and yellow.",
+      bn: "প্রথমে সাধারণ অক্ষর দিয়ে আন্দাজ করো, তারপর সব সবুজ আর হলুদ আবার ব্যবহার করো।",
+    },
+  },
+  custom: {
+    goal: {
+      en: "Make your own riddles and quiz questions, saved only on this phone.",
+      bn: "নিজের ধাঁধা আর কুইজ প্রশ্ন বানাও, শুধু এই ফোনেই সেভ থাকবে।",
+    },
+    steps: {
+      en: [
+        "Write a riddle clue and its answer, then Save riddle.",
+        "Or write a quiz question with the correct answer and 3 wrong options.",
+        "Tap Play on anything in your list and hand the phone to a friend.",
+        "Tap ✕ to delete one. Nothing leaves this phone.",
+      ],
+      bn: [
+        "ধাঁধার ক্লু আর উত্তর লিখে ধাঁধা সেভ করো চাপো।",
+        "অথবা কুইজ প্রশ্ন লেখো, সঠিক উত্তর আর ৩টা ভুল অপশনসহ।",
+        "তালিকার যেকোনোটায় খেলো চেপে ফোনটা বন্ধুর হাতে দাও।",
+        "মুছতে ✕ চাপো। কিছুই এই ফোনের বাইরে যায় না।",
+      ],
+    },
+    controls: {
+      en: "Type in the boxes and tap Save. Play and ✕ sit beside each saved item.",
+      bn: "বাক্সে লিখে সেভ চাপো। প্রতিটা সেভ করা জিনিসের পাশে খেলো আর ✕ আছে।",
+    },
+    scoring: {
+      en: "No score. This is for inside jokes and family questions.",
+      bn: "স্কোর নেই। এটা ভেতরের মজা আর পরিবারের প্রশ্নের জন্য।",
+    },
+    example: {
+      en: "“Who finishes the biryani first?” with your cousin as the correct answer.",
+      bn: "“বিরিয়ানি সবার আগে শেষ করে কে?” সঠিক উত্তরে তোমার কাজিন।",
+    },
+    hint: {
+      en: "Wrong options that sound almost right make the best quiz questions.",
+      bn: "প্রায় ঠিক মনে হয় এমন ভুল অপশনই সেরা কুইজ প্রশ্ন বানায়।",
+    },
+  },
 };
 
+
+// wave 3 help: async couples + pack codes
+HELP.pair = {
+  goal: {
+    en: "One question a day for the two of you. Answer whenever you like — the answers open only when both of you have locked yours.",
+    bn: "তোমাদের দুইজনের জন্য রোজ একটা প্রশ্ন। যখন খুশি উত্তর দাও — দুইজনই লক করলেই উত্তরগুলো খুলবে।",
+  },
+  steps: {
+    en: [
+      "One of you makes a pair code and tells it to the other. No link, no signup, no same-time room.",
+      "Each day a new Know Me / Deep Talk style question appears for your pair.",
+      "Write your answer and, if you like, guess their answer. Then lock it.",
+      "Your answer is stored privately on your side only. Your person sees that you answered, never what you wrote.",
+      "When both are locked, each phone publishes its own answer and the reveal opens. A lock hash proves nobody changed their answer after seeing the other's.",
+      "Reveal on back-to-back days to grow your pair streak. Unpair ends it for both.",
+    ],
+    bn: [
+      "একজন পেয়ার কোড বানিয়ে অন্যজনকে বলো। লিংক নাই, সাইনআপ নাই, একই সময়ে রুমে থাকাও লাগবে না।",
+      "রোজ তোমাদের পেয়ারের জন্য Know Me / Deep Talk ধরনের একটা নতুন প্রশ্ন আসবে।",
+      "তোমার উত্তর লেখো, চাইলে ওর উত্তরটাও আন্দাজ করো। তারপর লক করে দাও।",
+      "তোমার উত্তর শুধু তোমার দিকেই গোপনে থাকে। ও দেখবে তুমি উত্তর দিছো, কিন্তু কী লিখছো সেটা না।",
+      "দুইজনই লক করলে প্রতিটা ফোন নিজের উত্তরটা প্রকাশ করে আর রিভিল খোলে। লকের হ্যাশ প্রমাণ করে কেউ অন্যেরটা দেখে নিজেরটা বদলায় নাই।",
+      "পরপর দিন রিভিল করলে পেয়ার স্ট্রিক বাড়বে। পেয়ার ভাঙলে দুইজনের জন্যই শেষ।",
+    ],
+  },
+  controls: {
+    en: "Type your answer and guess, tap Lock. Come back any time to check if the reveal is ready.",
+    bn: "উত্তর আর আন্দাজ লিখে লক চাপো। রিভিল রেডি কিনা দেখতে যেকোনো সময় ফিরে এসো।",
+  },
+  scoring: {
+    en: "No points, just the streak: reveal today and tomorrow and it grows. Miss a day and it restarts.",
+    bn: "পয়েন্ট নাই, শুধু স্ট্রিক: আজ আর কাল রিভিল করলে বাড়বে। একদিন মিস করলেই আবার শুরু।",
+  },
+  example: {
+    en: "Morning: you lock your answer before class. Evening: your person locks theirs after work. Both phones open the reveal — nobody had to be online together.",
+    bn: "সকালে ক্লাসের আগে তুমি উত্তর লক করলা। সন্ধ্যায় কাজ শেষে তোমার মানুষটা লক করল। দুই ফোনেই রিভিল খুলল — একসাথে অনলাইন থাকাই লাগল না।",
+  },
+  hint: {
+    en: "Only give the pair code to your person. The code is the ticket, like a room code.",
+    bn: "পেয়ার কোডটা শুধু তোমার মানুষটাকেই দিও। রুম কোডের মতোই, কোডটাই টিকিট।",
+  },
+};
+HELP.pack = {
+  goal: {
+    en: "Turn your own custom prompts into a short code, so friends can load the same pack into their setup.",
+    bn: "তোমার নিজের কাস্টম প্রম্পটগুলোকে একটা ছোট কোড বানাও, যাতে বন্ধুরা একই প্যাক নিজেদের সেটআপে লোড করতে পারে।",
+  },
+  steps: {
+    en: [
+      "In a game's setup, write your custom prompts, one per line.",
+      "Tap Share my prompts as a pack. You get a 6-digit pack code, no link.",
+      "Friends type the code on the home screen or in that game's setup.",
+      "The prompts load into their setup, ready to play. Packs live for 30 days.",
+    ],
+    bn: [
+      "একটা গেমের সেটআপে তোমার কাস্টম প্রম্পটগুলো লেখো, এক লাইনে একটা।",
+      "প্যাক হিসেবে শেয়ার চাপো। ৬ ডিজিটের প্যাক কোড পাবা, লিংক নাই।",
+      "বন্ধুরা হোম স্ক্রিনে বা ওই গেমের সেটআপে কোডটা লিখবে।",
+      "প্রম্পটগুলো ওদের সেটআপে লোড হয়ে যাবে, খেলার জন্য রেডি। প্যাক ৩০ দিন থাকে।",
+    ],
+  },
+  controls: {
+    en: "Share from setup, load by typing the code. A pack only loads into its own game.",
+    bn: "সেটআপ থেকে শেয়ার করো, কোড লিখে লোড করো। প্যাক শুধু নিজের গেমেই লোড হয়।",
+  },
+  scoring: {
+    en: "No points for packs. The prompts just replace the built-in cards for that game.",
+    bn: "প্যাকের কোনো পয়েন্ট নাই। প্রম্পটগুলো ওই গেমের বিল্ট-ইন কার্ডের জায়গা নেয়।",
+  },
+  example: {
+    en: "You write 20 cousin-inside-joke prompts for Caption Clash, share the code in the family group, and everyone plays your pack at the next adda.",
+    bn: "Caption Clash-এর জন্য কাজিনদের ভেতরের মজা নিয়ে ২০টা প্রম্পট লিখলা, ফ্যামিলি গ্রুপে কোডটা দিলা, পরের আড্ডায় সবাই তোমার প্যাকটাই খেলল।",
+  },
+  hint: {
+    en: "Anyone with the code can read the pack, so keep personal details out of the prompts.",
+    bn: "কোড যার কাছে থাকবে সে প্যাকটা পড়তে পারবে, তাই প্রম্পটে ব্যক্তিগত কিছু রেখো না।",
+  },
+};
+
+// wave 1 depth notes, shown under the steps
+const EXTRA = {
+  faking: { en: "New options: category is shown to everyone, speaking order is random and an impostor never speaks first. Host can add 2-3 impostors, give impostors a close word, turn on a hint, or add Mr. White (no word at all, guesses at the end if caught). Your own prompts work too, one word per line.", bn: "নতুন অপশন: ক্যাটাগরি সবাই দেখতে পায়, বলার পালা র‍্যান্ডম আর ফাঁকিবাজ কখনো প্রথমে বলে না। হোস্ট ২-৩ জন ফাঁকিবাজ, কাছাকাছি শব্দ, হিন্ট, কিংবা মিস্টার হোয়াইট (কোনো শব্দই নাই, ধরা পড়লে শেষে আন্দাজ) চালু করতে পারে। নিজের শব্দও দেওয়া যায়, এক লাইনে একটা।" },
+  secret: { en: "New options: split missions into do-it-now and secretly-later, and a 3-2-1 countdown before all missions are revealed. Your own missions work too — write {name} and it becomes a player's name.", bn: "নতুন অপশন: মিশন ভাগ করা যায় এখনই আর গোপনে পরে, আর সব মিশন দেখানোর আগে ৩-২-১ কাউন্টডাউন। নিজের মিশনও দেওয়া যায় — {name} লিখলে সেটা একজনের নাম হয়ে যাবে।" },
+  lie: { en: "New deck: About Us questions about your own group. Your own prompts work too, one per line like: question | real answer.", bn: "নতুন ডেক: তোমাদের নিজের গ্রুপ নিয়ে About Us প্রশ্ন। নিজের প্রম্পটও দেওয়া যায়, এক লাইনে এভাবে: প্রশ্ন | আসল উত্তর।" },
+  twotruths: { en: "A starter idea helps the storyteller begin. Voters can place a confidence bet (25 or 50): right earns bonus, wrong loses the bet. With story reveal on, the subject tells the story before the lie is shown. Your own starters work too.", bn: "একটা শুরুর আইডিয়া গল্প বলতে সাহায্য করে। ভোটাররা আত্মবিশ্বাসের বাজি (২৫ বা ৫০) ধরতে পারে: ঠিক হলে বোনাস, ভুল হলে বাজিটা যাবে। গল্প রিভিল চালু থাকলে মিথ্যা দেখানোর আগে গল্পটা বলতে হয়। নিজের স্টার্টারও দেওয়া যায়।" },
+  maybe: { en: "New options: different-question rounds where you secretly get different words, and best-of-7 series where first to 4 wins takes it. Your own words work too.", bn: "নতুন অপশন: আলাদা প্রশ্নের রাউন্ড যেখানে দুইজন গোপনে দুইটা আলাদা শব্দ পাও, আর বেস্ট অব ৭ সিরিজ যেখানে আগে ৪ জয় পেলেই শেষ। নিজের শব্দও দেওয়া যায়।" },
+  caption: { en: "New options: audience crown gives everyone a second extra vote for the crowd favourite (+50). The host can hide a caption during voting. Your own prompts work too.", bn: "নতুন অপশন: দর্শকের মুকুটে সবাই সবার প্রিয়টার জন্য বাড়তি একটা ভোট পায় (+৫০)। ভোটের সময় হোস্ট একটা ক্যাপশন লুকিয়ে দিতে পারে। নিজের প্রম্পটও দেওয়া যায়।" },
+  mostlikely: { en: "New option: 3-2-1 countdown, everyone points on zero. An answer timer can be set too. Your own prompts work too.", bn: "নতুন অপশন: ৩-২-১ কাউন্টডাউন, শূন্যে সবাই আঙুল দেখাও। উত্তর দেওয়ার টাইমারও সেট করা যায়। নিজের প্রম্পটও দেওয়া যায়।" },
+  truthdare: { en: "Some cards name a real player. Doable-right-here filter drops cards needing calls, props or going outside. Your own cards work too, and {name} becomes a player's name.", bn: "কিছু কার্ডে আসল খেলোয়াড়ের নাম আসে। এখানেই করা যাবে ফিল্টার কল, জিনিসপত্র বা বাইরে যাওয়া লাগে এমন কার্ড বাদ দেয়। নিজের কার্ডও দেওয়া যায়, {name} লিখলে সেটা একজনের নাম হবে।" },
+  forehead: { en: "New: tilt play. Tap Tilt, hold the phone on the forehead, tilt down for correct and up to pass. Buttons always still work. Your own words work too.", bn: "নতুন: টিল্ট করে খেলা। টিল্ট চাপো, ফোনটা কপালে ধরো, ঠিক হলে নিচে আর পাস হলে ওপরে টিল্ট করো। বাটন সবসময়ই চলবে। নিজের শব্দও দেওয়া যায়।" },
+  bomb: { en: "New modes: 3 hearts (lose one per explosion, last alive wins) and teams (the holder's team loses). Your own categories work too.", bn: "নতুন মোড: ৩টা হার্ট (বিস্ফোরণে একটা করে যাবে, শেষে যে টিকবে সে জিতবে) আর টিম (যার হাতে বোমা তার টিম হারবে)। নিজের ক্যাটাগরিও দেওয়া যায়।" },
+  emoji: { en: "Pick a category: food, anime, BD or film. An answer timer can be set. Your own puzzles work too, like: 🍵🚲 | cha stall.", bn: "ক্যাটাগরি বেছে নাও: খাবার, অ্যানিমে, বিডি বা সিনেমা। উত্তর দেওয়ার টাইমারও সেট করা যায়। নিজের ধাঁধাও দেওয়া যায়, যেমন: 🍵🚲 | চায়ের দোকান।" },
+  justone: { en: "Near-duplicate clues cancel too (cat/cats, hot/hotter), not only exact twins. Set a team target score and chase it together. Your own words work too.", bn: "কাছাকাছি ক্লুও বাতিল হয় (cat/cats, hot/hotter), শুধু হুবহু একই না। টিমের টার্গেট স্কোর সেট করে একসাথে সেটা ধরো। নিজের শব্দও দেওয়া যায়।" },
+  knowme: { en: "Pick your stage: new, dating or long-term questions. Your own questions work too.", bn: "তোমাদের ধাপ বেছে নাও: নতুন, ডেটিং চলছে বা অনেকদিনের প্রশ্ন। নিজের প্রশ্নও দেওয়া যায়।" },
+  wouldrather: { en: "New BD-life deck. Predict mode: also guess your partner's pick for +50. Defend mode gives 10 seconds to defend your pick. Your own pairs work too, like: cha date | rickshaw ride.", bn: "নতুন বিডি লাইফ ডেক। আন্দাজ মোডে পার্টনার কী বাছবে সেটাও ধরো, +৫০ পাবে। ডিফেন্ড মোডে নিজের পছন্দ বোঝাতে ১০ সেকেন্ড পাবে। নিজের জোড়াও দেওয়া যায়, যেমন: চা ডেট | রিকশা ভ্রমণ।" },
+  whoami: { en: "Tap a question chip to ask fast, or type your own. Your own cards work too, like: Luffy | anime captain.", bn: "দ্রুত প্রশ্ন করতে চিপে ট্যাপ করো, বা নিজে লেখো। নিজের কার্ডও দেওয়া যায়, যেমন: লুফি | অ্যানিমে ক্যাপ্টেন।" },
+  deeptalk: { en: "Decks: Light to Deep ladder (starts easy, gets deeper each round), Light only, Deep only, or About Us relationship questions. Your own questions work too.", bn: "ডেক: হালকা থেকে গভীর সিঁড়ি (সহজে শুরু, প্রতি রাউন্ডে গভীর), শুধু হালকা, শুধু গভীর, বা আমাদের নিয়ে সম্পর্কের প্রশ্ন। নিজের প্রশ্নও দেওয়া যায়।" },
+};
+for (const [id, extra] of Object.entries(EXTRA)) {
+  if (HELP[id]) HELP[id].extra = extra;
+}
+// comeback note on every party game, announced not hidden
+for (const h of Object.values(HELP)) {
+  const note = {
+    en: " Final-round comeback (on by default, host can turn it off): in 3+ player games, whoever is alone in last place before the final round gets double points in that round. It is announced to everyone before the round starts — never hidden.",
+    bn: " শেষ রাউন্ডের কামব্যাক (ডিফল্টে চালু, হোস্ট বন্ধ করতে পারে): ৩+ জনের গেমে শেষ রাউন্ডের আগে যে একা সবার পেছনে থাকবে, সে ওই রাউন্ডে ডাবল পয়েন্ট পাবে। রাউন্ড শুরুর আগেই সবার সামনে ঘোষণা দেওয়া হয় — কখনো লুকানো না।",
+  };
+  if (h.extra) { h.extra = { en: h.extra.en + note.en, bn: h.extra.bn + note.bn }; }
+  else h.extra = { en: note.en.trim(), bn: note.bn.trim() };
+}
 // help for one game id, or null if we do not know it
 export function helpFor(id) {
   return HELP[id] || null;

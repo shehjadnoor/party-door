@@ -9,17 +9,26 @@ import {
   createSnakeState, stepSnake, setSnakeDirection, snakeSpeedMs,
   createMemoryDeck, flipMemory, closeMemoryMisses,
   checkHigherLower, pickChallenger, wyrPercent, rngFromSeed,
+  streakBadge, nextStreakMilestone, graphemes, dailyWordForDate, scoreWordGuess,
+  createBotRound, botVotes, leagueStandings, leagueAddScore, wrapCardLines,
 } from "../js/solo.js";
 import {
   GROUP_CATEGORIES, RIDDLES, QUIZ, WYR,
   HIGHER_LOWER_ITEMS, HIGHER_LOWER_PAIRS, SOLO_CONTENT_COUNTS,
+  BOT_PLAYERS, BOT_WORDS, DAILY_WORDS,
 } from "../js/solo-content.js";
+import { readFileSync } from "node:fs";
 
 let passed = 0;
+const pendingChecks = [];
 function check(name, fn) {
-  fn();
-  passed++;
-  console.log("ok - " + name);
+  const result = fn();
+  if (result && typeof result.then === "function") {
+    pendingChecks.push(result.then(() => { passed++; console.log("ok - " + name); }));
+  } else {
+    passed++;
+    console.log("ok - " + name);
+  }
 }
 
 // content pools
@@ -43,9 +52,9 @@ check("pool sizes", () => {
 });
 
 check("games list shape", () => {
-  assert.equal(SOLO_GAMES.length, 9);
+  assert.equal(SOLO_GAMES.length, 12);
   assert.equal(SOLO_GAMES.filter((g) => g.kind === "daily").length, 3);
-  assert.equal(SOLO_GAMES.filter((g) => g.kind === "anytime").length, 6);
+  assert.equal(SOLO_GAMES.filter((g) => g.kind === "anytime").length, 9);
   for (const g of SOLO_GAMES) {
     assert.ok(g.id && g.name.en && g.name.bn && g.sub.en && g.sub.bn && g.mins && g.tone, g.id);
   }
@@ -127,7 +136,13 @@ check("quiz pool and cycle", () => {
     assert.ok(q.q.en && q.q.bn && q.cat.en && q.cat.bn, q.id);
   }
   const days = quizCycleDays();
-  assert.ok(days >= 28, "quiz cycle " + days);
+  assert.ok(days >= 80, "quiz cycle " + days);
+  assert.equal(QUIZ.filter((q) => q.scope === "bd").length, 243);
+  assert.equal(QUIZ.filter((q) => q.scope === "global").length, 564);
+  // no duplicate questions in either language
+  assert.equal(new Set(QUIZ.map((q) => q.q.en.toLowerCase())).size, QUIZ.length);
+  assert.equal(new Set(QUIZ.map((q) => q.q.bn)).size, QUIZ.length);
+  assert.equal(new Set(QUIZ.map((q) => q.id)).size, QUIZ.length);
   const seen = new Set();
   for (let i = 0; i < days; i++) {
     const questions = quizForDate(addDays("2026-01-01", i));
@@ -139,6 +154,16 @@ check("quiz pool and cycle", () => {
       assert.ok(!seen.has(q.id), "repeat inside cycle " + q.id);
       seen.add(q.id);
     }
+  }
+  // category rotation: neighbours rarely share a category
+  for (let i = 0; i < days; i++) {
+    const questions = quizForDate(addDays("2026-01-01", i));
+    let sameNeighbours = 0;
+    for (let j = 1; j < questions.length; j++) {
+      if (questions[j].cat.en === questions[j - 1].cat.en) sameNeighbours++;
+    }
+    assert.ok(sameNeighbours <= 2, "category neighbours day " + i + ": " + sameNeighbours);
+    assert.ok(new Set(questions.map((q) => q.cat.en)).size >= 4, "category mix day " + i);
   }
   console.log("   quiz buffer days before any repeat:", days);
 });
@@ -345,7 +370,7 @@ check("bangla shelf renders", () => {
 });
 
 // full daily playthrough through handle(), like the app does
-check("daily playthrough completes and streaks", () => {
+check("daily playthrough completes and streaks", async () => {
   let shared = "";
   const solo = createSolo({
     lang: () => "en", cue() {}, toast() {}, rerender() {},
@@ -375,6 +400,7 @@ check("daily playthrough completes and streaks", () => {
   assert.equal(status.count, 3);
   assert.ok(status.streak >= 1);
   solo.handle("solo:share", { dataset: { v: "daily" } });
+  await new Promise((resolve) => setTimeout(resolve, 10));
   assert.ok(shared.includes("3/3"), shared);
   assert.ok(shared.includes("Quiz 10/10"), shared);
 });
@@ -389,11 +415,200 @@ check("daily playthrough completes and streaks", () => {
   solo.handle("solo:wyr:pick", { dataset: { v: "a" } });
   await new Promise((resolve) => setTimeout(resolve, 20));
   const html = solo.renderGame("wyr");
-  assert.ok(html.includes("from 10 votes"), html.slice(0, 400));
+  assert.ok(/everyone.*10 votes/.test(html), html.slice(0, 400));
   assert.ok(!html.includes("on this phone"));
   assert.ok(html.includes("70%"));
   passed++;
   console.log("ok - wyr remote votes labelled honestly");
 }
 
+// v13: two fast turns queue, third drops, no neck reverse
+{
+  let s = createSnakeState(rngFromSeed("queue"));
+  s = setSnakeDirection(s, { x: 0, y: -1 });   // up
+  s = setSnakeDirection(s, { x: -1, y: 0 });   // then left, legal vs up
+  assert.equal(s.dirQueue.length, 2);
+  const third = setSnakeDirection(s, { x: 0, y: 1 });
+  assert.equal(third.dirQueue.length, 2, "queue caps at two");
+  s = stepSnake(s);
+  assert.deepEqual(s.dir, { x: 0, y: -1 });
+  s = stepSnake(s);
+  assert.deepEqual(s.dir, { x: -1, y: 0 }, "second queued turn lands");
+  assert.equal(s.over, false);
+  // reverse against queued heading is refused
+  let r = createSnakeState(rngFromSeed("queue2"));
+  r = setSnakeDirection(r, { x: 0, y: -1 });
+  r = setSnakeDirection(r, { x: 0, y: 1 });
+  assert.equal(r.dirQueue.length, 1);
+  passed++;
+  console.log("ok - snake turn queue buffers two, blocks reverse");
+}
+
+// wave 2: streak badges, share url, league
+check("streak milestone badges", () => {
+  assert.equal(streakBadge(0), 0);
+  assert.equal(streakBadge(2), 0);
+  assert.equal(streakBadge(3), 3);
+  assert.equal(streakBadge(6), 3);
+  assert.equal(streakBadge(7), 7);
+  assert.equal(streakBadge(14), 14);
+  assert.equal(streakBadge(40), 14);
+  assert.equal(nextStreakMilestone(0), 3);
+  assert.equal(nextStreakMilestone(3), 7);
+  assert.equal(nextStreakMilestone(7), 14);
+  assert.equal(nextStreakMilestone(14), 0);
+  const solo = createSolo({ lang: () => "en", cue() {}, toast() {}, rerender() {} });
+  const status = solo.dailyStatus();
+  assert.ok("badge" in status && "nextMilestone" in status);
+  const shelf = solo.renderShelf();
+  assert.ok(shelf.includes("Next badge at"), "next badge chip");
+  assert.ok(shelf.includes("This week"), "league on shelf");
+});
+
+check("share text carries site url and card lines wrap", () => {
+  const solo = createSolo({ lang: () => "en", cue() {}, toast() {}, rerender() {},
+    siteUrl: () => "https://example.test/party-door/" });
+  for (const kind of ["daily", "groups", "riddle", "quiz", "higher", "word", "bots"]) {
+    assert.ok(solo.shareTextFor(kind).includes("https://example.test/party-door/"), kind);
+  }
+  const lines = wrapCardLines("one two three four five six seven\nshort", 12);
+  assert.ok(lines.every((l) => l.length <= 12), lines.join("|"));
+  assert.equal(lines[lines.length - 1], "short");
+  // png card button sits beside share on results
+  const html = solo.renderGame("daily-quiz");
+  assert.ok(html.includes("solo-root"));
+});
+
+check("weekly league standings", () => {
+  let league = {};
+  league = leagueAddScore(league, "2026-12-21", "Arif", "2026-12-22", 180);
+  league = leagueAddScore(league, "2026-12-21", "Sakib", "2026-12-22", 220);
+  league = leagueAddScore(league, "2026-12-21", "arif", "2026-12-23", 150);
+  // same name same day replaces, never double counts
+  league = leagueAddScore(league, "2026-12-21", "Arif", "2026-12-23", 100);
+  const rows = leagueStandings(league, "2026-12-21");
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].name, "Arif");
+  assert.equal(rows[0].total, 280);
+  assert.equal(rows[0].days, 2);
+  assert.equal(rows[1].total, 220);
+  assert.deepEqual(leagueStandings(league, "2026-12-28"), []);
+});
+
+// wave 2: higher-lower new metrics and date stamps
+check("higher lower cricket prices followers", () => {
+  const metrics = new Set(HIGHER_LOWER_ITEMS.map((i) => i.metric));
+  for (const m of ["cricket-runs", "cricket-wickets", "price-taka", "followers"]) {
+    assert.ok(metrics.has(m), m);
+    const items = HIGHER_LOWER_ITEMS.filter((i) => i.metric === m);
+    assert.ok(items.length >= 5, m + " count");
+    assert.ok(items.every((i) => i.asOf === "2025"), m + " date stamped");
+    assert.ok(items.some((i) => i.scope === "bd"), m + " has bd item");
+  }
+  const bdItems = HIGHER_LOWER_ITEMS.filter((i) => i.scope === "bd");
+  assert.ok(bdItems.length >= 45, "bd hl items " + bdItems.length);
+  // scoped pick never dead-ends
+  for (const item of HIGHER_LOWER_ITEMS) {
+    const next = pickChallenger(item, rngFromSeed("hl-" + item.id), [item.id], "bd");
+    assert.ok(next && next.metric === item.metric && next.id !== item.id, item.id);
+  }
+});
+
+// wave 2: daily word akshara safety
+check("daily word bangla akshara tiles", () => {
+  assert.ok(DAILY_WORDS.bn.length >= 60);
+  for (const word of DAILY_WORDS.bn) {
+    assert.equal(graphemes(word).length, 3, word + " -> " + graphemes(word).join("|"));
+  }
+  for (const word of DAILY_WORDS.en) assert.equal(word.length, 5, word);
+  // conjuncts and kar signs stay glued
+  assert.deepEqual(graphemes("স্কুল"), ["স্কু", "ল"]);
+  assert.deepEqual(graphemes("ক্ষমা"), ["ক্ষ", "মা"]);
+  assert.deepEqual(graphemes("বন্ধু"), ["ব", "ন্ধু"]);
+  assert.deepEqual(graphemes("কৃষক"), ["কৃ", "ষ", "ক"]);
+  assert.equal(dailyWordForDate("2026-12-22", "bn"), dailyWordForDate("2026-12-22", "bn"));
+  assert.equal(graphemes(dailyWordForDate("2026-12-22", "bn")).length, 3);
+  // duplicate-aware marks
+  assert.deepEqual(scoreWordGuess(["ক", "ল", "ম"], ["ক", "ম", "ল"]), ["exact", "present", "present"]);
+  assert.deepEqual(scoreWordGuess(["a", "a", "b", "c", "d"], ["a", "b", "c", "d", "e"]),
+    ["exact", "absent", "present", "present", "present"]);
+  // play a full bn word through handle()
+  const solo = createSolo({ lang: () => "bn", cue() {}, toast() {}, rerender() {} });
+  const today = solo.dailyStatus().date;
+  const answer = dailyWordForDate(today, "bn");
+  solo.renderGame("daily-word");
+  assert.ok(solo.handle("solo:word:guess", { dataset: { v: "কলম" } }));
+  assert.ok(solo.handle("solo:word:guess", { dataset: { v: answer } }));
+  const html = solo.renderGame("daily-word");
+  assert.ok(html.includes("ধরে ফেলেছো"), "word won");
+  assert.ok(html.includes('data-act="solo:shareCard"'), "png card button");
+});
+
+// wave 2: impostor vs bots logic
+check("impostor vs bots rounds and votes", () => {
+  assert.equal(BOT_PLAYERS.length, 5);
+  assert.ok(BOT_WORDS.length >= 20);
+  for (const w of BOT_WORDS) {
+    assert.equal(w.clues.en.length, 3, w.id);
+    assert.equal(w.clues.bn.length, 3, w.id);
+    assert.equal(w.vague.en.length, 2, w.id);
+    assert.ok(w.word.en && w.word.bn && w.cat.bn, w.id);
+  }
+  const honest = createBotRound(rngFromSeed("bots1"), "normal", "honest");
+  assert.equal(honest.youImpostor, false);
+  assert.equal(honest.bots.filter((b) => b.isImpostor).length, 1);
+  const impostor = createBotRound(rngFromSeed("bots2"), "normal", "impostor");
+  assert.equal(impostor.youImpostor, true);
+  assert.equal(impostor.bots.filter((b) => b.isImpostor).length, 0);
+  // a sticking-out clue draws more bot votes than a clean one
+  let cleanVotes = 0;
+  let vagueVotes = 0;
+  for (let i = 0; i < 200; i++) {
+    const round = createBotRound(rngFromSeed("sim" + i), "normal", "impostor");
+    cleanVotes += botVotes(round, 0, rngFromSeed("v" + i)).filter((v) => v === "you").length;
+    vagueVotes += botVotes(round, 2, rngFromSeed("v" + i)).filter((v) => v === "you").length;
+  }
+  assert.ok(vagueVotes > cleanVotes * 2, `vague ${vagueVotes} vs clean ${cleanVotes}`);
+  // full flow through handle()
+  const solo = createSolo({ lang: () => "bn", cue() {}, toast() {}, rerender() {} });
+  solo.renderGame("impostor-bots");
+  solo.handle("solo:bots:start", null);
+  let html = solo.renderGame("impostor-bots");
+  assert.ok(html.includes("solo:bots:clues"), "card phase");
+  solo.handle("solo:bots:clues", null);
+  html = solo.renderGame("impostor-bots");
+  assert.ok(html.includes("solo:bots:clue"), "clue options");
+  solo.handle("solo:bots:clue", { dataset: { v: "0" } });
+  html = solo.renderGame("impostor-bots");
+  assert.ok(html.includes("solo:bots:vote") || html.includes("solo:bots:reveal"), "vote phase");
+  if (html.includes("solo:bots:vote")) solo.handle("solo:bots:vote", { dataset: { v: "rafi" } });
+  else solo.handle("solo:bots:reveal", null);
+  html = solo.renderGame("impostor-bots");
+  assert.ok(html.includes("শব্দটা ছিল"), "result reveals word");
+});
+
+// wave 2: custom content renders, wyr wiring in app+transport
+check("custom shelf and wyr aggregate wiring", () => {
+  const solo = createSolo({ lang: () => "bn", cue() {}, toast() {}, rerender() {} });
+  const html = solo.renderGame("custom");
+  assert.ok(html.includes("নতুন ধাঁধা"));
+  assert.ok(html.includes("নতুন কুইজ প্রশ্ন"));
+  assert.ok(html.includes('data-act="solo:custom:addRiddle"'));
+  const app = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  assert.ok(app.includes("voteWyr:"), "app wires voteWyr");
+  assert.ok(app.includes("dailyFunnel"), "results funnel wired");
+  const transport = readFileSync(new URL("../js/transport.js", import.meta.url), "utf8");
+  assert.ok(transport.includes("async voteWyr"), "transport voteWyr");
+  assert.ok(transport.includes("currentDocument.updateTime"), "precondition retry");
+  assert.ok(transport.includes("currentDocument.exists=false"), "create precondition");
+  const setup = readFileSync(new URL("../SETUP_FIREBASE.md", import.meta.url), "utf8");
+  assert.ok(setup.includes("match /wyr/{itemId}"), "wyr rules block");
+  // quiz timer default is 15s in the tweak table
+  const soloSrc = readFileSync(new URL("../js/solo.js", import.meta.url), "utf8");
+  assert.ok(soloSrc.includes('"daily-quiz": { key: "timerSecs"'), "quiz tweak");
+  assert.ok(/timerSecs[^}]*def: 15/.test(soloSrc), "quiz timer default 15");
+});
+
+
+await Promise.all(pendingChecks);
 console.log(`\n${passed} solo checks passed`);

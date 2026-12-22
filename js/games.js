@@ -1,10 +1,10 @@
 // game list + round engine. host (or the one phone) runs this.
-import { CONTENT } from "./content.js?v=12";
+import { CONTENT } from "./content.js?v=14";
 import {
   CHAT_MAX_MSGS, CHAT_RATE_MS, LEGACY_AVATARS, POSTER_AVATARS, QUICK_PHRASES, REACTIONS,
-  addScore, cleanAvatar, cleanChatText, guessMatches, isAvatarValue, normalize, num,
+  addScore, cleanAvatar, cleanChatText, comebackTarget, guessMatches, isAvatarValue, normalize, num,
   parseCustomWords, pick, shuffle, sortedPlayers, survivingClues, topVoted, uniqueName,
-} from "./logic.js?v=12";
+} from "./logic.js?v=14";
 
 export const AVATARS = LEGACY_AVATARS;
 export { POSTER_AVATARS, REACTIONS };
@@ -137,7 +137,14 @@ function resetRound(session) {
 function score(session, pid, points) {
   const cfg = (session.data && session.data.config) || {};
   if (cfg.scoring === "off") return;
-  const mult = cfg.difficulty === "chaos" ? 2 : cfg.difficulty === "easy" ? 0.5 : 1;
+  let mult = cfg.difficulty === "chaos" ? 2 : cfg.difficulty === "easy" ? 0.5 : 1;
+  // comeback: announced before the final round, never a
+  // hidden rubber band. positive points only, bets still bite
+  const cb = session.data && session.data.comeback;
+  if (cb && cb.pid === pid && points > 0 && session.round >= session.totalRounds) {
+    mult *= 2;
+    cb.earned = num(cb.earned, 0) + Math.round(points * mult / 2);
+  }
   addScore(session.players, pid, Math.round(points * mult));
 }
 
@@ -188,7 +195,7 @@ export function allowedDecks(session) {
   if (session.gameId === "truthdare") {
     return session.path === "partner" ? ["sweet", "flirty", "bold"] : ["friends", "family", "cousin"];
   }
-  if (session.gameId === "wouldrather") return ["sweet", "funny", "flirty", "tenBut", "redFlag"];
+  if (session.gameId === "wouldrather") return ["sweet", "funny", "flirty", "tenBut", "redFlag", "bdLife"];
   return DECKS;
 }
 
@@ -218,6 +225,32 @@ export function cleanConfig(config = {}, session = null) {
     .split(/[\n,]/).map((x) => x.trim().slice(0, 140)).filter(Boolean)
     .filter((x, i, a) => a.indexOf(x) === i).slice(0, 40).join("\n");
   out.useCustom = config.useCustom === "yes" && out.customPrompts ? "yes" : "no";
+  // wave 1 depth options, all default to the old behaviour
+  const onOff = (v) => (v === "on" ? "on" : "off");
+  out.impostors = [1, 2, 3].includes(Math.round(Number(config.impostors)))
+    ? Math.round(Number(config.impostors)) : 1;
+  out.closeWord = onOff(config.closeWord);
+  out.mrWhite = onOff(config.mrWhite);
+  out.hint = onOff(config.hint);
+  out.deepDeck = ["ladder", "light", "deep", "us"].includes(config.deepDeck) ? config.deepDeck : "ladder";
+  out.knowStage = ["mix", "new", "dating", "longterm"].includes(config.knowStage) ? config.knowStage : "mix";
+  out.maybeDiff = onOff(config.maybeDiff);
+  out.maybeSeries = onOff(config.maybeSeries);
+  out.storyReveal = onOff(config.storyReveal);
+  out.tdHere = onOff(config.tdHere);
+  out.lieDeck = config.lieDeck === "aboutUs" ? "aboutUs" : "classic";
+  out.captionAudience = onOff(config.captionAudience);
+  out.countdown = onOff(config.countdown);
+  out.wyrPredict = onOff(config.wyrPredict);
+  out.wyrDefend = onOff(config.wyrDefend);
+  out.emojiCat = ["all", "food", "anime", "bd", "film"].includes(config.emojiCat) ? config.emojiCat : "all";
+  out.justTarget = [0, 3, 5, 8].includes(Math.round(Number(config.justTarget)))
+    ? Math.round(Number(config.justTarget)) : 0;
+  // comeback defaults on, only an explicit off disables it
+  out.comeback = config.comeback === "off" ? "off" : "on";
+  out.secretSplit = onOff(config.secretSplit);
+  out.secretReveal = onOff(config.secretReveal);
+  out.bombMode = ["classic", "hearts", "teams"].includes(config.bombMode) ? config.bombMode : "classic";
   return out;
 }
 
@@ -239,6 +272,12 @@ export function applyConfig(session, config = {}) {
   session.stats = {};
   session.againVotes = {};
   session.paused = false;
+  session.maybeWins = {};
+  session.justScore = 0;
+  session.bombHearts = {};
+  session.bombTeams = {};
+  // best of seven means seven rounds, whoever picked rounds
+  if (session.gameId === "maybe" && config.maybeSeries === "on") session.totalRounds = 7;
   initRound(session);
 }
 
@@ -248,9 +287,14 @@ function endRound(session, result) {
 }
 
 export function nextRound(session) {
+  const cfg = (session.data && session.data.config) || {};
+  const clinched = session.gameId === "maybe" && cfg.maybeSeries === "on"
+    && Object.values(session.maybeWins || {}).some((w) => num(w) >= 4);
+  const targetHit = session.gameId === "justone" && num(cfg.justTarget) > 0
+    && num(session.justScore) >= num(cfg.justTarget);
   // someone may have left at the round-end screen. never
   // start a round the remaining players cannot actually play
-  if (session.round >= session.totalRounds || session.players.length < minPlayers(session)) {
+  if (clinched || targetHit || session.round >= session.totalRounds || session.players.length < minPlayers(session)) {
     session.phase = "results";
     feed(session, "🏆", "Game finished", "খেলা শেষ");
     return;
@@ -268,6 +312,10 @@ export function rematch(session) {
   session.stats = {};
   session.againVotes = {};
   session.paused = false;
+  session.maybeWins = {};
+  session.justScore = 0;
+  session.bombHearts = {};
+  session.bombTeams = {};
   // session.used and session.chat survive on purpose:
   // same room, no repeats, conversation keeps going
   if (session.players.length < minPlayers(session)) {
@@ -290,10 +338,112 @@ function customPool(session, shape) {
   return lines.map((line) => shape(line));
 }
 
+// custom line shapes for the games that gained custom decks.
+// "a | b" splits where a game needs two parts
+function splitLine(line) {
+  const at = line.indexOf("|");
+  if (at < 0) return [line.trim(), ""];
+  return [line.slice(0, at).trim(), line.slice(at + 1).trim()];
+}
+const CUSTOM_SHAPES = {
+  lie: (line) => { const [q, a] = splitLine(line); return { q: { en: q, bn: q }, a: { en: a || q, bn: a || q } }; },
+  emoji: (line) => {
+    const [head, tail] = splitLine(line);
+    return tail
+      ? { e: head.slice(0, 16), en: tail, bn: tail, alt: [tail] }
+      : { e: "😀", en: head, bn: head, alt: [head] };
+  },
+  justone: (line) => ({ en: line, bn: line }),
+  secret: (line) => ({ en: line, bn: line }),
+  whoami: (line) => { const [name, tag] = splitLine(line); return { en: name, bn: name, tag: { en: tag || "Custom", bn: tag || "নিজের" } }; },
+  wouldrather: (line) => { const [a, b] = splitLine(line); return { a: { en: a, bn: a }, b: { en: b || a, bn: b || a } }; },
+  maybe: (line) => ({ en: line, bn: line }),
+  twotruths: (line) => ({ en: line, bn: line }),
+  faking: (line) => ({ en: line, bn: line }),
+};
+export const CUSTOM_GAMES = ["faking", "secret", "lie", "twotruths", "maybe", "caption",
+  "mostlikely", "truthdare", "forehead", "bomb", "emoji", "justone", "knowme",
+  "wouldrather", "whoami", "deeptalk"];
+function customFor(session) {
+  const shape = CUSTOM_SHAPES[session.gameId];
+  return shape ? customPool(session, shape) : null;
+}
+
+// how big the deck behind this setup is, and how much of it
+// this room has not seen yet. shown in setup, never a secret
+export function deckInfo(session, config = {}) {
+  const cfg = cleanConfig(config, session);
+  if (cfg.useCustom === "yes" && cfg.customPrompts) {
+    const n = cfg.customPrompts.split("\n").filter(Boolean).length;
+    return { size: n, remaining: n, custom: true };
+  }
+  let pool = [];
+  switch (session && session.gameId) {
+    case "faking":
+      pool = cfg.mode === "location" ? CONTENT.faking.locations
+        : cfg.mode === "number" ? CONTENT.faking.numbers
+        : cfg.pack === "custom" ? parseCustomWords(cfg.customWords)
+        : CONTENT.faking[cfg.pack] || CONTENT.faking.bd;
+      break;
+    case "maybe": pool = CONTENT.faking[cfg.pack] || CONTENT.faking.bd; break;
+    case "secret": pool = session.path === "partner" ? CONTENT.secretMissions.couple : CONTENT.secretMissions.friends; break;
+    case "lie": pool = cfg.lieDeck === "aboutUs" ? CONTENT.lieAboutUs : CONTENT.lie; break;
+    case "twotruths": pool = CONTENT.twoTruthsStarters; break;
+    case "caption": pool = CONTENT.caption; break;
+    case "mostlikely": pool = CONTENT.mostLikely; break;
+    case "truthdare": {
+      const deck = CONTENT.truthDare[cfg.deck] || CONTENT.truthDare.friends;
+      pool = [...deck.truth, ...deck.dare];
+      break;
+    }
+    case "forehead": pool = CONTENT.forehead[cfg.pack] || CONTENT.forehead.bd; break;
+    case "bomb": pool = CONTENT.bomb; break;
+    case "emoji": pool = cfg.emojiCat === "all" ? CONTENT.emoji : CONTENT.emojiDecks[cfg.emojiCat] || CONTENT.emoji; break;
+    case "justone": pool = CONTENT.justOne; break;
+    case "knowme": pool = cfg.knowStage === "mix" ? CONTENT.knowMe : CONTENT.knowMeDecks[cfg.knowStage] || CONTENT.knowMe; break;
+    case "wouldrather": pool = cfg.deck === "bdLife" ? CONTENT.wouldRatherBd : CONTENT.wouldRather[cfg.deck] || CONTENT.wouldRather.sweet; break;
+    case "whoami": pool = CONTENT.whoAmI; break;
+    case "deeptalk":
+      pool = cfg.deepDeck === "light" ? CONTENT.deepTalkDecks.light
+        : cfg.deepDeck === "deep" ? CONTENT.deepTalkDecks.deep
+        : cfg.deepDeck === "us" ? CONTENT.deepTalkDecks.us
+        : [...CONTENT.deepTalkDecks.light, ...CONTENT.deepTalkDecks.deep];
+      break;
+    default: pool = [];
+  }
+  // remaining counts only this deck's pool key, not every pool
+  const keyByGame = {
+    faking: cfg.mode === "location" ? "loc" : cfg.mode === "number" ? "num" : "fake" + cfg.pack,
+    maybe: "maybe", secret: "mission", lie: "lie" + cfg.lieDeck, twotruths: "twoStarter",
+    caption: "caption", mostlikely: "most", forehead: "fore", bomb: "bomb",
+    emoji: "emoji" + cfg.emojiCat, justone: "just", knowme: "know" + cfg.knowStage,
+    wouldrather: "rather" + cfg.deck, whoami: "who",
+    deeptalk: "deep" + (cfg.deepDeck === "ladder" ? "light" : cfg.deepDeck),
+    truthdare: "td" + cfg.deck + "truth",
+  };
+  const usedList = session && session.used ? session.used[keyByGame[session.gameId]] : null;
+  const usedCount = Array.isArray(usedList) ? usedList.length : 0;
+  return { size: pool.length, remaining: Math.max(0, pool.length - Math.min(usedCount, pool.length)), custom: false };
+}
+
 function initRound(session) {
   const config = session.data.config || {};
   resetRound(session);
   const d = session.data;
+  // final round comeback, picked from the scores as they
+  // stand before the round starts and announced to everyone.
+  // team games and two-player games sit this out
+  if (config.comeback !== "off" && config.scoring !== "off"
+    && session.totalRounds >= 2 && session.round >= session.totalRounds
+    && session.gameId !== "justone") {
+    const target = comebackTarget(session.players);
+    if (target) {
+      d.comeback = { pid: target.id, earned: 0 };
+      feed(session, "🔥",
+        "Final round comeback: " + target.name + " gets double points this round!",
+        "শেষ রাউন্ডের কামব্যাক: " + target.name + " এই রাউন্ডে ডাবল পয়েন্ট পাবে!");
+    }
+  }
   const ids = session.players.map((p) => p.id);
 
   switch (session.gameId) {
@@ -302,47 +452,111 @@ function initRound(session) {
       const pack = config.pack || "bd";
       d.mode = mode;
       d.clueMode = config.clueMode || "speak";
-      d.fakerId = pick(ids);
-      let item;
-      if (mode === "location") item = fresh(session, "loc", CONTENT.faking.locations);
-      else if (mode === "number") item = fresh(session, "num", CONTENT.faking.numbers);
+      // category is public, the word is not
+      d.category = mode === "location" ? { en: "Places", bn: "জায়গা" }
+        : mode === "number" ? { en: "Numbers", bn: "নাম্বার" }
+        : pack === "anime" ? { en: "Anime", bn: "অ্যানিমে" }
+        : pack === "global" ? { en: "Everyday things", bn: "রোজকার জিনিস" }
+        : pack === "custom" ? { en: "Your own words", bn: "তোমাদের নিজের শব্দ" }
+        : { en: "Bangladesh life", bn: "বাংলাদেশের জীবন" };
+      let pool;
+      if (mode === "location") pool = CONTENT.faking.locations;
+      else if (mode === "number") pool = CONTENT.faking.numbers;
+      else if (customFor(session)) pool = customFor(session);
       else if (pack === "custom") {
         const words = parseCustomWords(config.customWords);
-        // config refuses an empty custom list, this is only a
-        // safety net. rotation never repeats until all are used
-        const pool = (words.length ? words : ["cha"]).map((w) => ({ en: w, bn: w }));
-        item = fresh(session, "custom:" + words.join("|"), pool);
-      } else item = fresh(session, "fake" + pack, CONTENT.faking[pack] || CONTENT.faking.bd);
+        pool = (words.length ? words : ["cha"]).map((w) => ({ en: w, bn: w }));
+      } else pool = CONTENT.faking[pack] || CONTENT.faking.bd;
+      const poolKey = mode === "location" ? "loc" : mode === "number" ? "num"
+        : pack === "custom" ? "custom:" + parseCustomWords(config.customWords).join("|")
+        : "fake" + pack;
+      const item = fresh(session, poolKey, pool);
       d.item = item;
-      for (const p of session.players) {
-        if (p.id === d.fakerId) {
-          d.secrets[p.id] = mode === "number"
-            ? { faker: true, text: { en: item.altEn, bn: item.altBn } }
-            : { faker: true, text: null };
+      // impostors capped so at least two honest players remain,
+      // mr white needs one more seat again
+      const shuffledIds = shuffle(ids);
+      const maxFakers = Math.max(1, Math.min(3, ids.length - 2));
+      const fakerCount = Math.min(num(config.impostors, 1) || 1, maxFakers);
+      d.fakerIds = shuffledIds.slice(0, fakerCount);
+      d.fakerId = d.fakerIds[0];
+      d.mrWhiteId = config.mrWhite === "on" && ids.length >= fakerCount + 3
+        ? shuffledIds[fakerCount] : "";
+      // close word: a different card from the same pool, so the
+      // impostor can bluff near the truth without knowing it
+      let closeItem = null;
+      if (config.closeWord === "on" && mode === "word" && pool.length > 1) {
+        const others = pool.filter((x) => x.en !== item.en);
+        closeItem = others.length ? pick(others) : null;
+      }
+      const hintText = config.hint === "on"
+        ? { en: "Category: " + d.category.en + " · starts with " + String(item.en || "?").slice(0, 1).toUpperCase(),
+            bn: "ক্যাটাগরি: " + d.category.bn + " · শুরু " + String(item.bn || "?").slice(0, 1) + " দিয়ে" }
+        : null;
+      for (const pl of session.players) {
+        if (pl.id === d.mrWhiteId) {
+          d.secrets[pl.id] = { faker: true, mrWhite: true, text: null, hint: hintText };
+        } else if (d.fakerIds.includes(pl.id)) {
+          d.secrets[pl.id] = mode === "number"
+            ? { faker: true, text: { en: item.altEn, bn: item.altBn }, hint: hintText }
+            : closeItem
+              ? { faker: true, close: true, text: { en: closeItem.en, bn: closeItem.bn }, hint: hintText }
+              : { faker: true, text: null, hint: hintText };
         } else {
-          d.secrets[p.id] = { faker: false, text: { en: item.en, bn: item.bn } };
+          d.secrets[pl.id] = { faker: false, text: { en: item.en, bn: item.bn } };
         }
       }
+      // speaking order is random, but a faker or mr white never
+      // speaks first: first speaker has no clue to copy, so
+      // putting them there is unfair and gives them away
+      let order = shuffle(ids);
+      const badFirst = (id) => d.fakerIds.includes(id) || id === d.mrWhiteId;
+      if (badFirst(order[0])) {
+        const swapAt = order.findIndex((id) => !badFirst(id));
+        if (swapAt > 0) [order[0], order[swapAt]] = [order[swapAt], order[0]];
+      }
+      d.speakingOrder = order;
       d.phase = "secret";
       break;
     }
     case "maybe": {
       d.clueMode = config.clueMode || "speak";
-      const item = fresh(session, "maybe", CONTENT.faking[config.pack || "bd"] || CONTENT.faking.bd);
-      d.item = item;
-      const roll = Math.random();
-      d.truth = roll < 0.34 ? "bothKnow" : roll < 0.67 ? "oneFaking" : "bothFaking";
-      d.fakerId = d.truth === "oneFaking" ? pick(ids) : "";
-      for (const p of session.players) {
-        const faking = d.truth === "bothFaking" || p.id === d.fakerId;
-        d.secrets[p.id] = faking ? { faker: true, text: null } : { faker: false, text: { en: item.en, bn: item.bn } };
+      const pool = customFor(session) || CONTENT.faking[config.pack || "bd"] || CONTENT.faking.bd;
+      if (config.maybeDiff === "on") {
+        // different-question round: each of you secretly gets a
+        // different word, so honest clues will not match
+        const first = fresh(session, "maybe", pool);
+        let second = fresh(session, "maybe", pool);
+        if (second.en === first.en && pool.length > 1) {
+          second = pool.find((x) => x.en !== first.en) || second;
+        }
+        d.item = first;
+        d.itemB = second;
+        d.truth = "diff";
+        d.fakerId = "";
+        session.players.forEach((pl, i) => {
+          const mine = i === 0 ? first : second;
+          d.secrets[pl.id] = { faker: false, text: { en: mine.en, bn: mine.bn } };
+        });
+      } else {
+        const item = fresh(session, "maybe", pool);
+        d.item = item;
+        const roll = Math.random();
+        d.truth = roll < 0.34 ? "bothKnow" : roll < 0.67 ? "oneFaking" : "bothFaking";
+        d.fakerId = d.truth === "oneFaking" ? pick(ids) : "";
+        for (const pl of session.players) {
+          const faking = d.truth === "bothFaking" || pl.id === d.fakerId;
+          d.secrets[pl.id] = faking ? { faker: true, text: null } : { faker: false, text: { en: item.en, bn: item.bn } };
+        }
       }
+      d.speakingOrder = shuffle(ids);
+      d.series = config.maybeSeries === "on" ? { ...(session.maybeWins || {}) } : null;
       d.phase = "secret";
       break;
     }
     case "secret": {
-      const pool = session.path === "partner" ? CONTENT.secretMissions.couple : CONTENT.secretMissions.friends;
-      for (const p of session.players) {
+      const pool = customFor(session)
+        || (session.path === "partner" ? CONTENT.secretMissions.couple : CONTENT.secretMissions.friends);
+      session.players.forEach((p, i) => {
         const mission = fresh(session, "mission", pool);
         const others = session.players.filter((x) => x.id !== p.id);
         const target = others.length ? pick(others).name : "";
@@ -351,8 +565,10 @@ function initRound(session) {
             en: mission.en.replaceAll("{name}", target),
             bn: mission.bn.replaceAll("{name}", target),
           },
+          // split mode: half do it now, half secretly later
+          when: config.secretSplit === "on" ? (i % 2 === 0 ? "now" : "later") : "",
         };
-      }
+      });
       d.claims = {};
       d.phase = "secret";
       break;
@@ -369,7 +585,23 @@ function initRound(session) {
     }
     case "bomb": {
       d.category = fresh(session, "bomb", customPool(session, (t) => ({ en: t, bn: t })) || CONTENT.bomb);
-      d.holderId = pick(ids);
+      d.bombMode = config.bombMode || "classic";
+      if (d.bombMode === "hearts") {
+        session.bombHearts = session.bombHearts || {};
+        for (const pl of session.players) {
+          if (session.bombHearts[pl.id] === undefined) session.bombHearts[pl.id] = 3;
+        }
+        d.hearts = { ...session.bombHearts };
+        const alive = ids.filter((id) => num(session.bombHearts[id], 3) > 0);
+        d.holderId = pick(alive.length ? alive : ids);
+      } else if (d.bombMode === "teams") {
+        if (!session.bombTeams || !Object.keys(session.bombTeams).length) {
+          session.bombTeams = {};
+          shuffle(ids).forEach((id, i) => { session.bombTeams[id] = i % 2 === 0 ? "a" : "b"; });
+        }
+        d.teams = { ...session.bombTeams };
+        d.holderId = pick(ids);
+      } else d.holderId = pick(ids);
       const fuse = { calm: [45, 30], normal: [20, 25], fast: [10, 15] }[config.bombFuse || "normal"];
       d.explodeAt = Date.now() + (fuse[0] + Math.random() * fuse[1]) * 1000;
       d.phase = "play";
@@ -377,7 +609,9 @@ function initRound(session) {
     }
     case "justone": {
       d.guesserId = ids[(session.round - 1) % ids.length];
-      d.word = fresh(session, "just", CONTENT.justOne);
+      d.word = fresh(session, "just", customFor(session) || CONTENT.justOne);
+      d.teamScore = num(session.justScore, 0);
+      d.teamTarget = num(config.justTarget, 0);
       // clue givers get the word privately, the guesser never does
       for (const p of session.players) {
         d.secrets[p.id] = p.id === d.guesserId ? { guesser: true } : { word: d.word };
@@ -387,25 +621,38 @@ function initRound(session) {
       break;
     }
     case "emoji": {
-      d.item = fresh(session, "emoji", CONTENT.emoji);
+      const catPool = config.emojiCat && config.emojiCat !== "all"
+        ? CONTENT.emojiDecks[config.emojiCat] : null;
+      d.item = fresh(session, "emoji" + (config.emojiCat || "all"), customFor(session) || catPool || CONTENT.emoji);
+      d.emojiCat = config.emojiCat || "all";
       d.wrong = {};
       d.phase = "guess";
+      armAnswerTimer(session);
       break;
     }
     case "caption":
+      d.crownVotes = {};
       d.prompt = fresh(session, "caption", customPool(session, (t) => ({ en: t, bn: t })) || CONTENT.caption);
       d.phase = "input";
       armAnswerTimer(session);
       break;
     case "lie": {
-      d.prompt = fresh(session, "lie", CONTENT.lie);
+      d.prompt = fresh(session, "lie" + (config.lieDeck || "classic"),
+        customFor(session) || (config.lieDeck === "aboutUs" ? CONTENT.lieAboutUs : CONTENT.lie));
       d.phase = "input";
       armAnswerTimer(session);
       break;
     }
     case "mostlikely":
       d.prompt = fresh(session, "most", customPool(session, (t) => ({ en: t, bn: t })) || CONTENT.mostLikely);
-      d.phase = session.device === "one" ? "hostPick" : "vote";
+      if (config.countdown === "on") {
+        // 3-2-1 pointing countdown before anyone can vote
+        d.phase = "countdown";
+        d.endsAt = Date.now() + 3000;
+      } else {
+        d.phase = session.device === "one" ? "hostPick" : "vote";
+        armAnswerTimer(session);
+      }
       break;
     case "truthdare": {
       const decks = allowedDecks(session);
@@ -421,27 +668,49 @@ function initRound(session) {
       d.subjectId = ids[(session.round - 1) % ids.length];
       d.statements = [];
       d.lieIndex = -1;
+      d.bets = {};
+      d.starter = fresh(session, "twoStarter", customFor(session) || CONTENT.twoTruthsStarters);
       d.phase = "subjectInput";
+      armAnswerTimer(session);
       break;
     case "knowme":
-      d.prompt = fresh(session, "know", customPool(session, (t) => ({ en: t, bn: t })) || CONTENT.knowMe);
+      d.knowStage = config.knowStage || "mix";
+      d.prompt = fresh(session, "know" + d.knowStage,
+        customPool(session, (t) => ({ en: t, bn: t }))
+        || (d.knowStage === "mix" ? CONTENT.knowMe : CONTENT.knowMeDecks[d.knowStage] || CONTENT.knowMe));
       d.phase = "input";
       armAnswerTimer(session);
       break;
     case "deeptalk": {
-      if (session.round === 1) {
-        const day = new Date().toISOString().slice(0, 10);
-        let hash = 0;
-        for (const ch of day) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
-        const index = hash % CONTENT.deepTalk.length;
-        d.prompt = CONTENT.deepTalk[index];
-        d.daily = true;
-        // mark it used so round 2 does not repeat today's question
-        session.used = session.used || {};
-        if (!Array.isArray(session.used.deep) || !session.used.deep.includes(index)) {
-          session.used.deep = [...(session.used.deep || []), index];
+      const custom = customPool(session, (t) => ({ en: t, bn: t }));
+      d.deepDeck = config.deepDeck || "ladder";
+      if (custom) {
+        d.prompt = fresh(session, "deep", custom);
+        d.level = "";
+      } else if (d.deepDeck === "light" || d.deepDeck === "deep" || d.deepDeck === "us") {
+        d.level = d.deepDeck;
+        d.prompt = fresh(session, "deep" + d.deepDeck, CONTENT.deepTalkDecks[d.deepDeck]);
+      } else {
+        // ladder: light first, deep by the last rounds
+        const total = Math.max(1, num(session.totalRounds, 3));
+        const deep = session.round > Math.ceil(total / 2);
+        d.level = deep ? "deep" : "light";
+        if (session.round === 1) {
+          // round one is still the daily question, light level
+          const day = new Date().toISOString().slice(0, 10);
+          let hash = 0;
+          for (const ch of day) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+          const index = hash % CONTENT.deepTalkDecks.light.length;
+          d.prompt = CONTENT.deepTalkDecks.light[index];
+          d.daily = true;
+          session.used = session.used || {};
+          if (!Array.isArray(session.used.deeplight) || !session.used.deeplight.includes(index)) {
+            session.used.deeplight = [...(session.used.deeplight || []), index];
+          }
+        } else {
+          d.prompt = fresh(session, "deep" + d.level, CONTENT.deepTalkDecks[d.level]);
         }
-      } else d.prompt = fresh(session, "deep", customPool(session, (t) => ({ en: t, bn: t })) || CONTENT.deepTalk);
+      }
       d.phase = "input";
       armAnswerTimer(session);
       break;
@@ -450,15 +719,18 @@ function initRound(session) {
       const decks = allowedDecks(session);
       const deck = decks.includes(config.deck) ? config.deck : "sweet";
       d.deck = deck;
-      d.prompt = fresh(session, "rather" + deck, CONTENT.wouldRather[deck] || CONTENT.wouldRather.sweet);
+      d.prompt = fresh(session, "rather" + deck,
+        customFor(session) || (deck === "bdLife" ? CONTENT.wouldRatherBd : CONTENT.wouldRather[deck] || CONTENT.wouldRather.sweet));
       d.phase = "pick";
+      armAnswerTimer(session);
       break;
     }
     case "whoami": {
       d.turnId = ids[(session.round - 1) % ids.length];
       d.cards = {};
-      for (const p of session.players) d.cards[p.id] = fresh(session, "who", CONTENT.whoAmI);
-      d.board = shuffle(CONTENT.whoAmI).slice(0, 24);
+      const whoPool = customFor(session) || CONTENT.whoAmI;
+      for (const p of session.players) d.cards[p.id] = fresh(session, "who", whoPool);
+      d.board = shuffle(whoPool).slice(0, 24);
       if (!d.board.some((c) => c.en === d.cards[d.turnId].en)) d.board[0] = d.cards[d.turnId];
       d.board = shuffle(d.board);
       d.eliminated = [];
@@ -468,6 +740,7 @@ function initRound(session) {
         d.secrets[p.id] = p.id === d.turnId ? { turn: true } : { card: d.cards[d.turnId] };
       }
       d.phase = "play";
+      armAnswerTimer(session);
       break;
     }
     default:
@@ -496,37 +769,48 @@ function dealForeheadSecrets(session) {
 
 function finishFaking(session, lastGuessRight) {
   const d = session.data;
+  const fakerIds = d.fakerIds && d.fakerIds.length ? d.fakerIds : [d.fakerId];
   scoreOnce(session, () => {
     if (d.caught) {
       for (const [voter, target] of Object.entries(d.votes)) {
-        if (target === d.fakerId && voter !== d.fakerId) score(session, voter, 100);
+        if (fakerIds.includes(target) && !fakerIds.includes(voter) && voter !== d.mrWhiteId) {
+          score(session, voter, 100);
+          bumpStat(session, voter, "sharp");
+        }
       }
-      if (lastGuessRight) score(session, d.fakerId, 100);
-    } else if (player(session, d.fakerId)) {
-      score(session, d.fakerId, 150);
-      bumpStat(session, d.fakerId, "liar", 2);
-    }
-    if (d.caught) {
-      for (const [voter, target] of Object.entries(d.votes)) {
-        if (target === d.fakerId && voter !== d.fakerId) bumpStat(session, voter, "sharp");
+      if (lastGuessRight && d.guesserId) score(session, d.guesserId, d.guesserId === d.mrWhiteId ? 150 : 100);
+      // impostors nobody caught still slipped away
+      for (const id of fakerIds) {
+        if (id !== d.accusedId && player(session, id)) score(session, id, 100);
       }
+    } else {
+      for (const id of fakerIds) {
+        if (player(session, id)) { score(session, id, 150); bumpStat(session, id, "liar", 2); }
+      }
+      if (d.mrWhiteId && player(session, d.mrWhiteId)) score(session, d.mrWhiteId, 150);
     }
   });
   endRound(session, {
-    fakerId: d.fakerId, fakerName: nameOf(session, d.fakerId), caught: !!d.caught,
-    item: d.item, mode: d.mode, lastGuessRight, votes: d.votes, tied: !!d.tied,
+    fakerId: d.fakerId, fakerName: nameOf(session, d.fakerId),
+    fakerIds, fakerNames: fakerIds.map((id) => nameOf(session, id)),
+    mrWhiteId: d.mrWhiteId || "", mrWhiteName: d.mrWhiteId ? nameOf(session, d.mrWhiteId) : "",
+    caught: !!d.caught, accusedId: d.accusedId || "",
+    item: d.item, mode: d.mode, category: d.category, lastGuessRight,
+    votes: d.votes, tied: !!d.tied,
   });
 }
 
 function tallyFakingVotes(session) {
   const d = session.data;
+  const fakerIds = d.fakerIds && d.fakerIds.length ? d.fakerIds : [d.fakerId];
   const top = topVoted(d.votes);
-  // the faker is only caught when strictly on top. a tie at
-  // the top means the room could not decide, faker escapes
+  // caught only when strictly on top. a tie at the top means
+  // the room could not decide, the impostors escape
   d.tied = top.winners.length > 1;
   d.accusedId = d.tied ? "" : top.id;
-  d.caught = !d.tied && top.id === d.fakerId;
-  if (d.caught && d.mode !== "number" && player(session, d.fakerId)) d.phase = "lastGuess";
+  d.caught = !d.tied && (fakerIds.includes(top.id) || top.id === d.mrWhiteId);
+  if (d.caught) d.guesserId = top.id;
+  if (d.caught && d.mode !== "number" && player(session, top.id)) d.phase = "lastGuess";
   else finishFaking(session, false);
 }
 
@@ -536,12 +820,23 @@ function finishMaybe(session) {
     for (const p of session.players) {
       const partner = session.players.find((x) => x.id !== p.id);
       if (!partner) continue;
-      const partnerFaking = d.truth === "bothFaking" || partner.id === d.fakerId;
+      // diff rounds: calling "something is off" is the win
+      const partnerFaking = d.truth === "diff" || d.truth === "bothFaking" || partner.id === d.fakerId;
       const right = (d.votes[p.id] === "faking") === partnerFaking;
-      if (right) score(session, p.id, 100);
+      if (right) {
+        score(session, p.id, 100);
+        if ((d.config || {}).maybeSeries === "on") {
+          session.maybeWins = session.maybeWins || {};
+          session.maybeWins[p.id] = num(session.maybeWins[p.id], 0) + 1;
+        }
+      }
     }
   });
-  endRound(session, { truth: d.truth, word: d.item, fakerId: d.fakerId, fakerName: nameOf(session, d.fakerId) });
+  endRound(session, {
+    truth: d.truth, word: d.item, wordB: d.itemB || null,
+    fakerId: d.fakerId, fakerName: nameOf(session, d.fakerId),
+    series: (d.config || {}).maybeSeries === "on" ? { ...(session.maybeWins || {}) } : null,
+  });
 }
 
 function buildVoteOptions(session) {
@@ -562,6 +857,17 @@ function buildVoteOptions(session) {
     if (index >= 0) d.secrets[p.id] = { optionIndex: index };
   }
   d.phase = "vote";
+  delete d.endsAt;
+  armAnswerTimer(session);
+}
+
+// caption ends when main votes are in and, if the audience
+// crown is on, every crown vote is in too
+function captionDone(session) {
+  const d = session.data;
+  if (!allIn(session, d.votes)) return false;
+  if ((d.config || {}).captionAudience === "on") return allIn(session, d.crownVotes || {});
+  return true;
 }
 
 function finishCaption(session) {
@@ -569,11 +875,17 @@ function finishCaption(session) {
   const top = topVoted(d.votes);
   // tied top captions share the win, leavers cannot win
   const winners = top.winners.filter((id) => player(session, id));
+  // audience crown: a second, extra vote for the crowd favourite
+  const crownTop = topVoted(d.crownVotes || {});
+  const crownIds = (d.config || {}).captionAudience === "on"
+    ? crownTop.winners.filter((id) => player(session, id)) : [];
   scoreOnce(session, () => {
     for (const id of winners) { score(session, id, 100); bumpStat(session, id, "caption"); }
+    for (const id of crownIds) score(session, id, 50);
   });
   endRound(session, {
     winnerId: winners[0] || "", winnerIds: winners, tied: winners.length > 1,
+    crownIds, crownVotes: d.crownVotes || {},
     options: d.options, votes: d.votes, prompt: d.prompt,
   });
 }
@@ -612,11 +924,19 @@ function finishMostLikely(session) {
 
 function finishTwoTruths(session) {
   const d = session.data;
+  // story reveal: votes are in, but the lie stays hidden
+  // until the subject tells the story behind it
+  if ((d.config || {}).storyReveal === "on" && d.phase !== "story" && !d.storyDone) {
+    d.phase = "story";
+    delete d.endsAt;
+    return;
+  }
   scoreOnce(session, () => {
     let fooled = 0;
     for (const [voter, idx] of Object.entries(d.votes)) {
-      if (idx === d.lieIndex) { score(session, voter, 100); bumpStat(session, voter, "sharp"); }
-      else fooled += 1;
+      const bet = [0, 25, 50].includes(num((d.bets || {})[voter])) ? num(d.bets[voter]) : 0;
+      if (idx === d.lieIndex) { score(session, voter, 100 + bet); bumpStat(session, voter, "sharp"); }
+      else { fooled += 1; if (bet) score(session, voter, -bet); }
     }
     score(session, d.subjectId, fooled * 50);
     if (fooled) bumpStat(session, d.subjectId, "liar", fooled);
@@ -628,6 +948,7 @@ function finishTwoTruths(session) {
   endRound(session, {
     subjectId: d.subjectId, subjectName: nameOf(session, d.subjectId),
     statements: d.statements, lieIndex: d.lieIndex, votes: d.votes,
+    bets: d.bets || {}, starter: d.starter || null, story: d.story || "",
     winnerIds: winners, tied: winners.length > 1,
   });
 }
@@ -649,8 +970,10 @@ function finishKnowMe(session) {
 
 function finishWouldRather(session) {
   const d = session.data;
-  const picks = Object.values(d.submissions);
-  if (picks.length < 2) return;
+  const entries = Object.entries(d.submissions || {});
+  if (entries.length < 2) return;
+  const pickOf = (v) => (v && typeof v === "object" ? v.pick : v);
+  const picks = entries.map(([, v]) => pickOf(v));
   const same = picks[0] === picks[1];
   scoreOnce(session, () => {
     session.compat.total += 1;
@@ -659,8 +982,28 @@ function finishWouldRather(session) {
       session.streak += 1;
       session.players.forEach((p) => score(session, p.id, 50));
     } else session.streak = 0;
+    // predict the group: call your partner's pick for a bonus
+    if ((d.config || {}).wyrPredict === "on") {
+      for (const [pid, v] of entries) {
+        const partner = entries.find(([id]) => id !== pid);
+        if (partner && v && typeof v === "object" && v.predict
+          && v.predict === pickOf(partner[1])) score(session, pid, 50);
+      }
+    }
   });
-  endRound(session, { prompt: d.prompt, submissions: d.submissions, same });
+  const plain = Object.fromEntries(entries.map(([id, v]) => [id, pickOf(v)]));
+  const predicts = Object.fromEntries(entries
+    .filter(([, v]) => v && typeof v === "object" && v.predict)
+    .map(([id, v]) => [id, v.predict]));
+  const result = { prompt: d.prompt, submissions: plain, predicts, same };
+  if ((d.config || {}).wyrDefend === "on" && d.phase !== "defend") {
+    // ten seconds to defend your pick before the reveal settles
+    d.pendingResult = result;
+    d.phase = "defend";
+    d.endsAt = Date.now() + 10000;
+    return;
+  }
+  endRound(session, result);
 }
 
 function openJustOneGuess(session) {
@@ -669,6 +1012,8 @@ function openJustOneGuess(session) {
   d.surviving = survivingClues(clues);
   d.cancelledCount = clues.length - d.surviving.length;
   d.phase = "guess";
+  delete d.endsAt;
+  armAnswerTimer(session);
 }
 
 // after someone leaves mid-round, move on if everyone left is done
@@ -688,14 +1033,14 @@ function settleProgress(session) {
       else if (d.phase === "call" && allIn(session, d.votes)) finishMaybe(session);
       break;
     case "secret":
-      if (d.phase === "secret" && allIn(session, d.ready)) d.phase = "play";
+      if (d.phase === "secret" && allIn(session, d.ready)) { d.phase = "play"; armAnswerTimer(session); }
       break;
     case "justone":
       if (d.phase === "clues" && allIn(session, d.submissions, d.guesserId)) openJustOneGuess(session);
       break;
     case "caption":
       if (d.phase === "input" && allIn(session, d.submissions)) buildVoteOptions(session);
-      else if (d.phase === "vote" && allIn(session, d.votes)) finishCaption(session);
+      else if (d.phase === "vote" && captionDone(session)) finishCaption(session);
       break;
     case "lie":
       if (d.phase === "input" && allIn(session, d.submissions)) buildVoteOptions(session);
@@ -726,7 +1071,7 @@ function settleProgress(session) {
 // votes cast for them stop counting too
 function purgePlayer(session, targetId) {
   const d = session.data || {};
-  for (const key of ["submissions", "votes", "ready", "secrets", "claims", "wrong"]) {
+  for (const key of ["submissions", "votes", "ready", "secrets", "claims", "wrong", "crownVotes", "bets"]) {
     if (d[key]) delete d[key][targetId];
   }
   if (d.votes) {
@@ -753,6 +1098,11 @@ function purgePlayer(session, targetId) {
     d.surviving = d.surviving.filter((c) => c.id !== targetId);
   }
   if (d.lastWrong === targetId) d.lastWrong = "";
+  if (Array.isArray(d.speakingOrder)) d.speakingOrder = d.speakingOrder.filter((id) => id !== targetId);
+  if (session.bombHearts) delete session.bombHearts[targetId];
+  if (session.bombTeams) delete session.bombTeams[targetId];
+  if (d.hearts) delete d.hearts[targetId];
+  if (d.teams) delete d.teams[targetId];
 }
 
 function removePlayer(session, targetId) {
@@ -786,13 +1136,23 @@ function removePlayer(session, targetId) {
     return target;
   }
   // a key role walking out ends or reassigns the round cleanly
-  if (session.gameId === "faking" && d.fakerId === targetId && d.phase !== "roundEnd") {
-    d.caught = false;
-    endRound(session, {
-      fakerId: targetId, fakerName: target.name, caught: false, item: d.item,
-      mode: d.mode, lastGuessRight: false, votes: d.votes, left: true,
-    });
-    return target;
+  if (session.gameId === "faking" && d.phase !== "roundEnd") {
+    if (Array.isArray(d.fakerIds)) d.fakerIds = d.fakerIds.filter((id) => id !== targetId);
+    if (d.mrWhiteId === targetId) d.mrWhiteId = "";
+    if (d.guesserId === targetId && d.phase === "lastGuess") {
+      finishFaking(session, false);
+      return target;
+    }
+    if (!(d.fakerIds || []).length && !d.mrWhiteId) {
+      d.caught = false;
+      endRound(session, {
+        fakerId: targetId, fakerName: target.name, fakerIds: [], fakerNames: [],
+        caught: false, item: d.item, mode: d.mode, category: d.category,
+        lastGuessRight: false, votes: d.votes, left: true,
+      });
+      return target;
+    }
+    if (d.fakerId === targetId) d.fakerId = (d.fakerIds || [])[0] || "";
   }
   if (session.gameId === "justone" && d.guesserId === targetId) {
     endRound(session, { right: false, word: d.word, guess: "" });
@@ -824,7 +1184,8 @@ function removePlayer(session, targetId) {
     return target;
   }
   if (session.gameId === "bomb" && d.holderId === targetId && session.players.length) {
-    d.holderId = pick(session.players).id;
+    const alive = session.players.filter((pl) => !d.hearts || num(d.hearts[pl.id], 3) > 0);
+    d.holderId = pick(alive.length ? alive : session.players).id;
   }
   settleProgress(session);
   return target;
@@ -875,9 +1236,42 @@ export function forceAdvance(session) {
   session.paused = false;
   const endSkipped = () => endRound(session, { skipped: true });
   switch (d.phase) {
+    case "countdown":
+      d.phase = session.device === "one" ? "hostPick" : "vote";
+      delete d.endsAt;
+      armAnswerTimer(session);
+      return true;
+    case "revealCountdown":
+      endRound(session, d.pendingResult || { skipped: true });
+      delete d.pendingResult;
+      return true;
+    case "defend":
+      endRound(session, d.pendingResult || { skipped: true });
+      delete d.pendingResult;
+      return true;
+    case "story":
+      d.storyDone = true;
+      finishTwoTruths(session);
+      return true;
+    case "subjectInput":
+      endSkipped();
+      return true;
+    case "play":
+      if (session.gameId === "secret") {
+        const missions = {};
+        for (const pl of session.players) {
+          const secret = (d.secrets || {})[pl.id];
+          if (secret && secret.mission) missions[pl.id] = secret.mission;
+        }
+        endRound(session, { claims: d.claims, missions });
+      } else endSkipped();
+      return true;
+    case "card":
+      endRound(session, { currentId: d.currentId, choice: d.choice, card: d.card, done: false });
+      return true;
     case "secret":
       for (const p of session.players) d.ready[p.id] = true;
-      if (session.gameId === "secret") d.phase = "play";
+      if (session.gameId === "secret") { d.phase = "play"; armAnswerTimer(session); }
       else if (d.clueMode === "type") d.phase = "clues";
       else enterDiscuss(session);
       return true;
@@ -967,6 +1361,9 @@ export function applyAction(session, action) {
     case "kick": {
       if (!isHost) return { error: "host" };
       if (value === session.hostId || !player(session, value)) return { error: "bad" };
+      // mid-round partner kick would kill the pair game;
+      // the host can still leave, or kick from the lobby
+      if (session.path === "partner" && session.phase === "play") return { error: "partner" };
       removePlayer(session, value);
       return { ok: true };
     }
@@ -1149,7 +1546,7 @@ export function applyAction(session, action) {
       } else if (action.type === "vote" && d.phase === "vote" && value !== pid && player(session, value) && d.votes[pid] === undefined) {
         d.votes[pid] = value;
         if (allIn(session, d.votes)) tallyFakingVotes(session);
-      } else if (action.type === "lastGuess" && d.phase === "lastGuess" && pid === d.fakerId && text(value, 80)) {
+      } else if (action.type === "lastGuess" && d.phase === "lastGuess" && pid === (d.guesserId || d.fakerId) && text(value, 80)) {
         finishFaking(session, guessMatches(value, [d.item.en, d.item.bn]));
       } else return { error: "phase" };
       break;
@@ -1173,7 +1570,7 @@ export function applyAction(session, action) {
     case "secret": {
       if (action.type === "ready" && d.phase === "secret") {
         d.ready[pid] = true;
-        if (allIn(session, d.ready)) d.phase = "play";
+        if (allIn(session, d.ready)) { d.phase = "play"; armAnswerTimer(session); }
       } else if (action.type === "claim" && d.phase === "play" && !d.claims[pid]) {
         d.claims[pid] = { status: "pending", caughtBy: "" };
         feed(session, "🕵️", nameOf(session, pid) + " claims a mission!", nameOf(session, pid) + " মিশন শেষের দাবি করেছে!");
@@ -1200,7 +1597,16 @@ export function applyAction(session, action) {
           const secret = (d.secrets || {})[p.id];
           if (secret && secret.mission) missions[p.id] = secret.mission;
         }
-        endRound(session, { claims: d.claims, missions });
+        if ((d.config || {}).secretReveal === "on") {
+          // 3-2-1 before every mission is shown
+          d.pendingResult = { claims: d.claims, missions };
+          d.phase = "revealCountdown";
+          d.endsAt = Date.now() + 3000;
+        } else endRound(session, { claims: d.claims, missions });
+      } else if (action.type === "revealDone" && d.phase === "revealCountdown" && isHost
+        && Date.now() >= num(d.endsAt, 0) - 250) {
+        endRound(session, d.pendingResult || { claims: d.claims, missions: {} });
+        delete d.pendingResult;
       } else return { error: "phase" };
       break;
     }
@@ -1215,7 +1621,7 @@ export function applyAction(session, action) {
         d.correctCount += 1;
         score(session, d.holderId, 20);
         bumpStat(session, d.holderId, "fast");
-        d.word = fresh(session, "fore", CONTENT.forehead[(d.config && d.config.pack) || "bd"] || CONTENT.forehead.bd);
+        d.word = fresh(session, "fore", customPool(session, (t) => ({ en: t, bn: t })) || CONTENT.forehead[(d.config && d.config.pack) || "bd"] || CONTENT.forehead.bd);
         dealForeheadSecrets(session);
       } else if (action.type === "passWord" && d.phase === "play" && canJudge
         && (d.passesLeft === undefined || d.passesLeft !== 0)) {
@@ -1229,15 +1635,50 @@ export function applyAction(session, action) {
     }
     case "bomb": {
       if (action.type === "passBomb" && d.phase === "play" && pid === d.holderId) {
-        const ids = session.players.map((p) => p.id).filter((id) => id !== d.holderId);
+        const ids = session.players.map((p) => p.id)
+          .filter((id) => id !== d.holderId && (!d.hearts || num(d.hearts[id], 3) > 0));
         if (ids.length) d.holderId = pick(ids);
       } else if (action.type === "explode" && d.phase === "play" && isHost
         && d.explodeAt && Date.now() >= num(d.explodeAt, 0)) {
         // only the engine clock blows the bomb, not an early tap
-        scoreOnce(session, () => {
-          for (const p of session.players) if (p.id !== d.holderId) score(session, p.id, 50);
-        });
-        endRound(session, { loserId: d.holderId, loserName: nameOf(session, d.holderId), category: d.category });
+        if (d.bombMode === "hearts") {
+          session.bombHearts = session.bombHearts || {};
+          session.bombHearts[d.holderId] = Math.max(0, num(session.bombHearts[d.holderId], 3) - 1);
+          d.hearts = { ...session.bombHearts };
+          const alive = session.players.filter((pl) => num(session.bombHearts[pl.id], 3) > 0);
+          feed(session, "💥", nameOf(session, d.holderId) + " lost a heart",
+            nameOf(session, d.holderId) + " একটা হার্ট হারিয়েছে");
+          if (alive.length > 1) {
+            // round keeps going: new category, new fuse
+            d.category = fresh(session, "bomb", customPool(session, (t) => ({ en: t, bn: t })) || CONTENT.bomb);
+            d.holderId = pick(alive).id;
+            const fuse = { calm: [45, 30], normal: [20, 25], fast: [10, 15] }[(d.config || {}).bombFuse || "normal"];
+            d.explodeAt = Date.now() + (fuse[0] + Math.random() * fuse[1]) * 1000;
+            break;
+          }
+          const winner = alive[0];
+          scoreOnce(session, () => { if (winner) score(session, winner.id, 150); });
+          endRound(session, {
+            loserId: d.holderId, loserName: nameOf(session, d.holderId),
+            winnerId: winner ? winner.id : "", hearts: d.hearts, category: d.category,
+          });
+        } else if (d.bombMode === "teams") {
+          const loserTeam = (d.teams || {})[d.holderId] || "a";
+          scoreOnce(session, () => {
+            for (const pl of session.players) {
+              if ((d.teams || {})[pl.id] !== loserTeam) score(session, pl.id, 50);
+            }
+          });
+          endRound(session, {
+            loserId: d.holderId, loserName: nameOf(session, d.holderId),
+            loserTeam, teams: d.teams, category: d.category,
+          });
+        } else {
+          scoreOnce(session, () => {
+            for (const p of session.players) if (p.id !== d.holderId) score(session, p.id, 50);
+          });
+          endRound(session, { loserId: d.holderId, loserName: nameOf(session, d.holderId), category: d.category });
+        }
       } else return { error: "phase" };
       break;
     }
@@ -1250,11 +1691,18 @@ export function applyAction(session, action) {
         if (allIn(session, d.submissions, d.guesserId)) openJustOneGuess(session);
       } else if (action.type === "guess" && d.phase === "guess" && pid === d.guesserId && text(value, 60)) {
         const right = guessMatches(value, [d.word.en, d.word.bn]);
-        if (right) scoreOnce(session, () => {
-          session.players.forEach((p) => score(session, p.id, 50));
-          bumpStat(session, pid, "sharp");
+        if (right) {
+          session.justScore = num(session.justScore, 0) + 1;
+          scoreOnce(session, () => {
+            session.players.forEach((p) => score(session, p.id, 50));
+            bumpStat(session, pid, "sharp");
+          });
+        }
+        endRound(session, {
+          right, word: d.word, guess: text(value, 60),
+          teamScore: num(session.justScore, 0), teamTarget: num(d.teamTarget, 0),
+          cancelledCount: d.cancelledCount || 0,
         });
-        endRound(session, { right, word: d.word, guess: text(value, 60) });
       } else return { error: "phase" };
       break;
     }
@@ -1287,16 +1735,41 @@ export function applyAction(session, action) {
         if (Number.isInteger(value) || /^\d+$/.test(String(value))) option = options[Number(value)];
         else option = options.find((o) => o.id === value);
         if (!option || option.id === pid) return { error: "own" };
+        if (option.hidden) return { error: "hidden" };
         d.votes[pid] = option.id;
-        if (allIn(session, d.votes)) {
-          if (session.gameId === "caption") finishCaption(session);
-          else finishLie(session);
+        if (session.gameId === "caption") { if (captionDone(session)) finishCaption(session); }
+        else if (allIn(session, d.votes)) finishLie(session);
+      } else if (action.type === "crownVote" && session.gameId === "caption"
+        && (d.config || {}).captionAudience === "on" && d.phase === "vote") {
+        d.crownVotes = d.crownVotes || {};
+        const options = d.options || [];
+        const option = options[Number(value)];
+        if (!option || option.id === pid || option.hidden) return { error: "own" };
+        if (d.crownVotes[pid] !== undefined) return { error: "phase" };
+        d.crownVotes[pid] = option.id;
+        if (captionDone(session)) finishCaption(session);
+      } else if (action.type === "hideCaption" && session.gameId === "caption"
+        && d.phase === "vote" && isHost) {
+        // host moderation: hidden captions cannot be voted for
+        const option = (d.options || [])[Number(value)];
+        if (!option) return { error: "bad" };
+        option.hidden = true;
+        for (const [voter, target] of Object.entries(d.votes)) {
+          if (target === option.id) delete d.votes[voter];
+        }
+        for (const [voter, target] of Object.entries(d.crownVotes || {})) {
+          if (target === option.id) delete d.crownVotes[voter];
         }
       } else return { error: "phase" };
       break;
     }
     case "mostlikely": {
-      if (action.type === "hostPick" && d.phase === "hostPick" && isHost && player(session, value)) {
+      if (action.type === "countdownDone" && d.phase === "countdown" && isHost
+        && Date.now() >= num(d.endsAt, 0) - 250) {
+        d.phase = session.device === "one" ? "hostPick" : "vote";
+        delete d.endsAt;
+        armAnswerTimer(session);
+      } else if (action.type === "hostPick" && d.phase === "hostPick" && isHost && player(session, value)) {
         d.votes = { host: value };
         scoreOnce(session, () => score(session, value, 50));
         endRound(session, { winnerId: value, winnerIds: [value], tied: false, votes: d.votes, prompt: d.prompt });
@@ -1326,9 +1799,27 @@ export function applyAction(session, action) {
         && (value === "truth" || value === "dare")) {
         d.choice = value;
         const deck = CONTENT.truthDare[d.deck] || CONTENT.truthDare.friends;
-        d.card = fresh(session, "td" + d.deck + value,
-          customPool(session, (t) => ({ en: t, bn: t })) || deck[value] || deck.truth);
+        const nameCards = (CONTENT.tdNameCards[session.path === "partner" ? "partner" : "friends"] || {})[value] || [];
+        let pool = customPool(session, (t) => ({ en: t, bn: t }))
+          || [...(deck[value] || deck.truth), ...nameCards];
+        if ((d.config || {}).tdHere === "on") {
+          // doable right here: drop cards needing calls, props,
+          // going outside, photos or singing to strangers
+          const away = ["call", "phone", "outside", "kitchen", "mirror", "photo", "text ", "send ", "stranger",
+            "কল", "ফোন", "বাইরে", "রান্নাঘর", "আয়না", "ছবি", "টেক্সট"];
+          const here = pool.filter((c) => !away.some((w) =>
+            String(c.en).toLowerCase().includes(w) || String(c.bn).includes(w)));
+          if (here.length >= 5) pool = here;
+        }
+        const drawn = fresh(session, "td" + d.deck + value, pool);
+        const others = session.players.filter((pl) => pl.id !== d.currentId);
+        const named = others.length ? pick(others).name : "";
+        d.card = {
+          en: String(drawn.en).replaceAll("{name}", named),
+          bn: String(drawn.bn).replaceAll("{name}", named),
+        };
         d.phase = "card";
+        armAnswerTimer(session);
       } else if (action.type === "tdDone" && d.phase === "card" && (pid === d.currentId || isHost)) {
         if (value) { score(session, d.currentId, 50); bumpStat(session, d.currentId, "dare"); }
         endRound(session, { currentId: d.currentId, choice: d.choice, card: d.card, done: !!value });
@@ -1343,11 +1834,23 @@ export function applyAction(session, action) {
         d.statements = value.texts.map((x) => text(x, 120));
         d.lieIndex = Number(value.lieIndex);
         d.phase = "vote";
+        delete d.endsAt;
+        armAnswerTimer(session);
       } else if (action.type === "vote" && d.phase === "vote" && pid !== d.subjectId && d.votes[pid] === undefined
-        && typeof value === "number" && [0, 1, 2].includes(value)) {
-        // null and "" are not votes, even though Number() says 0
-        d.votes[pid] = value;
+        && ((typeof value === "number" && [0, 1, 2].includes(value))
+          || (value && typeof value === "object" && [0, 1, 2].includes(value.idx)))) {
+        // null and "" are not votes, even though Number() says 0.
+        // confidence bet rides along: 0, 25 or 50 wagered points
+        const idx = typeof value === "number" ? value : value.idx;
+        const bet = value && typeof value === "object" && [25, 50].includes(num(value.bet)) ? num(value.bet) : 0;
+        d.votes[pid] = idx;
+        d.bets = d.bets || {};
+        d.bets[pid] = bet;
         if (allIn(session, d.votes, d.subjectId)) finishTwoTruths(session);
+      } else if (action.type === "story" && d.phase === "story" && pid === d.subjectId) {
+        d.story = text(value, 400);
+        d.storyDone = true;
+        finishTwoTruths(session);
       } else return { error: "phase" };
       break;
     }
@@ -1369,9 +1872,19 @@ export function applyAction(session, action) {
       break;
     }
     case "wouldrather": {
-      if (action.type === "pick" && d.phase === "pick" && (value === "a" || value === "b") && d.submissions[pid] === undefined) {
-        d.submissions[pid] = value;
+      if (action.type === "pick" && d.phase === "pick" && d.submissions[pid] === undefined
+        && ((value === "a" || value === "b")
+          || (value && typeof value === "object" && (value.pick === "a" || value.pick === "b")))) {
+        if ((d.config || {}).wyrPredict === "on" && value && typeof value === "object") {
+          d.submissions[pid] = {
+            pick: value.pick,
+            predict: value.predict === "a" || value.predict === "b" ? value.predict : "",
+          };
+        } else d.submissions[pid] = value && typeof value === "object" ? value.pick : value;
         if (session.players.length >= 2 && allIn(session, d.submissions)) finishWouldRather(session);
+      } else if (action.type === "defendDone" && d.phase === "defend" && isHost) {
+        endRound(session, d.pendingResult || { skipped: true });
+        delete d.pendingResult;
       } else return { error: "phase" };
       break;
     }

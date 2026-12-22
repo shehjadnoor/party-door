@@ -151,14 +151,46 @@ export function pick(list, rand = Math.random) {
   return list[Math.floor(rand() * list.length)];
 }
 
-// just one clue: duplicate clues cancel out
-export function survivingClues(clues) {
-  const counts = {};
-  for (const c of clues) {
-    const key = normalize(c.text);
-    counts[key] = (counts[key] || 0) + 1;
+// just one clue: duplicate and near-duplicate clues cancel.
+// near means plural/stem twin, one letter off, or a long
+// shared start (hot / hotter)
+function clueStem(word) {
+  let w = normalize(word);
+  if (w.length > 4 && w.endsWith("ies")) w = w.slice(0, -3) + "y";
+  else if (w.length > 3 && w.endsWith("es")) w = w.slice(0, -2);
+  else if (w.length > 3 && w.endsWith("s")) w = w.slice(0, -1);
+  if (w.length > 5 && w.endsWith("ing")) w = w.slice(0, -3);
+  if (w.length > 4 && w.endsWith("ed")) w = w.slice(0, -2);
+  if (w.length > 3 && w[w.length - 1] === w[w.length - 2]) w = w.slice(0, -1);
+  return w;
+}
+function editNear(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    edits++;
+    if (edits > 1) return false;
+    if (a.length > b.length) i++;
+    else if (b.length > a.length) j++;
+    else { i++; j++; }
   }
-  return clues.filter((c) => counts[normalize(c.text)] === 1);
+  return edits + (a.length - i) + (b.length - j) <= 1;
+}
+export function cluesNear(a, b) {
+  const x = clueStem(a), y = clueStem(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  // bangla clues: exact/stem only, edit distance is too loose
+  if (/[^\x00-\x7f]/.test(x + y)) return false;
+  if (x.length >= 4 && y.length >= 4 && editNear(x, y)) return true;
+  const short = x.length < y.length ? x : y;
+  const long = x.length < y.length ? y : x;
+  return short.length >= 3 && long.length - short.length >= 2 && long.startsWith(short);
+}
+export function survivingClues(clues) {
+  return clues.filter((c, i) =>
+    !clues.some((other, j) => j !== i && cluesNear(c.text, other.text)));
 }
 
 export function tallyVotes(votes) {
@@ -376,4 +408,171 @@ export function buildShareText(lang, { game = "", rows = [], compat = null, url 
   lines.push(bn ? "এক কোডেই সব পার্টি গেম, কোনো সাইনআপ না।" : "One code. Every party game. No signup.");
   if (url) lines.push(url);
   return lines.join("\n");
+}
+
+// ---- wave 3: async couples, pack codes, comeback ----
+
+// games a custom pack can belong to. mirrors CUSTOM_GAMES
+// in games.js, kept here so pack cleaning stays pure
+export const PACK_GAMES = ["faking", "secret", "lie", "twotruths", "maybe", "caption",
+  "mostlikely", "truthdare", "forehead", "bomb", "emoji", "justone", "knowme",
+  "wouldrather", "whoami", "deeptalk"];
+export const PACK_MAX_ITEMS = 40;
+export const PACK_MAX_CHARS = 140;
+export const PACK_MAX_JSON = 6000;
+
+// one pack item: plain text, no control chars, capped.
+// rendering still escapes it, this is the second lock
+export function cleanPackItem(value) {
+  return String(value ?? "")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .trim().replace(/\s+/g, " ").slice(0, PACK_MAX_CHARS);
+}
+
+export function cleanPackItems(list) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of Array.isArray(list) ? list : []) {
+    const item = cleanPackItem(raw);
+    if (!item || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+    if (out.length >= PACK_MAX_ITEMS) break;
+  }
+  return out;
+}
+
+// a pack from anywhere (firestore, demo storage, a crafted
+// doc) rebuilt from known fields only, or null
+export function cleanPack(raw) {
+  let pack = raw;
+  if (typeof raw === "string") {
+    if (raw.length > PACK_MAX_JSON) return null;
+    try { pack = JSON.parse(raw); } catch { return null; }
+  }
+  if (!pack || typeof pack !== "object") return null;
+  if (!PACK_GAMES.includes(pack.gameId)) return null;
+  const items = cleanPackItems(pack.items);
+  if (!items.length) return null;
+  return {
+    v: 1,
+    gameId: pack.gameId,
+    title: cleanPackItem(pack.title).slice(0, 40),
+    items,
+  };
+}
+
+// local calendar day, so the question flips at the
+// couple's midnight, not utc midnight
+export function dayKey(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate());
+}
+
+export function prevDayKey(day) {
+  const at = new Date(String(day) + "T12:00:00");
+  if (Number.isNaN(at.getTime())) return "";
+  at.setDate(at.getDate() - 1);
+  return dayKey(at);
+}
+
+// pair streak: reveal today after reveal yesterday grows
+// it, a missed day restarts at one, same day is a no-op
+export function pairStreakNext(streak, lastDay, day) {
+  if (lastDay === day) return Math.max(1, num(streak, 0));
+  if (lastDay === prevDayKey(day)) return num(streak, 0) + 1;
+  return 1;
+}
+
+// same question for every pair on the same day, no server
+// needed to agree. the pair doc stores the index anyway,
+// so a timezone edge cannot split the couple
+export function pairQuestionIndex(day, poolSize) {
+  return seededIndex("pair-" + day, poolSize);
+}
+
+export const PAIR_ANSWER_MAX = 240;
+export function cleanPairText(value) {
+  return String(value ?? "")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .trim().replace(/\s+/g, " ").slice(0, PAIR_ANSWER_MAX);
+}
+
+// the public pair doc, rebuilt from known fields only.
+// answers never live here until both are done and each
+// phone publishes its own reveal
+export function cleanPairDoc(doc) {
+  if (!doc || typeof doc !== "object") return null;
+  const str = (v, n) => String(v ?? "").slice(0, n);
+  const day = str(doc.day, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  return {
+    aUid: str(doc.aUid, 128), bUid: str(doc.bUid, 128),
+    aName: cleanName(doc.aName), bName: cleanName(doc.bName),
+    day, qid: Math.max(0, Math.min(10000, Math.round(num(doc.qid, 0)))),
+    aDone: doc.aDone === true, bDone: doc.bDone === true,
+    aHash: str(doc.aHash, 80), bHash: str(doc.bHash, 80),
+    aReveal: str(doc.aReveal, 1200), bReveal: str(doc.bReveal, 1200),
+    streak: Math.max(0, Math.round(num(doc.streak, 0))),
+    lastDay: /^\d{4}-\d{2}-\d{2}$/.test(str(doc.lastDay, 10)) ? str(doc.lastDay, 10) : "",
+    createdAt: num(doc.createdAt, 0), updatedAt: num(doc.updatedAt, 0),
+    expiresAt: num(doc.expiresAt, 0),
+  };
+}
+
+// a reveal payload, or null. salt proves the answer was
+// locked before the partner's reveal could be seen
+export function cleanReveal(raw) {
+  let reveal = raw;
+  if (typeof raw === "string") {
+    if (!raw || raw.length > 1200) return null;
+    try { reveal = JSON.parse(raw); } catch { return null; }
+  }
+  if (!reveal || typeof reveal !== "object") return null;
+  const answer = cleanPairText(reveal.answer);
+  if (!answer) return null;
+  return {
+    answer,
+    guess: cleanPairText(reveal.guess),
+    salt: String(reveal.salt || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40),
+  };
+}
+
+// commitment hash of the locked answer. sha-256 where the
+// browser offers it, a plain fallback hash where it does
+// not (the private doc is the real lock either way)
+export async function pairCommitment(day, answer, guess, salt) {
+  const text = day + "|" + answer + "|" + guess + "|" + salt;
+  try {
+    const subtle = globalThis.crypto && globalThis.crypto.subtle;
+    if (subtle) {
+      const bytes = await subtle.digest("SHA-256", new TextEncoder().encode(text));
+      return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    }
+  } catch {}
+  let h1 = 5381, h2 = 52711;
+  for (const ch of text) {
+    const c = ch.codePointAt(0);
+    h1 = ((h1 * 33) ^ c) >>> 0;
+    h2 = ((h2 * 31) ^ c) >>> 0;
+  }
+  return "fb" + h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0");
+}
+
+export async function verifyReveal(day, reveal, hash) {
+  if (!reveal || !hash) return false;
+  return (await pairCommitment(day, reveal.answer, reveal.guess, reveal.salt)) === hash;
+}
+
+// comeback: the one player alone in last place, behind
+// the leader. a tie at the bottom means nobody gets it,
+// so the boost is never a coin flip
+export function comebackTarget(players) {
+  if (!Array.isArray(players) || players.length < 3) return null;
+  const scores = players.map((p) => num(p.score, 0));
+  const low = Math.min(...scores);
+  const high = Math.max(...scores);
+  if (low >= high) return null;
+  const last = players.filter((p) => num(p.score, 0) === low);
+  return last.length === 1 ? last[0] : null;
 }
