@@ -1,12 +1,12 @@
 // run: node tests/run.mjs
 import { CONTENT } from "../js/content.js";
-import { GAMES, applyAction, gameById, newPlayer, newSession } from "../js/games.js";
+import { GAMES, applyAction, cleanConfig, gameById, minPlayers, newPlayer, newSession } from "../js/games.js";
 import { STRINGS } from "../js/i18n.js";
 import {
-  compatibility, escapeHtml, formatCode, guessMatches, isValidCode, makeRoomCode,
-  roomExpired, survivingClues, topVoted, uniqueName,
+  checkActionSender, compatibility, escapeHtml, formatCode, guessMatches, isValidCode, makeRoomCode,
+  parseCustomWords, roomExpired, sanitizeSessionNumbers, survivingClues, topVoted, uniqueName,
 } from "../js/logic.js";
-import { publicSession } from "../js/transport.js";
+import { adoptHandover, needsPrivate, publicSession } from "../js/transport.js";
 
 let pass = 0;
 let fail = 0;
@@ -333,6 +333,296 @@ check("close spelling matches", guessMatches("ricksh", ["rickshaw"]));
   try { applyAction(t, { type: "statements", playerId: t.data.subjectId, value: {} }); } catch { crashed = true; }
   check("bad statements rejected not crash", !crashed && t.data.phase === "subjectInput");
 }
+
+
+// ---- hunt regressions (22 Dec 2026, v7) ----
+
+// 1. host impersonation: every uid must be present and match
+{
+  const players = [{ id: "a", uid: "uid-a" }, { id: "b", uid: "uid-b" }];
+  check("action without fromUid rejected",
+    !checkActionSender({ type: "vote", playerId: "a", docFromUid: "uid-a" }, players));
+  check("action without doc uid rejected",
+    !checkActionSender({ type: "vote", playerId: "a", fromUid: "uid-a" }, players));
+  check("action with mismatched doc uid rejected",
+    !checkActionSender({ type: "vote", playerId: "a", fromUid: "uid-a", docFromUid: "uid-b" }, players));
+  check("action claiming another player rejected",
+    !checkActionSender({ type: "kick", playerId: "a", fromUid: "uid-b", docFromUid: "uid-b" }, players));
+  check("correct action accepted",
+    checkActionSender({ type: "vote", playerId: "a", fromUid: "uid-a", docFromUid: "uid-a" }, players));
+  check("join with matching uid accepted",
+    checkActionSender({ type: "join", fromUid: "uid-c", docFromUid: "uid-c", player: { uid: "uid-c" } }, players));
+  check("join claiming host uid rejected",
+    !checkActionSender({ type: "join", fromUid: "uid-c", docFromUid: "uid-c", player: { uid: "uid-a" } }, players));
+  check("action from non-player rejected",
+    !checkActionSender({ type: "vote", playerId: "ghost", fromUid: "uid-g", docFromUid: "uid-g" }, players));
+}
+
+// 2. emoji guests get the emojis, not the answer, and no crash
+{
+  const s = makeSession("emoji", "friends", 3);
+  const pub = publicSession(s);
+  check("emoji public item is only the emojis",
+    !!pub.data.item && !!pub.data.item.e && !pub.data.item.en && !pub.data.item.bn && !pub.data.item.alt);
+}
+
+// 3. takeover writes the room before deleting the handover
+{
+  const calls = [];
+  const full = { hostId: "h2", players: [], data: { secrets: { h2: { faker: true } } } };
+  const mock = {
+    lastSecrets: "x",
+    async fetchHandover() { calls.push("fetch"); return full; },
+    async publish(session, opts = {}) {
+      calls.push("publish" + (opts.roomFirst ? ":roomFirst" : "") + (opts.skipPrivate ? ":skipPrivate" : ""));
+      return { ok: true };
+    },
+    async deleteHandover() { calls.push("deleteHandover"); },
+  };
+  const out = await adoptHandover(mock, "123456", { hostId: "h2", players: [], data: {} }, "uid-h2");
+  check("handover order is room, delete, private",
+    out.ok && calls.join(",") === "fetch,publish:roomFirst:skipPrivate,deleteHandover,publish"
+    && out.session.hostUid === "uid-h2");
+  const calls2 = [];
+  const mockFail = {
+    lastSecrets: "",
+    async fetchHandover() { return full; },
+    async publish() { calls2.push("publish"); return { ok: false }; },
+    async deleteHandover() { calls2.push("deleteHandover"); },
+  };
+  const out2 = await adoptHandover(mockFail, "123456", { hostId: "h2", players: [], data: {} }, "uid-h2");
+  check("failed room write keeps handover for retry",
+    !out2.ok && !calls2.includes("deleteHandover"));
+}
+
+// 4. crafted numeric state is coerced, never rendered raw
+{
+  const evil = {
+    maxPlayers: "<svg>", round: "2", totalRounds: null, streak: "<b>", expiresAt: "x",
+    compat: { matches: "1", total: "<i>" },
+    players: [{ score: "<script>alert(1)</script>" }, { score: "50" }],
+    data: { correctCount: "<svg>", cancelledCount: "3", result: { correctCount: "x", questions: "4" } },
+  };
+  sanitizeSessionNumbers(evil);
+  check("crafted numbers coerced",
+    evil.maxPlayers === 8 && evil.round === 2 && evil.players[0].score === 0
+    && evil.players[1].score === 50 && evil.data.correctCount === 0
+    && evil.data.cancelledCount === 3 && evil.data.result.questions === 4);
+  const s = makeSession("emoji", "friends", 3);
+  s.players[0].score = "<svg onload=alert(1)>";
+  check("public state coerces score", publicSession(s).players[0].score === 0);
+}
+
+// 5. private doc only polled when a secret is actually held
+check("no private poll in lobby", !needsPrivate({ phase: "lobby", gameId: "faking", data: {} }));
+check("private poll in secret phase", needsPrivate({ phase: "play", gameId: "faking", data: { phase: "secret" } }));
+check("no private poll for emoji guess", !needsPrivate({ phase: "play", gameId: "emoji", data: { phase: "guess" } }));
+check("private poll for secret missions play", needsPrivate({ phase: "play", gameId: "secret", data: { phase: "play" } }));
+check("no private poll at round end", !needsPrivate({ phase: "play", gameId: "faking", data: { phase: "roundEnd" } }));
+
+// 6. leaving at round end cannot start a solo round
+{
+  const s = makeSession("knowme", "partner", 2);
+  for (const p of s.players) applyAction(s, { type: "submit", playerId: p.id, value: { answer: "a", guess: "b" } });
+  check("knowme round ended", s.data.phase === "roundEnd");
+  applyAction(s, { type: "leave", playerId: s.players[1].id });
+  applyAction(s, { type: "next", playerId: s.hostId });
+  check("knowme solo next goes to results", s.phase === "results" && s.round === 1);
+  const w = makeSession("wouldrather", "partner", 2);
+  for (const p of w.players) applyAction(w, { type: "pick", playerId: p.id, value: "a" });
+  applyAction(w, { type: "leave", playerId: w.players[1].id });
+  applyAction(w, { type: "next", playerId: w.hostId });
+  check("wouldrather solo next goes to results", w.phase === "results");
+  const f = makeSession("faking", "friends", 3);
+  f.data.phase = "roundEnd";
+  f.data.result = {};
+  applyAction(f, { type: "leave", playerId: f.players[2].id });
+  applyAction(f, { type: "leave", playerId: f.players[1].id });
+  applyAction(f, { type: "next", playerId: f.hostId });
+  check("faking solo next goes to results", f.phase === "results" && f.players.length === 1);
+  // rematch with too few left unlocks the lobby for joiners
+  const r = makeSession("knowme", "partner", 2);
+  r.phase = "results";
+  applyAction(r, { type: "leave", playerId: r.players[1].id });
+  applyAction(r, { type: "rematch", playerId: r.hostId });
+  check("rematch below min unlocks lobby", r.phase === "lobby" && r.locked === false);
+  const joined = applyAction(r, { type: "join", playerId: "", player: newPlayer("New", "🐼") });
+  check("join works after rematch unlock", joined.ok && r.players.length === 2);
+  // leaving during config below min also reopens the lobby
+  const c = makeSession("faking", "friends", 3);
+  c.phase = "config";
+  applyAction(c, { type: "leave", playerId: c.players[2].id });
+  check("config leave below min reopens lobby", c.phase === "lobby" && c.locked === false);
+}
+
+// 7. timers and judging
+{
+  const s = makeSession("forehead", "friends", 3);
+  s.device = "one";
+  const holder = s.players.find((p) => p.id === s.data.holderId);
+  const judge = s.players.find((p) => p.id !== s.data.holderId);
+  check("holder cannot judge own card",
+    !!applyAction(s, { type: "correct", playerId: holder.id }).error && s.data.correctCount === 0);
+  applyAction(s, { type: "correct", playerId: judge.id });
+  check("non-holder can judge on one phone", s.data.correctCount === 1);
+  s.data.endsAt = Date.now() - 1;
+  check("forehead correct after time rejected",
+    !!applyAction(s, { type: "correct", playerId: judge.id }).error && s.data.correctCount === 1);
+  check("forehead pass after time rejected",
+    !!applyAction(s, { type: "passWord", playerId: judge.id }).error);
+  const b = makeSession("bomb", "friends", 3);
+  check("bomb public state hides explodeAt", !("explodeAt" in publicSession(b).data));
+  check("bomb explode before time rejected",
+    !!applyAction(b, { type: "explode", playerId: b.hostId }).error && b.data.phase === "play");
+  b.data.explodeAt = Date.now() - 1;
+  applyAction(b, { type: "explode", playerId: b.hostId });
+  check("bomb explode when due ends round", b.data.phase === "roundEnd");
+}
+
+// 8. ties share the win
+{
+  const s = makeSession("caption", "friends", 4);
+  for (const p of s.players) applyAction(s, { type: "submit", playerId: p.id, value: "cap " + p.name });
+  const optOf = (id) => s.data.options.findIndex((o) => o.id === id);
+  applyAction(s, { type: "vote", playerId: s.players[0].id, value: optOf(s.players[1].id) });
+  applyAction(s, { type: "vote", playerId: s.players[1].id, value: optOf(s.players[0].id) });
+  applyAction(s, { type: "vote", playerId: s.players[2].id, value: optOf(s.players[1].id) });
+  applyAction(s, { type: "vote", playerId: s.players[3].id, value: optOf(s.players[0].id) });
+  check("caption tie both score",
+    s.data.result.tied && s.data.result.winnerIds.length === 2
+    && s.players[0].score === 100 && s.players[1].score === 100);
+  const m = makeSession("mostlikely", "friends", 4);
+  applyAction(m, { type: "vote", playerId: m.players[0].id, value: m.players[1].id });
+  applyAction(m, { type: "vote", playerId: m.players[1].id, value: m.players[0].id });
+  applyAction(m, { type: "vote", playerId: m.players[2].id, value: m.players[1].id });
+  applyAction(m, { type: "vote", playerId: m.players[3].id, value: m.players[0].id });
+  check("mostlikely tie both score",
+    m.data.result.tied && m.data.result.winnerIds.length === 2
+    && m.players[0].score === 75 && m.players[1].score === 75);
+  const f = makeSession("faking", "friends", 5);
+  for (const p of f.players) applyAction(f, { type: "ready", playerId: p.id });
+  applyAction(f, { type: "toVote", playerId: f.hostId });
+  const faker = f.players.find((p) => p.id === f.data.fakerId);
+  const others = f.players.filter((p) => p.id !== faker.id);
+  applyAction(f, { type: "vote", playerId: others[0].id, value: faker.id });
+  applyAction(f, { type: "vote", playerId: others[1].id, value: faker.id });
+  applyAction(f, { type: "vote", playerId: others[2].id, value: others[0].id });
+  applyAction(f, { type: "vote", playerId: others[3].id, value: others[0].id });
+  applyAction(f, { type: "vote", playerId: faker.id, value: others[1].id });
+  check("faking tie at top means not caught",
+    f.data.phase === "roundEnd" && f.data.result.tied && !f.data.result.caught && faker.score === 150);
+  const t = makeSession("twotruths", "friends", 3);
+  applyAction(t, { type: "statements", playerId: t.data.subjectId, value: { texts: ["a", "b", "c"], lieIndex: 1 } });
+  for (const p of t.players.filter((x) => x.id !== t.data.subjectId)) {
+    applyAction(t, { type: "vote", playerId: p.id, value: 1 });
+  }
+  check("twotruths both spotters share win",
+    t.data.result.winnerIds.length === 2 && t.data.result.tied);
+  const l = makeSession("lie", "friends", 4);
+  for (const p of l.players) applyAction(l, { type: "submit", playerId: p.id, value: "fake " + p.name });
+  const lopt = (id) => l.data.options.findIndex((o) => o.id === id);
+  applyAction(l, { type: "vote", playerId: l.players[0].id, value: lopt(l.players[1].id) });
+  applyAction(l, { type: "vote", playerId: l.players[1].id, value: lopt(l.players[0].id) });
+  applyAction(l, { type: "vote", playerId: l.players[2].id, value: lopt(l.players[1].id) });
+  applyAction(l, { type: "vote", playerId: l.players[3].id, value: lopt(l.players[0].id) });
+  check("lie tie both fake authors listed",
+    l.data.result.tied && l.data.result.winnerIds.length === 2
+    && l.players[0].score === 100 && l.players[1].score === 100);
+  check("topVoted returns all tied winners",
+    topVoted({ a: "x", b: "y" }).winners.length === 2);
+}
+
+// 9. leaver votes and submissions are purged
+{
+  const s = makeSession("caption", "friends", 4);
+  for (const p of s.players) applyAction(s, { type: "submit", playerId: p.id, value: "cap " + p.name });
+  const optOf = (id) => s.data.options.findIndex((o) => o.id === id);
+  const leaver = s.players[1];
+  applyAction(s, { type: "vote", playerId: s.players[0].id, value: optOf(leaver.id) });
+  applyAction(s, { type: "vote", playerId: leaver.id, value: optOf(s.players[0].id) });
+  applyAction(s, { type: "leave", playerId: leaver.id });
+  check("leaver votes purged both ways",
+    Object.keys(s.data.votes).length === 0 && !s.data.options.some((o) => o.id === leaver.id));
+  const rest = [...s.players];
+  const opt2 = (id) => s.data.options.findIndex((o) => o.id === id);
+  applyAction(s, { type: "vote", playerId: rest[0].id, value: opt2(rest[1].id) });
+  applyAction(s, { type: "vote", playerId: rest[1].id, value: opt2(rest[0].id) });
+  applyAction(s, { type: "vote", playerId: rest[2].id, value: opt2(rest[0].id) });
+  check("caption winner is among present players",
+    s.data.phase === "roundEnd" && s.data.result.winnerId === rest[0].id);
+}
+
+// 10. guess packing, justone clue, bangla digits and danda
+check("packed guess list rejected", !guessMatches("bus train boat rickshaw plane car", ["rickshaw"]));
+check("short guess around answer still counts", guessMatches("the rickshaw one", ["rickshaw"]));
+check("bangla danda stripped", guessMatches("রিকশা।", ["রিকশা"]));
+check("bangla digits normalised", guessMatches("১২৩", ["123"]));
+{
+  const s = makeSession("justone", "friends", 4);
+  const giver = s.players.find((p) => p.id !== s.data.guesserId);
+  const res = applyAction(s, { type: "clue", playerId: giver.id, value: s.data.word.en });
+  check("justone clue equal to word rejected", !!res.error && s.data.submissions[giver.id] === undefined);
+}
+
+// 11. host claimer can be settled by another player
+{
+  const s = makeSession("secret", "friends", 3);
+  for (const p of s.players) applyAction(s, { type: "ready", playerId: p.id });
+  applyAction(s, { type: "claim", playerId: s.hostId });
+  const guest = s.players.find((p) => p.id !== s.hostId);
+  applyAction(s, { type: "settle", playerId: guest.id, value: { targetId: s.hostId, counted: true } });
+  const host = s.players.find((p) => p.id === s.hostId);
+  check("guest can settle host claim", host.score === 100 && s.data.claims[s.hostId].status === "settled");
+}
+
+// 12. twotruths null and empty votes rejected
+{
+  const s = makeSession("twotruths", "friends", 3);
+  applyAction(s, { type: "statements", playerId: s.data.subjectId, value: { texts: ["a", "b", "c"], lieIndex: 0 } });
+  const voter = s.players.find((p) => p.id !== s.data.subjectId);
+  check("twotruths null vote rejected",
+    !!applyAction(s, { type: "vote", playerId: voter.id, value: null }).error
+    && s.data.votes[voter.id] === undefined);
+  check("twotruths empty vote rejected",
+    !!applyAction(s, { type: "vote", playerId: voter.id, value: "" }).error
+    && s.data.votes[voter.id] === undefined);
+}
+
+// 13. custom words: empty is an error, dedupe, no repeats
+{
+  check("custom words deduped", parseCustomWords("cha, Cha, , rickshaw,cha").join("|") === "cha|rickshaw");
+  check("custom commas only is empty", parseCustomWords(",,,").length === 0);
+  const host = newPlayer("Host", "🦊", true);
+  const s = newSession({ path: "friends", device: "separate", gameId: "faking", hostPlayer: host, code: "483920" });
+  applyAction(s, { type: "join", playerId: "", player: newPlayer("P1", "🐼") });
+  applyAction(s, { type: "join", playerId: "", player: newPlayer("P2", "🦁") });
+  applyAction(s, { type: "toConfig", playerId: host.id });
+  const bad = applyAction(s, { type: "config", playerId: host.id, value: { rounds: 3, pack: "custom", customWords: ",,," } });
+  check("empty custom words rejected at config", bad.error === "customWords" && s.phase === "config");
+  applyAction(s, { type: "config", playerId: host.id, value: { rounds: 3, pack: "custom", customWords: "alpha, beta, alpha" } });
+  const first = s.data.item.en;
+  s.data.phase = "roundEnd";
+  s.data.result = {};
+  applyAction(s, { type: "next", playerId: host.id });
+  check("custom words rotate without repeat",
+    ["alpha", "beta"].includes(first) && s.data.item.en !== first);
+}
+
+// 15. config rounds clamp, name cap, blank name
+check("rounds clamped to 10", cleanConfig({ rounds: 99 }).rounds === 10);
+check("rounds rounded to integer", cleanConfig({ rounds: 2.6 }).rounds === 3);
+check("unique name with number fits cap",
+  uniqueName("x".repeat(18), [{ name: "x".repeat(18) }]).length === 18);
+{
+  const host = newPlayer("Host", "🦊", true);
+  const s = newSession({ path: "friends", device: "separate", gameId: "faking", hostPlayer: host, code: "483920" });
+  const res = applyAction(s, { type: "join", playerId: "", player: { name: "   ", avatar: "🐼" } });
+  check("blank name join rejected", res.error === "name" && s.players.length === 1);
+  check("non-player react ignored",
+    !!applyAction(s, { type: "react", playerId: "ghost", value: "🔥" }).error);
+  check("minPlayers partner is 2", minPlayers({ path: "partner", gameId: "knowme" }) === 2);
+}
+
 
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

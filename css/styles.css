@@ -39,7 +39,8 @@ input, select, textarea { font-family: inherit; }
   border-bottom: 3px solid var(--ink);
 }
 .brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
-.brand img { width: 40px; height: 40px; border-radius: 9px; flex: 0 0 40px; }
+.brand > div { display: flex; flex-direction: column; justify-content: center; }
+.brand img { width: 40px; height: 40px; border-radius: 9px; flex: 0 0 40px; display: block; }
 .brand .wordmark {
   font-family: var(--display); font-size: 21px; line-height: 1; letter-spacing: 0.02em;
   text-transform: uppercase; white-space: nowrap;
@@ -133,6 +134,7 @@ button.card:active { transform: translate(4px, 4px); box-shadow: 2px 2px 0 var(-
 .card.join-card { background: var(--marigold); color: var(--ink); }
 .card.join-card p { color: #4a3800; }
 .card.join-card .mark { background: var(--cobalt); color: var(--paper); }
+.card .mark.door-mark { background: var(--cobalt); color: var(--marigold); border: 2px solid var(--paper); }
 
 /* game shelf as poster rows */
 .shelf { display: flex; flex-direction: column; }
@@ -195,11 +197,13 @@ button.card:active { transform: translate(4px, 4px); box-shadow: 2px 2px 0 var(-
   font-family: var(--display); font-size: 40px; letter-spacing: 12px;
   text-align: center; color: var(--cobalt); padding-left: 29px;
 }
+.code-input::placeholder { color: #b9c0e8; }
 
 .code-big {
-  font-family: var(--display); font-size: clamp(64px, 16vw, 104px);
-  letter-spacing: 0.1em; text-align: center; color: var(--marigold);
-  margin: 8px 0; line-height: 1.05; padding-left: 0.1em;
+  font-family: var(--display); font-size: clamp(50px, 13.5vw, 96px);
+  letter-spacing: 0.08em; text-align: center; color: var(--marigold);
+  margin: 8px 0; line-height: 1.05; padding-left: 0.08em;
+  max-width: 100%; overflow-wrap: anywhere;
 }
 .badge {
   display: inline-block; padding: 5px 13px; border-radius: 999px;
@@ -209,7 +213,7 @@ button.card:active { transform: translate(4px, 4px); box-shadow: 2px 2px 0 var(-
 .badge.live { background: var(--marigold); color: var(--ink); }
 
 /* players */
-.players { display: flex; flex-direction: column; }
+.players { display: flex; flex-direction: column; text-align: left; }
 .player-row {
   display: flex; align-items: center; gap: 13px;
   border-bottom: 2px solid var(--line);
@@ -220,7 +224,7 @@ button.card:active { transform: translate(4px, 4px); box-shadow: 2px 2px 0 var(-
   display: inline-flex; align-items: center; justify-content: center;
   border-radius: 10px; background: var(--paper);
 }
-.player-row .name { font-weight: 800; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-row .name { font-weight: 800; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .player-row .score { font-family: var(--display); font-size: 23px; color: var(--marigold); }
 .kick { background: transparent; border: 2px solid var(--paper); color: var(--paper); border-radius: 999px; padding: 8px 15px; font-weight: 800; min-height: 44px; }
 .kick:hover { background: var(--coral); border-color: var(--coral); color: #141b4d; }
@@ -275,8 +279,9 @@ button.card:active { transform: translate(4px, 4px); box-shadow: 2px 2px 0 var(-
 .secret-box .secret-text small { display: block; font-family: inherit; font-size: 16.5px; font-weight: 700; color: var(--ink); margin-top: 10px; line-height: 1.7; }
 .pass-screen { text-align: center; padding: 40px 10px; }
 .pass-screen .who {
-  font-family: var(--bangla-display); font-size: clamp(42px, 10vw, 64px);
+  font-family: var(--bangla-display); font-size: clamp(32px, 8.5vw, 54px);
   font-weight: 800; color: var(--marigold); margin: 10px 0 22px; line-height: 1.3;
+  overflow-wrap: anywhere; padding: 0 6px;
 }
 
 .options { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; }
@@ -321,8 +326,8 @@ button.card:active { transform: translate(4px, 4px); box-shadow: 2px 2px 0 var(-
 @keyframes spin { from { transform: rotate(0); } to { transform: rotate(1080deg); } }
 
 .podium { display: flex; flex-direction: column; }
-.podium .player-row:first-child { background: var(--marigold); color: var(--ink); border: 3px solid var(--ink); border-radius: 10px; padding: 12px 14px; box-shadow: 6px 6px 0 var(--ink); }
-.podium .player-row:first-child .score { color: var(--cobalt); }
+.podium .player-row.winner, .player-row.winner { background: var(--marigold); color: var(--ink); border: 3px solid var(--ink); border-radius: 10px; padding: 12px 14px; box-shadow: 6px 6px 0 var(--ink); margin-bottom: 8px; }
+.podium .player-row.winner .score, .player-row.winner .score { color: var(--cobalt); }
 .medal { font-family: var(--display); font-size: 22px; width: 38px; text-align: center; flex: 0 0 38px; }
 .compat-big { font-family: var(--display); font-size: 84px; color: var(--marigold); text-align: center; line-height: 1.05; }
 
@@ -345,7 +350,7 @@ button.card:active { transform: translate(4px, 4px); box-shadow: 2px 2px 0 var(-
   text-align: center; color: var(--muted); padding: 26px 16px 40px;
   font-size: 14.5px; font-weight: 600; border-top: 3px solid var(--ink);
 }
-.error-box {
+.error-box, .card .error-box, .card p.error-box {
   border: 3px solid var(--ink); background: var(--coral); color: #141b4d;
   border-radius: 10px; padding: 18px; text-align: center; font-weight: 700; line-height: 1.65;
   box-shadow: 6px 6px 0 var(--ink);
@@ -363,7 +368,8 @@ button.card:active { transform: translate(4px, 4px); box-shadow: 2px 2px 0 var(-
 .checkline { display: flex; align-items: center; gap: 11px; font-weight: 700; padding: 11px 0; }
 .checkline input { width: 23px; height: 23px; accent-color: var(--marigold); }
 @media (max-width: 520px) {
-  .wrap { padding: 18px 14px 88px; }
+  .wrap { padding: 18px 14px 28px; }
+  .footer { padding: 18px 16px 24px; }
   .brand small { display: none; }
   .code-input { letter-spacing: 7px; font-size: 32px; padding-left: 24px; }
   .hero .logo-big { width: 104px; }
@@ -375,5 +381,8 @@ button.card:active { transform: translate(4px, 4px); box-shadow: 2px 2px 0 var(-
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
 @media (min-width: 861px) {
-  .wrap > .card { max-width: 660px; }
+  .wrap > .card { max-width: 660px; margin-inline: auto; }
+  .form-col { max-width: 660px; margin-inline: auto; }
 }
+.form-col .btn.block { width: 100%; }
+.layout > * { min-width: 0; }

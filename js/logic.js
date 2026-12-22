@@ -19,16 +19,81 @@ export function cleanName(name) {
   return String(name || "").trim().replace(/\s+/g, " ").slice(0, 18);
 }
 
-// same name twice gets a number, so votes stay clear
+// same name twice gets a number, so votes stay clear.
+// the number still has to fit inside the 18 char cap
 export function uniqueName(name, players) {
   const base = cleanName(name) || "Player";
-  const taken = new Set(players.map((p) => p.name.toLowerCase()));
+  const taken = new Set(players.map((p) => String(p.name || "").toLowerCase()));
   if (!taken.has(base.toLowerCase())) return base;
   for (let i = 2; i < 99; i++) {
-    const next = base + " " + i;
+    const suffix = " " + i;
+    const next = base.slice(0, 18 - suffix.length).trimEnd() + suffix;
     if (!taken.has(next.toLowerCase())) return next;
   }
-  return base;
+  return base.slice(0, 18);
+}
+
+// plain number or fallback, so crafted state cannot smuggle
+// markup into a numeric slot on screen
+export function num(value, fallback = 0) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+// coerce every numeric field the ui prints, in place
+export function sanitizeSessionNumbers(session) {
+  if (!session || typeof session !== "object") return session;
+  session.maxPlayers = num(session.maxPlayers, 8);
+  session.round = num(session.round, 0);
+  session.totalRounds = num(session.totalRounds, 3);
+  session.streak = num(session.streak, 0);
+  session.expiresAt = num(session.expiresAt, 0);
+  session.createdAt = num(session.createdAt, 0);
+  if (session.compat) {
+    session.compat.matches = num(session.compat.matches, 0);
+    session.compat.total = num(session.compat.total, 0);
+  }
+  for (const p of session.players || []) p.score = num(p.score, 0);
+  const d = session.data;
+  if (d && typeof d === "object") {
+    if ("correctCount" in d) d.correctCount = num(d.correctCount, 0);
+    if ("cancelledCount" in d) d.cancelledCount = num(d.cancelledCount, 0);
+    if ("endsAt" in d) d.endsAt = num(d.endsAt, 0);
+    if (d.result && typeof d.result === "object") {
+      if ("correctCount" in d.result) d.result.correctCount = num(d.result.correctCount, 0);
+      if ("questions" in d.result) d.result.questions = num(d.result.questions, 0);
+    }
+  }
+  return session;
+}
+
+// custom word list: trimmed, deduped, no empties
+export function parseCustomWords(text) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of String(text || "").split(",")) {
+    const word = raw.trim().replace(/\s+/g, " ").slice(0, 40);
+    if (!word) continue;
+    const key = normalize(word);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(word);
+    if (out.length >= 40) break;
+  }
+  return out;
+}
+
+// a guest action only counts when the uid inside the action,
+// the uid on the action doc itself, and the player's uid all
+// match. a missing uid is a reject, never a free pass
+export function checkActionSender(action, players) {
+  if (!action || !action.fromUid || !action.docFromUid) return false;
+  if (action.fromUid !== action.docFromUid) return false;
+  if (action.type === "join") {
+    return !!(action.player && action.player.uid && action.player.uid === action.fromUid);
+  }
+  const sender = (players || []).find((p) => p.id === action.playerId);
+  return !!(sender && sender.uid && sender.uid === action.fromUid);
 }
 
 export function escapeHtml(text) {
@@ -40,12 +105,16 @@ export function escapeHtml(text) {
     .replaceAll("'", "&#39;");
 }
 
+const BN_DIGITS = "০১২৩৪৫৬৭৮৯";
 export function normalize(text) {
   return String(text || "")
+    .replace(/[০-৯]/g, (d) => String(BN_DIGITS.indexOf(d)))
     .toLowerCase()
     .trim()
-    .replace(/[.,!?;:'"()\-_/]/g, " ")
-    .replace(/\s+/g, " ");
+    // punctuation plus the bangla danda
+    .replace(/[.,!?;:'"()\-_/।॥]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 // loose match for guesses, so "the cha stall" still counts,
@@ -53,11 +122,15 @@ export function normalize(text) {
 export function guessMatches(guess, answers) {
   const g = normalize(guess);
   if (!g) return false;
+  const guessWords = g.split(" ").length;
   return answers.some((a) => {
     const n = normalize(a);
     if (!n) return false;
     if (g === n) return true;
-    // answer sitting inside a longer guess, as whole words
+    // no packing a long list of guesses around the answer:
+    // the answer has to be most of what was typed
+    if (guessWords > n.split(" ").length + 2) return false;
+    // answer sitting inside a slightly longer guess, as whole words
     if ((" " + g + " ").includes(" " + n + " ")) return true;
     // close attempt at a longer answer, spelling slips allowed
     if (n.length >= 4 && g.length >= Math.ceil(n.length * 0.6) && n.includes(g)) return true;
@@ -98,20 +171,19 @@ export function tallyVotes(votes) {
 
 export function topVoted(votes) {
   const tally = tallyVotes(votes);
-  let best = null;
   let bestCount = 0;
-  for (const [id, count] of Object.entries(tally)) {
-    if (count > bestCount) {
-      best = id;
-      bestCount = count;
-    }
-  }
-  return { id: best, count: bestCount, tally };
+  for (const count of Object.values(tally)) bestCount = Math.max(bestCount, count);
+  // every tied top id, so ties can share the win
+  const winners = bestCount
+    ? Object.keys(tally).filter((id) => tally[id] === bestCount)
+    : [];
+  return { id: winners[0] || null, winners, count: bestCount, tally };
 }
 
 export function compatibility(matches, total) {
-  if (!total) return 0;
-  return Math.round((matches / total) * 100);
+  const t = num(total, 0);
+  if (!t) return 0;
+  return Math.round((num(matches, 0) / t) * 100);
 }
 
 export function roomExpired(session, now = Date.now()) {
@@ -126,10 +198,10 @@ export function seededIndex(seedText, length) {
 
 export function addScore(players, playerId, points) {
   const player = players.find((p) => p.id === playerId);
-  if (player) player.score = (player.score || 0) + points;
+  if (player) player.score = num(player.score, 0) + num(points, 0);
   return player;
 }
 
 export function sortedPlayers(players) {
-  return [...players].sort((a, b) => (b.score || 0) - (a.score || 0));
+  return [...players].sort((a, b) => num(b.score, 0) - num(a.score, 0));
 }

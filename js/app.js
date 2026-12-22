@@ -1,12 +1,12 @@
 // partydoor ui. one phone runs locally, separate phones sync via transport.
 import { CONTENT } from "./content.js";
-import { AVATARS, COMING_SOON, GAMES, applyAction, gameById, newPlayer, newSession } from "./games.js";
+import { AVATARS, COMING_SOON, GAMES, applyAction, gameById, minPlayers, newPlayer, newSession } from "./games.js";
 import { STRINGS, pickText, t } from "./i18n.js";
 import {
-  cleanName, compatibility, escapeHtml, formatCode, isValidCode, makeRoomCode,
-  normalize, roomExpired, sortedPlayers, tallyVotes, uniqueName,
+  checkActionSender, cleanName, compatibility, escapeHtml, formatCode, isValidCode, makeRoomCode,
+  normalize, num, parseCustomWords, roomExpired, sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName,
 } from "./logic.js";
-import { IS_LIVE, makeTransport, publicSession } from "./transport.js";
+import { IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js";
 
 const $ = (sel) => document.querySelector(sel);
 const transport = makeTransport();
@@ -28,6 +28,8 @@ const ui = {
   error: "",
   toast: "",
   spinning: false,
+  busy: "",
+  scrollKey: "",
   installPrompt: null,
 };
 
@@ -116,17 +118,12 @@ function act(action) {
   }
 }
 
-// a guest action only counts when it really comes from that player
+// a guest action only counts when it really comes from that
+// player: uid in the action, uid on the action doc, and the
+// player's uid must all match. missing uid means reject
 function hostOnAction(action) {
   if (!ui.session || !action) return;
-  if (IS_LIVE && action.fromUid) {
-    if (action.type === "join") {
-      if (!action.player || action.player.uid !== action.fromUid) return;
-    } else {
-      const sender = ui.session.players.find((p) => p.id === action.playerId);
-      if (!sender || sender.uid !== action.fromUid) return;
-    }
-  }
+  if (IS_LIVE && !checkActionSender(action, ui.session.players)) return;
   applyAction(ui.session, action);
   transport.publish(ui.session);
   saveHostSession();
@@ -155,6 +152,7 @@ function currentActor(session) {
       ? session.players.find((p) => p.id === d.guesserId)
       : session.players[ui.emojiTurn || 0];
     case "choose": case "card": return session.players.find((p) => p.id === d.currentId);
+    case "lastGuess": return session.players.find((p) => p.id === d.fakerId);
     case "play":
       if (session.gameId === "whoami") return session.players.find((p) => p.id === d.turnId);
       return null;
@@ -162,7 +160,7 @@ function currentActor(session) {
   }
 }
 
-const PRIVATE_PHASES = ["secret", "clues", "input", "vote", "call", "pick", "subjectInput", "choose"];
+const PRIVATE_PHASES = ["secret", "clues", "input", "vote", "call", "pick", "subjectInput", "choose", "lastGuess"];
 
 function actorId(session) {
   if (session.device === "one") {
@@ -298,6 +296,7 @@ function renderOneSetup() {
     </div>`).join("");
   return shell(`
     <button class="pill" data-act="backShelf">← ${esc(L("back"))}</button>
+    <div class="form-col">
     <h2 class="section">${X(game.name)}</h2>
     <p class="muted">${esc(L("addPlayers"))} · ${esc(L("needPlayers", { n: need }))}</p>
     ${rows}
@@ -305,6 +304,7 @@ function renderOneSetup() {
       ? `<button class="btn ghost block" data-act="addName">+ ${esc(L("addPlayer"))}</button>` : ""}
     <div class="btnrow"><button class="btn block" data-act="startOne">${esc(L("start"))} →</button></div>
     ${ui.error ? `<p class="error-box" style="margin-top:14px">${esc(ui.error)}</p>` : ""}
+    </div>
   `);
 }
 
@@ -329,7 +329,7 @@ function renderCreate() {
           ${sizeOptions.map((n) => `<option ${n === pickedSize ? "selected" : ""}>${n}</option>`).join("")}
         </select>
       </div>`}
-      <button class="btn block" data-act="createRoom">${esc(L("createRoom"))}</button>
+      <button class="btn block" data-act="createRoom" ${ui.busy ? "disabled" : ""}>${esc(ui.busy === "create" ? L("creating") : L("createRoom"))}</button>
       <p class="center" style="margin-top:12px">${syncBadge()}</p>
       ${ui.error ? `<p class="error-box" style="margin-top:12px">${esc(ui.error)}</p>` : ""}
     </div>
@@ -341,17 +341,18 @@ function renderJoin() {
     <button class="pill" data-act="home">← ${esc(L("back"))}</button>
     <h2 class="section">${esc(L("joinRoom"))}</h2>
     <div class="card">
+      <div class="center" style="margin-bottom:6px"><span class="mark door-mark">${MARK.door}</span></div>
       <div class="field" style="margin-top:0">
         <label>${esc(L("enterCode"))}</label>
         <input class="input code-input" id="joinCode" inputmode="numeric" maxlength="7"
-          value="${esc(ui.form.joinCode || "")}" placeholder="483 920">
+          value="${esc(ui.form.joinCode || "")}" placeholder="000 000">
       </div>
       <div class="field">
         <label>${esc(L("yourName"))}</label>
         <input class="input" id="joinName" maxlength="18" value="${esc(ui.form.joinName || "")}" placeholder="${esc(L("yourName"))}">
       </div>
       <div class="field"><label>${esc(L("avatar"))}</label>${avatarPicker(ui.avatar, "avatar")}</div>
-      <button class="btn block" data-act="joinRoom">${esc(L("join"))}</button>
+      <button class="btn block" data-act="joinRoom" ${ui.busy ? "disabled" : ""}>${esc(ui.busy === "join" ? L("joining") : L("join"))}</button>
       <p class="center" style="margin-top:12px">${syncBadge()}</p>
       ${ui.error ? `<p class="error-box" style="margin-top:12px">${esc(ui.error)}</p>` : ""}
     </div>
@@ -364,7 +365,7 @@ function playersList(session, showScore = false, showKick = false) {
       <span class="avatar">${esc(p.avatar)}</span>
       <span class="name">${esc(p.name)}${p.id === ui.myId && session.device === "separate" ? " (" + esc(L("you")) + ")" : ""}</span>
       ${p.host ? `<span class="tag solid">${esc(L("host"))}</span>` : ""}
-      ${showScore ? `<span class="score">${p.score || 0}</span>` : ""}
+      ${showScore ? `<span class="score">${num(p.score)}</span>` : ""}
       ${showKick && ui.isHost && !p.host ? `<button class="kick" data-act="kick" data-v="${esc(p.id)}">${esc(L("kick"))}</button>` : ""}
     </div>`).join("") + `</div>`;
 }
@@ -394,11 +395,11 @@ function scoreBox(session) {
       <div class="players">
         ${sorted.map((p) => `
           <div class="player-row"><span class="avatar">${esc(p.avatar)}</span>
-          <span class="name">${esc(p.name)}</span><span class="score">${p.score || 0}</span></div>`).join("")}
+          <span class="name">${esc(p.name)}</span><span class="score">${num(p.score)}</span></div>`).join("")}
       </div>
       ${session.path === "partner" && session.compat.total ? `
         <p class="center muted" style="margin-bottom:0">${esc(L("compatibility"))}: <b style="color:var(--marigold)">${compatibility(session.compat.matches, session.compat.total)}%</b>
-        · ${esc(L("streak"))}: ${session.streak || 0}</p>` : ""}
+        · ${esc(L("streak"))}: ${num(session.streak)}</p>` : ""}
     </div>`;
 }
 
@@ -420,7 +421,7 @@ function renderLobby() {
         <p class="muted">${esc(L("shareCode"))}</p>
         ${syncBadge()}
         ${s.device === "separate" && !me() ? `<p class="error-box" style="margin-top:14px">${esc(L("waitingHost"))}</p>` : ""}
-        <h3 style="text-align:left">${esc(L("players"))} (${s.players.length}/${s.maxPlayers})</h3>
+        <h3 style="text-align:left">${esc(L("players"))} (${s.players.length}/${num(s.maxPlayers)})</h3>
         ${playersList(s, false, true)}
         <p class="muted">${s.path === "partner" && s.players.length < 2 ? esc(L("waitingPartner")) : esc(L("waitingPlayers"))}</p>
         ${ui.isHost
@@ -454,11 +455,11 @@ function renderConfig() {
   }
   let extra = "";
   if (s.gameId === "faking" || s.gameId === "maybe") {
-    extra += `<div class="field"><label>${esc(L("mode"))}</label>
+    extra += `<div class="field"><label>${esc(L("clueMode"))}</label>
       ${seg("clueMode", [["speak", "" + L("speakMode")], ["type", L("typeMode")]], cfg.clueMode || "speak")}</div>`;
   }
   if (s.gameId === "faking") {
-    extra += `<div class="field"><label>${esc(L("mode"))}</label>
+    extra += `<div class="field"><label>${esc(L("wordType"))}</label>
       ${seg("mode", [["word", L("wordMode")], ["location", L("locationMode")], ["number", L("numberMode")]], cfg.mode || "word")}</div>
       <div class="field"><label>${esc(L("pack"))}</label>
       ${seg("pack", [["bd", "BD"], ["global", "Global"], ["anime", "Anime"], ["custom", "Custom"]], cfg.pack || "bd")}</div>
@@ -494,6 +495,7 @@ function renderConfig() {
           ${seg("rounds", [[1, "1"], [3, "3"], [5, "5"], [8, "8"]], cfg.rounds || 3)}</div>
         ${extra}
         <button class="btn block" data-act="applyConfig">${esc(L("start"))} →</button>
+        ${ui.error ? `<p class="error-box" style="margin-top:14px">${esc(ui.error)}</p>` : ""}
       </div>
       ${sideColumn(s)}
     </div>
@@ -546,7 +548,7 @@ function roundHeader(session) {
   const game = gameById(session.gameId);
   return `<div class="center">
     <span class="badge">${X(game.name)}</span>
-    <span class="badge">${esc(L("round"))} ${session.round} ${esc(L("of"))} ${session.totalRounds}</span>
+    <span class="badge">${esc(L("round"))} ${num(session.round)} ${esc(L("of"))} ${num(session.totalRounds)}</span>
     ${session.device === "separate" ? `<span class="badge">${esc(L("roomCode"))} ${esc(formatCode(session.code))}</span>` : ""}
   </div>`;
 }
@@ -554,7 +556,7 @@ function roundHeader(session) {
 function nextButton(session) {
   const canNext = session.device === "one" || ui.isHost;
   return canNext
-    ? `<div class="btnrow"><button class="btn block" data-act="next">${session.round >= session.totalRounds ? esc(L("results")) : esc(L("nextRound"))} →</button></div>`
+    ? `<div class="btnrow"><button class="btn block" data-act="next">${num(session.round) >= num(session.totalRounds) ? esc(L("results")) : esc(L("nextRound"))} →</button></div>`
     : `<p class="center muted">${esc(L("hostNext"))}</p>`;
 }
 
@@ -566,11 +568,11 @@ function voteOptions(session, actor, targets, actName) {
 
 function bars(session, votes) {
   const tally = tallyVotes(votes || {});
-  const max = Math.max(1, ...Object.values(tally));
+  const max = Math.max(1, ...Object.values(tally).map((v) => num(v)));
   return session.players.map((p) => `
     <div class="bar-row">
-      <div class="bar-label"><span>${esc(p.avatar)} ${esc(p.name)}</span><span>${tally[p.id] || 0}</span></div>
-      <div class="bar"><div style="width:${((tally[p.id] || 0) / max) * 100}%"></div></div>
+      <div class="bar-label"><span>${esc(p.avatar)} ${esc(p.name)}</span><span>${num(tally[p.id])}</span></div>
+      <div class="bar"><div style="width:${(num(tally[p.id]) / max) * 100}%"></div></div>
     </div>`).join("");
 }
 
@@ -580,7 +582,7 @@ function resultHtml(session) {
   const name = (id, fallback) => esc(playerName(id) !== "?" ? playerName(id) : (fallback || "?"));
   switch (session.gameId) {
     case "faking":
-      return `<div class="prompt">${r.caught ? esc(L("caughtFaker")) : esc(L("fakerEscaped"))}</div>
+      return `<div class="prompt">${r.caught ? esc(L("caughtFaker")) : esc(L("fakerEscaped"))}${r.tied && !r.caught ? " · " + esc(L("tie")) : ""}</div>
         <p class="center">${esc(L("fakerWas"))}: <b>${name(r.fakerId, r.fakerName)}</b><br>
         ${esc(L("wordWas"))}: <b style="color:var(--marigold)">${X(r.item)}</b>
         ${r.lastGuessRight ? "<br>" + (ui.lang === "bn" ? "শেষ আন্দাজে ধরে ফেলেছে!" : "Last guess saved the faker!") : ""}</p>${bars(session, r.votes)}`;
@@ -599,7 +601,7 @@ function resultHtml(session) {
           <span>${claim ? (claim.counted ? "✅" : "❌") : "—"}</span></div>`;
       }).join("");
     case "forehead":
-      return `<div class="prompt">${name(r.holderId, r.holderName)}: ${r.correctCount} ${esc(L("correct"))}</div>`;
+      return `<div class="prompt">${name(r.holderId, r.holderName)}: ${num(r.correctCount)} ${esc(L("correct"))}</div>`;
     case "bomb":
       return `<div class="prompt">${esc(L("exploded"))}</div>
         <p class="center"><b>${name(r.loserId, r.loserName)}</b> ${esc(L("bombHolder"))}<br><span class="muted">${X(r.category)}</span></p>`;
@@ -608,33 +610,35 @@ function resultHtml(session) {
         <p class="center">${esc(L("wordWas"))}: <b style="color:var(--marigold)">${X(r.word)}</b><br>
         <span class="muted">${esc(L("yourGuess"))}: ${esc(r.guess || "")}</span></p>`;
     case "emoji":
-      return `<div class="emoji-big">${esc(r.item.e)}</div>
+      return `<div class="emoji-big">${esc((r.item && r.item.e) || "😀")}</div>
         <p class="center">${r.winnerId ? "<b>" + name(r.winnerId) + "</b> · " + esc(L("firstCorrect")) : esc(L("nobody"))}<br>
         ${esc(L("correctAnswer"))}: <b style="color:var(--marigold)">${X(r.item)}</b></p>`;
     case "caption":
-      return `<div class="prompt">${X(r.prompt)}</div>` + (r.options || []).map((o) =>
-        `<div class="player-row" style="margin-bottom:8px"><span class="avatar">${playerAvatar(o.id)}</span>
+      return `<div class="prompt">${X(r.prompt)}${r.tied ? " · " + esc(L("tie")) : ""}</div>` + (r.options || []).map((o) =>
+        `<div class="player-row ${(r.winnerIds || []).includes(o.id) ? "winner" : ""}" style="margin-bottom:8px"><span class="avatar">${playerAvatar(o.id)}</span>
          <span class="name">${esc(o.text)}<span class="sub muted" style="display:block;font-size:13px">${name(o.id, o.name)}</span></span>
-         <span class="score">${tallyVotes(r.votes)[o.id] || 0}</span></div>`).join("");
+         <span class="score">${num(tallyVotes(r.votes)[o.id])}</span></div>`).join("");
     case "lie":
       return `<div class="prompt">${X(r.prompt.q)}</div>
         <p class="center">${esc(L("realAnswer"))}: <b style="color:var(--marigold)">${X(r.prompt.a)}</b></p>` +
         (r.options || []).map((o) =>
           `<div class="player-row" style="margin-bottom:8px"><span class="avatar">${o.real ? "✓" : playerAvatar(o.id)}</span>
            <span class="name">${o.real ? X(r.prompt.a) : esc(o.text)}<span class="sub muted" style="display:block;font-size:13px">${o.real ? esc(L("real")) : name(o.id, o.name)}</span></span>
-           <span class="score">${tallyVotes(r.votes)[o.id] || 0}</span></div>`).join("");
-    case "mostlikely":
-      return `<div class="prompt">${X(r.prompt)}</div>
-        <p class="center"><b style="color:var(--marigold)">${name(r.winnerId)}</b></p>${bars(session, r.votes)}`;
+           <span class="score">${num(tallyVotes(r.votes)[o.id])}</span></div>`).join("");
+    case "mostlikely": {
+      const winners = (r.winnerIds && r.winnerIds.length ? r.winnerIds : [r.winnerId]).filter(Boolean);
+      return `<div class="prompt">${X(r.prompt)}${r.tied ? " · " + esc(L("tie")) : ""}</div>
+        <p class="center"><b style="color:var(--marigold)">${winners.map((id) => name(id)).join(" · ")}</b></p>${bars(session, r.votes)}`;
+    }
     case "truthdare":
       return `<div class="prompt">${name(r.currentId)}</div>
         <p class="center" style="font-size:19px">${X(r.card)}</p>
         <p class="center">${r.done ? "✓ " + esc(L("done")) : esc(L("skip"))}</p>`;
     case "twotruths":
-      return `<div class="prompt">${name(r.subjectId, r.subjectName)}</div>` + (r.statements || []).map((s, i) =>
+      return `<div class="prompt">${name(r.subjectId, r.subjectName)}${r.tied ? " · " + esc(L("tie")) : ""}</div>` + (r.statements || []).map((s, i) =>
         `<div class="player-row" style="margin-bottom:8px"><span class="avatar">${i === r.lieIndex ? "✕" : "✓"}</span>
          <span class="name">${esc(s)}</span>
-         <span class="score">${Object.values(r.votes || {}).filter((v) => v === i).length}</span></div>`).join("");
+         <span class="score">${num(Object.values(r.votes || {}).filter((v) => v === i).length)}</span></div>`).join("");
     case "knowme": {
       const [a, b] = session.players;
       const sub = r.submissions || {};
@@ -660,12 +664,12 @@ function resultHtml(session) {
           <div class="option ${Object.values(picks).includes("b") ? "sel" : ""}">B · ${X(r.prompt.b)}</div>
         </div>
         <p class="center muted">${session.players.map((p) => esc(p.name) + ": " + String(picks[p.id] || "").toUpperCase()).join(" · ")}
-        <br>${esc(L("streak"))}: ${session.streak || 0} · ${esc(L("compatibility"))}: ${compatibility(session.compat.matches, session.compat.total)}%</p>`;
+        <br>${esc(L("streak"))}: ${num(session.streak)} · ${esc(L("compatibility"))}: ${compatibility(session.compat.matches, session.compat.total)}%</p>`;
     }
     case "whoami":
       return `<div class="prompt">${r.right ? esc(L("correct")) : esc(L("wrongGuess"))}</div>
         <p class="center">${name(r.turnId, r.turnName)} · ${esc(L("wordWas"))}: <b style="color:var(--marigold)">${X(r.card)}</b><br>
-        <span class="muted">${esc(L("questionsLeft"))}: ${r.questions}</span></p>`;
+        <span class="muted">${esc(L("questionsLeft"))}: ${num(r.questions)}</span></p>`;
     default:
       return `<div class="prompt">${esc(L("results"))}</div>`;
   }
@@ -782,7 +786,7 @@ function renderGameBody(session) {
           ${lockedList(session, d.ready)}</div>`;
       }
       const claims = d.claims || {};
-      const canSettle = session.device === "one" || ui.isHost;
+      const canEnd = session.device === "one" || ui.isHost;
       return `<div class="card">${roundHeader(session)}
         <div class="prompt">${esc(L("secretHelp"))}</div>
         ${secretReminder(session)}
@@ -796,14 +800,14 @@ function renderGameBody(session) {
             ? `<button class="btn ghost block" data-act="caught" data-v="${esc(p.id)}" style="margin-bottom:8px">${esc(L("caught"))} — ${esc(p.name)}</button>` : ""}
           ${!claim && session.device === "one"
             ? `<button class="btn ghost block" data-act="claim" data-v="${esc(p.id)}" style="margin-bottom:8px">${esc(p.name)} — ${esc(L("claim"))}</button>` : ""}
-          ${claim && claim.status !== "settled" && canSettle
+          ${claim && claim.status !== "settled" && (session.device === "one" || p.id !== ui.myId)
             ? `<div class="btnrow" style="margin:0 0 10px">
                  <button class="btn marigold" data-act="settle" data-v="${esc(p.id)}" data-counted="1">✓ ${esc(L("missionDone"))}</button>
                  <button class="btn ghost" data-act="settle" data-v="${esc(p.id)}" data-counted="0">❌ ${esc(L("missionCaught"))}</button>
                </div>` : ""}`;
         }).join("")}
         ${session.device === "separate" && !claims[actor] ? `<button class="btn block" data-act="claim">${esc(L("claim"))}</button>` : ""}
-        ${canSettle ? `<div class="btnrow"><button class="btn plum block" data-act="endMissions">${esc(L("results"))} →</button></div>` : ""}
+        ${canEnd ? `<div class="btnrow"><button class="btn plum block" data-act="endMissions">${esc(L("results"))} →</button></div>` : ""}
       </div>`;
     }
     case "forehead": {
@@ -816,7 +820,7 @@ function renderGameBody(session) {
           ? `<div class="compat-big">?</div><p class="muted">${ui.lang === "bn" ? "কার্ডটা তোমার কপালে। বাকিরা ক্লু দিচ্ছে!" : "The card is on your forehead. Listen to the clues!"}</p>`
           : `<div class="prompt" style="font-size:clamp(36px,9vw,56px)">${word ? X(word) : "…"}</div>`}
         <div class="timer" id="gameTimer">1:00</div>
-        <p class="muted">${esc(L("correct"))}: <b style="color:var(--marigold)">${d.correctCount}</b></p>
+        <p class="muted">${esc(L("correct"))}: <b style="color:var(--marigold)">${num(d.correctCount)}</b></p>
         ${session.device === "one" || ui.myId === (session.players.find((p) => p.id !== d.holderId) || {}).id ? `
         <div class="btnrow">
           <button class="btn marigold" data-act="foreCorrect">✓ ${esc(L("correct"))}</button>
@@ -851,7 +855,7 @@ function renderGameBody(session) {
       if (d.phase === "guess") {
         const clues = (d.surviving || []).map((c) => `<span class="tag solid" style="font-size:16px;padding:8px 16px">${esc(c.text)}</span>`).join(" ");
         const cancelled = d.cancelledCount
-          ? `<p class="center muted">${esc(L("cluesCancelled"))}: ${d.cancelledCount}</p>` : "";
+          ? `<p class="center muted">${esc(L("cluesCancelled"))}: ${num(d.cancelledCount)}</p>` : "";
         const amGuesser = session.device === "one" || ui.myId === d.guesserId;
         return `<div class="card">${roundHeader(session)}
           <div class="prompt">☝️ ${esc(L("guesserIs"))}: ${esc(playerName(d.guesserId))}</div>
@@ -865,7 +869,7 @@ function renderGameBody(session) {
     case "emoji": {
       const wrongNote = d.lastWrong === actor ? `<p class="center" style="color:var(--marigold);font-weight:800">${esc(L("tryAgain"))}</p>` : "";
       return `<div class="card">${roundHeader(session)}
-        <div class="emoji-big">${esc(d.item.e)}</div>
+        <div class="emoji-big">${esc((d.item && d.item.e) || "😀")}</div>
         <p class="center muted">${esc(L("emojiHelp"))}${session.device === "one" ? " · " + esc(playerName(actor)) : ""}</p>
         ${wrongNote}
         ${inputBlock("guessInput", L("yourGuess"), L("typeHere"), L("guess"), "emojiGuess")}
@@ -1062,6 +1066,9 @@ function renderResults() {
   const s = ui.session;
   const sorted = sortedPlayers(s.players);
   const medals = ["1", "2", "3"];
+  const topScore = sorted.length ? num(sorted[0].score) : 0;
+  const winners = sorted.filter((p) => num(p.score) === topScore);
+  const short = s.players.length < minPlayers(s);
   const compat = s.path === "partner" && s.compat.total
     ? `<div class="compat-big">${compatibility(s.compat.matches, s.compat.total)}%</div>
        <p class="center muted">${esc(L("compatibility"))}</p>` : "";
@@ -1070,16 +1077,16 @@ function renderResults() {
       <div class="card reveal">
         <div class="center">
         <h2 style="margin:6px 0">${esc(L("results"))}</h2>
-        <p class="muted">${esc(L("winner"))}: <b style="color:var(--marigold)">${sorted[0] ? esc(sorted[0].name) : ""}</b></p></div>
+        <p class="muted">${esc(L("winner"))}${winners.length > 1 ? " · " + esc(L("tie")) : ""}: <b style="color:var(--marigold)">${winners.map((p) => esc(p.name)).join(" · ")}</b></p></div>
         ${compat}
         <div class="podium">
-          ${sorted.map((p, i) => `<div class="player-row">
+          ${sorted.map((p, i) => `<div class="player-row ${num(p.score) === topScore ? "winner" : ""}">
             <span class="medal">${medals[i] || (i + 1)}</span>
             <span class="avatar">${esc(p.avatar)}</span><span class="name">${esc(p.name)}</span>
-            <span class="score">${p.score || 0} ${esc(L("points"))}</span></div>`).join("")}
+            <span class="score">${num(p.score)} ${esc(L("points"))}</span></div>`).join("")}
         </div>
         <div class="btnrow">
-          ${s.device === "one" || ui.isHost ? `<button class="btn marigold" data-act="rematch">${esc(L("rematch"))}</button>` : ""}
+          ${s.device === "one" || ui.isHost ? `<button class="btn marigold" data-act="rematch">${esc(short ? L("backToLobby") : L("rematch"))}</button>` : ""}
           <button class="btn paper" data-act="downloadCard">${esc(L("downloadCard"))}</button>
           <button class="btn ghost" data-act="leave">${esc(L("home"))}</button>
         </div>
@@ -1091,6 +1098,7 @@ function renderResults() {
 
 function render() {
   const root = $("#app");
+  if (ui.session) sanitizeSessionNumbers(ui.session);
   document.documentElement.lang = ui.lang;
   let html = "";
   if (ui.session) {
@@ -1110,6 +1118,12 @@ function render() {
   const caret = focusId && typeof active.selectionStart === "number" ? active.selectionStart : null;
   root.innerHTML = html;
   bindSecretBox();
+  const scrollKey = ui.session
+    ? [ui.session.phase, ui.session.data && ui.session.data.phase, num(ui.session.round), ui.session.gameId,
+       ui.session.device === "one" ? ui.passKey + "|" + (ui.pendingPassKey || "") : ""].join("-")
+    : ui.screen;
+  if (ui.scrollKey && scrollKey !== ui.scrollKey) window.scrollTo(0, 0);
+  ui.scrollKey = scrollKey;
   if (focusId) {
     const el = document.getElementById(focusId);
     if (el) {
@@ -1147,35 +1161,44 @@ function resetToHome() {
 }
 
 async function createRoom() {
+  if (ui.busy) return;
   const name = cleanName(ui.form.createName || $("#createName")?.value);
   if (!name) { ui.error = L("nameFirst"); render(); return; }
+  ui.busy = "create";
+  ui.error = "";
+  render();
   try {
     const host = newPlayer(name, ui.avatar, true);
     if (IS_LIVE) { await transport.auth(); host.uid = transport.uid; }
-    let code = makeRoomCode();
-    for (let i = 0; i < 8; i++) {
-      const existing = await transport.fetchRoom(code);
-      if (!existing || roomExpired(existing)) break;
-      code = makeRoomCode();
-    }
     const maxPlayers = ui.path === "partner" ? 2 : Number($("#maxPlayers")?.value || ui.form.maxPlayers || 8);
-    const session = newSession({ path: ui.path, device: "separate", gameId: ui.gameId, hostPlayer: host, code, maxPlayers });
+    let session = null;
+    // a live room with this code, or an expired doc the rules
+    // will not let us overwrite, just means try another code
+    for (let i = 0; i < 8 && !session; i++) {
+      const code = makeRoomCode();
+      const existing = await transport.fetchRoom(code);
+      if (existing && !roomExpired(existing)) continue;
+      const candidate = newSession({ path: ui.path, device: "separate", gameId: ui.gameId, hostPlayer: host, code, maxPlayers });
+      const res = await transport.create(candidate);
+      if (res && res.ok === false) continue;
+      session = candidate;
+    }
+    if (!session) throw new Error("no free room code");
     ui.session = session;
     ui.myId = host.id;
     ui.isHost = true;
     ui.error = "";
-    await transport.create(session);
-    transport.listen(code, null, hostOnAction, host.id);
-    sessionStorage.setItem("pd_identity_" + code, JSON.stringify({ playerId: host.id, name }));
+    transport.listen(session.code, null, hostOnAction, host.id);
+    sessionStorage.setItem("pd_identity_" + session.code, JSON.stringify({ playerId: host.id, name }));
     saveHostSession();
     blip(880); buzz(60);
-    render();
   } catch (err) {
     console.error(err);
     ui.session = null;
     ui.error = L("syncError");
-    render();
   }
+  ui.busy = "";
+  render();
 }
 
 function joinAttemptsBlocked() {
@@ -1192,22 +1215,26 @@ function noteJoinTry() {
 }
 
 async function joinRoom() {
+  if (ui.busy) return;
   const code = String(ui.form.joinCode || $("#joinCode")?.value || "").replace(/\D/g, "");
   const name = cleanName(ui.form.joinName || $("#joinName")?.value);
   if (!isValidCode(code)) { ui.error = L("wrongCode"); render(); return; }
   if (!name) { ui.error = L("nameFirst"); render(); return; }
   if (joinAttemptsBlocked()) { ui.error = L("tooManyTries"); render(); return; }
+  ui.busy = "join";
+  ui.error = "";
+  render();
+  const fail = (msg) => { ui.busy = ""; ui.error = msg; render(); };
   let room;
   try {
     room = await transport.fetchRoom(code);
   } catch (err) {
     console.error(err);
-    ui.error = L("syncError");
-    render();
+    fail(L("syncError"));
     return;
   }
-  if (!room) { noteJoinTry(); ui.error = L("wrongCode"); render(); return; }
-  if (roomExpired(room)) { ui.error = L("roomExpired"); render(); return; }
+  if (!room) { noteJoinTry(); fail(L("wrongCode")); return; }
+  if (roomExpired(room)) { fail(L("roomExpired")); return; }
 
   const saved = JSON.parse(sessionStorage.getItem("pd_identity_" + code) || "null");
   const existing = saved && room.players.find((p) => p.id === saved.playerId);
@@ -1218,6 +1245,7 @@ async function joinRoom() {
 
   const onState = (state) => {
     if (ui.isHost) return; // host keeps its own full copy
+    sanitizeSessionNumbers(state);
     const wasIn = ui.session && ui.session.players.some((p) => p.id === ui.myId);
     if (state.data && state.data.mySecret) {
       state.data.secrets = { ...(state.data.secrets || {}), [ui.myId]: state.data.mySecret };
@@ -1234,21 +1262,18 @@ async function joinRoom() {
       ui.isHost = true;
       transport.listen(code, null, hostOnAction, ui.myId);
       toast(L("youAreHost"));
-      // pick up the full room copy the old host left behind
-      const adopt = (full) => {
-        if (full && full.hostId === ui.myId) ui.session = full;
-        if (IS_LIVE) ui.session.hostUid = transport.uid;
-        transport.lastSecrets = "";
-        Promise.resolve(transport.publish(ui.session))
-          .then(() => { transport.lastSecrets = ""; return transport.publish(ui.session); })
-          .catch(() => {});
-        saveHostSession();
-        render();
-      };
+      // pick up the full room copy the old host left behind.
+      // adoptHandover writes the room doc first, while the
+      // handover doc still exists, then deletes it
       if (IS_LIVE) {
-        transport.fetchHandover(code).then(adopt).catch(() => adopt(null));
+        adoptHandover(transport, code, ui.session, transport.uid)
+          .then(({ session }) => { ui.session = session; saveHostSession(); render(); })
+          .catch(() => {});
       } else {
-        adopt(JSON.parse(localStorage.getItem("pd_room_" + code) || "null"));
+        const full = JSON.parse(localStorage.getItem("pd_room_" + code) || "null");
+        if (full && full.hostId === ui.myId) ui.session = full;
+        transport.publish(ui.session);
+        saveHostSession();
       }
     }
     render();
@@ -1275,15 +1300,14 @@ async function joinRoom() {
     }
     toast(L("rejoin"));
   } else {
-    if (room.locked || room.phase !== "lobby") { ui.error = L("roomLocked"); render(); return; }
-    if (room.players.length >= room.maxPlayers) { ui.error = L("roomFull"); render(); return; }
+    if (room.locked || room.phase !== "lobby") { fail(L("roomLocked")); return; }
+    if (num(room.players.length) >= num(room.maxPlayers)) { fail(L("roomFull")); return; }
     const player = newPlayer(name, ui.avatar, false);
     try {
       if (IS_LIVE) { await transport.auth(); player.uid = transport.uid; }
     } catch (err) {
       console.error(err);
-      ui.error = L("syncError");
-      render();
+      fail(L("syncError"));
       return;
     }
     ui.session = publicSession(room);
@@ -1296,6 +1320,7 @@ async function joinRoom() {
     setTimeout(() => transport.sendAction({ type: "join", playerId: player.id, player }), 60);
     toast(L("waitingHost"));
   }
+  ui.busy = "";
   render();
 }
 
@@ -1357,12 +1382,13 @@ function downloadCard() {
   }
   const step = Math.min(104, Math.floor((1180 - y) / Math.max(1, sorted.length)));
   for (const [i, p] of sorted.entries()) {
-    if (i === 0) { ctx.fillStyle = "#ffc531"; ctx.fillRect(48, y - step * 0.72, 984, step * 0.92); }
+    const tiedTop = sorted.length && num(p.score) === num(sorted[0].score);
+    if (tiedTop) { ctx.fillStyle = "#ffc531"; ctx.fillRect(48, y - step * 0.72, 984, step * 0.92); }
     ctx.font = "800 " + Math.min(58, Math.floor(step * 0.6)) + "px 'Hind Siliguri', system-ui, sans-serif";
-    ctx.fillStyle = i === 0 ? "#101e6e" : "#fff7e8";
+    ctx.fillStyle = tiedTop ? "#101e6e" : "#fff7e8";
     ctx.fillText(`${i + 1}  ${p.avatar} ${p.name}`, 76, y);
     ctx.textAlign = "right";
-    ctx.fillText(String(p.score || 0), 1004, y);
+    ctx.fillText(String(num(p.score)), 1004, y);
     ctx.textAlign = "left";
     y += step;
   }
@@ -1436,6 +1462,7 @@ const ACTIONS = {
   kick(el) { myAction("kick", el.dataset.v); },
   toConfig() { myAction("toConfig"); },
   seg(el) {
+    ui.error = "";
     ui.form.config = ui.form.config || {};
     // keep typed custom words when another setting is tapped
     const words = $("#customWords");
@@ -1448,6 +1475,12 @@ const ACTIONS = {
     cfg.rounds = cfg.rounds || 3;
     if ($("#customWords")) cfg.customWords = $("#customWords").value;
     else if (ui.form.customWords) cfg.customWords = ui.form.customWords;
+    if (cfg.pack === "custom" && !parseCustomWords(cfg.customWords).length) {
+      ui.error = L("customWordsError");
+      render();
+      return;
+    }
+    ui.error = "";
     ui.passKey = "";
     ui.emojiTurn = 0;
     myAction("config", cfg);
@@ -1474,11 +1507,23 @@ const ACTIONS = {
   claim(el) { act({ type: "claim", playerId: el.dataset.v || actorId(ui.session) }); },
   caught(el) { myAction("caught", el.dataset.v); },
   settle(el) {
-    act({ type: "settle", playerId: ui.myId, value: { targetId: el.dataset.v, counted: el.dataset.counted === "1" } });
+    const targetId = el.dataset.v;
+    // on one phone the tapper is someone other than the claimer
+    const settler = ui.session.device === "one"
+      ? (ui.session.players.find((p) => p.id !== targetId) || {}).id
+      : ui.myId;
+    act({ type: "settle", playerId: settler, value: { targetId, counted: el.dataset.counted === "1" } });
   },
   endMissions() { myAction("endMissions"); },
-  foreCorrect() { myAction("correct"); blip(990); buzz(40); },
-  forePass() { myAction("passWord"); },
+  foreCorrect() {
+    const judge = ui.session.players.find((p) => p.id !== ui.session.data.holderId);
+    act({ type: "correct", playerId: ui.session.device === "one" ? (judge || {}).id : ui.myId });
+    blip(990); buzz(40);
+  },
+  forePass() {
+    const judge = ui.session.players.find((p) => p.id !== ui.session.data.holderId);
+    act({ type: "passWord", playerId: ui.session.device === "one" ? (judge || {}).id : ui.myId });
+  },
   passBomb() { act({ type: "passBomb", playerId: ui.session.data.holderId }); buzz(30); },
   justGuess() {
     const value = ($("#guessInput")?.value || "").trim();

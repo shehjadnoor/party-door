@@ -97,6 +97,21 @@ above are what protect the data. Never share service-account keys.
 - The 6-digit code is the ticket: anyone who knows or guesses a live
   code can try to join the lobby. The app slows down wrong-code
   guessing on each phone, but codes are for friends, not strangers.
+  This cannot be fully fixed in rules alone: a signed-in phone can
+  still probe codes one by one (no listing, but single gets work),
+  and can drop action documents into a room it knows. The app
+  limits the damage: actions must carry a uid matching the action
+  document and a real player, non-player actions are ignored, only
+  a small page of actions is handled per tick, and creating a room
+  retries with a fresh code when the write is refused (for example
+  an expired room document owned by someone else). Treat codes as
+  short-lived party tickets, not passwords.
+- Host takeover writes the room document first, while the handover
+  document still exists, and only then deletes the handover and
+  rewrites the private secrets. Deleting the handover first would
+  brick the room (the update rule needs it), which is what happened
+  to room 493954 before this was fixed; that room cannot be
+  recovered, make a new one.
 - Rooms expire 2 hours after creation; the app checks expiry on join.
   Old room documents stay in Firestore until you delete them in the
   console (harmless, tiny).

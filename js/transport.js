@@ -1,12 +1,13 @@
 // room sync. demo = tabs on one device. firebase = real separate phones.
 import { FIREBASE_CONFIG } from "./firebase-config.js";
+import { sanitizeSessionNumbers } from "./logic.js";
 
 export const IS_LIVE = !!FIREBASE_CONFIG;
 
 // what every phone in the room may see. secret words, locked answers
 // and votes stay out until the round result reveals them.
 export function publicSession(session) {
-  const copy = JSON.parse(JSON.stringify(session));
+  const copy = sanitizeSessionNumbers(JSON.parse(JSON.stringify(session)));
   delete copy.hostUid;
   for (const p of copy.players || []) delete p.uid;
   const d = copy.data;
@@ -16,7 +17,11 @@ export function publicSession(session) {
   delete d.used;
   delete d.fakerId;
   delete d.truth;
-  delete d.item;
+  // emoji guests need the emojis, never the answer behind them
+  if (copy.gameId === "emoji" && d.item && d.item.e) d.item = { e: String(d.item.e) };
+  else delete d.item;
+  // the bomb clock stays on the host phone only
+  delete d.explodeAt;
   delete d.word;
   delete d.cards;
   delete d.lieIndex;
@@ -35,6 +40,36 @@ export function publicSession(session) {
   // vote options stay anonymous: text only, no author, no real flag
   if (d.options) d.options = d.options.map((o) => ({ text: o.text }));
   return copy;
+}
+
+// only poll the private doc in phases that actually hold a
+// secret for this phone. polling it in the lobby just earns
+// a 403 in the console every tick
+export function needsPrivate(room) {
+  if (!room || room.phase !== "play" || !room.data) return false;
+  const phase = room.data.phase;
+  if (["secret", "clues", "discuss", "vote", "call"].includes(phase)) return true;
+  // play phase holds secrets only in these games
+  if (phase === "play") return ["secret", "forehead", "whoami"].includes(room.gameId);
+  return false;
+}
+
+// host takeover order matters: the room doc must name the new
+// host while the handover doc still exists (the rules check
+// it), and private secrets can only be written after that.
+// deleting the handover first bricks the room for good
+export async function adoptHandover(transport, code, session, uid) {
+  const full = await transport.fetchHandover(code);
+  const adopted = full && full.hostId === session.hostId ? full : session;
+  adopted.hostUid = uid;
+  const res = await transport.publish(adopted, { roomFirst: true, skipPrivate: true });
+  if (res && res.ok === false) return { ok: false, session: adopted };
+  if (transport.deleteHandover) await transport.deleteHandover(code);
+  // with the full copy, rewrite every private doc as the new
+  // host. without it, leave the dealt secrets where they are
+  transport.lastSecrets = full ? "" : JSON.stringify((adopted.data && adopted.data.secrets) || {});
+  await transport.publish(adopted);
+  return { ok: true, session: adopted };
 }
 
 class DemoTransport {
@@ -80,7 +115,7 @@ class DemoTransport {
 
   async create(session) {
     this.write(session);
-    return session;
+    return { ok: true };
   }
 
   async fetchRoom(code) {
@@ -103,6 +138,7 @@ class DemoTransport {
   // demo tabs share local storage, the full room is already there
   async handOver() {}
   async fetchHandover() { return null; }
+  async deleteHandover() {}
 
   sendAction(action) {
     if (!this.channel && this.code) {
@@ -128,6 +164,9 @@ class FirebaseTransport {
     this.uid = "";
     this.token = "";
     this.lastSecrets = "";
+    this.privateMissUntil = 0;
+    this.privateMissKey = "";
+    this.privateMisses = 0;
   }
 
   base() {
@@ -198,49 +237,69 @@ class FirebaseTransport {
     return this.unfields(data.fields);
   }
 
+  // same read, but the status comes back too and nothing is
+  // logged. a missing private doc is normal, not an error
+  async getStatus(path) {
+    await this.auth();
+    const res = await fetch(this.base() + "/" + path, { headers: this.headers() });
+    if (!res.ok) return { ok: false, status: res.status, doc: null };
+    const data = await res.json().catch(() => ({}));
+    return { ok: true, status: res.status, doc: this.unfields(data.fields) };
+  }
+
   async create(session) {
     await this.auth();
     session.hostUid = this.uid;
-    await this.publish(session);
-    return session;
+    // caller checks ok: a taken or expired code can refuse
+    // the write, and then a fresh code has to be tried
+    return this.publish(session);
   }
 
   async fetchRoom(code) {
     const doc = await this.get("rooms/" + code);
     if (!doc || !doc.stateJson) return null;
-    return JSON.parse(doc.stateJson);
+    try { return sanitizeSessionNumbers(JSON.parse(doc.stateJson)); } catch { return null; }
   }
 
-  async publish(session) {
+  async publish(session, opts = {}) {
     await this.auth();
-    // private secrets first, so a phone never sees a new round
-    // before its own secret has landed
-    const secrets = (session.data && session.data.secrets) || {};
-    const stamp = JSON.stringify(secrets);
-    if (stamp !== this.lastSecrets) {
-      this.lastSecrets = stamp;
-      for (const p of session.players) {
-        if (!p.uid) continue;
-        if (secrets[p.id]) {
-          await this.put("rooms/" + session.code + "/private/" + p.id, {
-            secretJson: JSON.stringify(secrets[p.id]),
-            ownerUid: p.uid,
-          });
-        } else {
-          // no secret this round, clear the stale one
-          fetch(this.base() + "/rooms/" + session.code + "/private/" + p.id, {
-            method: "DELETE", headers: this.headers(),
-          }).catch(() => {});
-        }
-      }
-    }
-    const pub = publicSession(session);
-    await this.put("rooms/" + session.code, {
-      stateJson: JSON.stringify(pub),
+    const writeRoom = () => this.put("rooms/" + session.code, {
+      stateJson: JSON.stringify(publicSession(session)),
       hostUid: session.hostUid || this.uid,
       expiresAt: session.expiresAt,
       updatedAt: Date.now(),
     });
+    // takeover: room first, private docs only once the rules
+    // see this phone as host. normal rounds do the opposite,
+    // so a phone never sees a round before its secret lands
+    let roomRes = null;
+    if (opts.roomFirst) {
+      roomRes = await writeRoom();
+      if (!roomRes.ok) return roomRes;
+    }
+    if (!opts.skipPrivate) {
+      const secrets = (session.data && session.data.secrets) || {};
+      const stamp = JSON.stringify(secrets);
+      if (stamp !== this.lastSecrets) {
+        this.lastSecrets = stamp;
+        for (const p of session.players) {
+          if (!p.uid) continue;
+          if (secrets[p.id]) {
+            await this.put("rooms/" + session.code + "/private/" + p.id, {
+              secretJson: JSON.stringify(secrets[p.id]),
+              ownerUid: p.uid,
+            });
+          } else {
+            // no secret this round, clear the stale one
+            fetch(this.base() + "/rooms/" + session.code + "/private/" + p.id, {
+              method: "DELETE", headers: this.headers(),
+            }).catch(() => {});
+          }
+        }
+      }
+    }
+    if (!opts.roomFirst) roomRes = await writeRoom();
+    return roomRes;
   }
 
   // old host leaves the full room copy for the next host only
@@ -259,11 +318,16 @@ class FirebaseTransport {
     await this.auth();
     const doc = await this.get("rooms/" + code + "/handover/" + this.uid);
     if (!doc || !doc.stateJson) return null;
-    // one pickup only, so the takeover right cannot be reused later
-    fetch(this.base() + "/rooms/" + code + "/handover/" + this.uid, {
+    // do not delete here. the room update rule needs this doc
+    // to still exist, so it goes only after that write lands
+    try { return sanitizeSessionNumbers(JSON.parse(doc.stateJson)); } catch { return null; }
+  }
+
+  async deleteHandover(code) {
+    await this.auth();
+    await fetch(this.base() + "/rooms/" + code + "/handover/" + this.uid, {
       method: "DELETE", headers: this.headers(),
     }).catch(() => {});
-    try { return JSON.parse(doc.stateJson); } catch { return null; }
   }
 
   async sendAction(action) {
@@ -285,26 +349,55 @@ class FirebaseTransport {
       try {
         const room = await this.fetchRoom(code);
         if (room && onState) {
-          if (myPlayerId) {
-            const priv = await this.get("rooms/" + code + "/private/" + myPlayerId);
-            if (priv && priv.secretJson) {
-              room.data = room.data || {};
-              room.data.mySecret = JSON.parse(priv.secretJson);
+          if (myPlayerId && needsPrivate(room)) {
+            // back off quietly when there is no secret for us
+            // yet, instead of a 403 every single tick
+            const key = room.gameId + "-" + room.round + "-" + room.data.phase;
+            if (key !== this.privateMissKey) {
+              this.privateMissKey = key;
+              this.privateMisses = 0;
+              this.privateMissUntil = 0;
+            }
+            if (Date.now() >= this.privateMissUntil) {
+              const got = await this.getStatus("rooms/" + code + "/private/" + myPlayerId);
+              if (got.ok && got.doc && got.doc.secretJson) {
+                this.privateMisses = 0;
+                room.data = room.data || {};
+                try { room.data.mySecret = JSON.parse(got.doc.secretJson); } catch {}
+              } else {
+                this.privateMisses += 1;
+                const wait = Math.min(10000, 1500 * this.privateMisses);
+                this.privateMissUntil = Date.now() + wait;
+              }
             }
           }
           onState(room);
         }
         if (onAction) {
           await this.auth();
-          const res = await fetch(this.base() + "/rooms/" + code + "/actions?pageSize=50", { headers: this.headers() });
+          // small page on purpose: a flood of action docs can
+          // only ever move the game a few steps per tick
+          const res = await fetch(this.base() + "/rooms/" + code + "/actions?pageSize=20", { headers: this.headers() });
           if (res.ok) {
             const data = await res.json();
+            let handled = 0;
             for (const doc of data.documents || []) {
+              if (handled >= 20) break;
               const name = doc.name.split("/").pop();
               if (seenActions.has(name)) continue;
               seenActions.add(name);
+              handled += 1;
               const fields = this.unfields(doc.fields);
-              if (fields.actionJson) onAction(JSON.parse(fields.actionJson));
+              if (fields.actionJson) {
+                let action = null;
+                try { action = JSON.parse(fields.actionJson); } catch {}
+                if (action) {
+                  // the doc field is the identity the rules
+                  // checked. whatever the json claims, this wins
+                  action.docFromUid = fields.fromUid || "";
+                  onAction(action);
+                }
+              }
               fetch(this.base() + "/rooms/" + code + "/actions/" + name, {
                 method: "DELETE", headers: this.headers(),
               }).catch(() => {});
