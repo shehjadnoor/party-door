@@ -454,3 +454,130 @@ button.card:active { transform: translate(4px, 4px); box-shadow: 2px 2px 0 var(-
   .star-btn { width: 100%; justify-content: center; }
   .footer-links a { flex: 1; justify-content: center; }
 }
+
+/* mobile best: android + iphone */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overscroll-behavior-y: none;
+}
+body {
+  min-height: 100svh;
+  min-height: 100dvh;
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+button, a, input, select, textarea { touch-action: manipulation; }
+.topbar {
+  padding-top: calc(10px + env(safe-area-inset-top));
+  padding-left: calc(16px + env(safe-area-inset-left));
+  padding-right: calc(16px + env(safe-area-inset-right));
+}
+.wrap {
+  padding-left: calc(18px + env(safe-area-inset-left));
+  padding-right: calc(18px + env(safe-area-inset-right));
+}
+.footer {
+  padding-bottom: calc(42px + env(safe-area-inset-bottom));
+  padding-left: calc(18px + env(safe-area-inset-left));
+  padding-right: calc(18px + env(safe-area-inset-right));
+}
+.toast { bottom: calc(28px + env(safe-area-inset-bottom)); }
+/* ios zooms into inputs under 16px. never go below */
+.input, select.input, textarea.input { font-size: 17px; scroll-margin-bottom: 120px; }
+.field label { font-size: 16px; }
+/* thumb targets */
+.pill { min-height: 48px; min-width: 48px; justify-content: center; }
+.kick { min-height: 48px; padding: 10px 18px; }
+.seg button { min-height: 56px; }
+.checkline { min-height: 48px; }
+.checkline input { width: 26px; height: 26px; flex: 0 0 26px; }
+.board button { min-height: 76px; }
+.option { min-height: 66px; }
+
+/* reconnecting strip, sticky under the topbar */
+.conn-banner {
+  position: sticky; top: 0; z-index: 19;
+  background: var(--coral); color: #141b4d;
+  font-weight: 800; font-size: 15px; line-height: 1.5;
+  text-align: center; padding: 11px 16px;
+  border-bottom: 3px solid var(--ink);
+}
+
+/* leave confirm */
+.modal-back {
+  position: fixed; inset: 0; z-index: 80;
+  background: rgba(16, 30, 110, 0.72);
+  display: flex; align-items: flex-end; justify-content: center;
+  padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+}
+.modal {
+  background: var(--cobalt-deep); border: 3px solid var(--ink);
+  border-radius: 14px; box-shadow: 8px 8px 0 var(--ink);
+  padding: 24px 22px; width: 100%; max-width: 440px;
+  animation: slam 0.35s var(--ease) both;
+}
+.modal h3 {
+  font-family: var(--bangla-display); font-size: 26px;
+  margin: 0 0 8px; line-height: 1.35;
+}
+.modal p { color: var(--muted); font-weight: 600; line-height: 1.65; margin: 0; }
+@media (min-width: 641px) { .modal-back { align-items: center; } }
+
+/* tap the big code to copy it */
+.code-copy {
+  display: block; width: 100%; background: transparent; border: 0;
+  padding: 6px 0 2px; color: inherit; min-height: 48px;
+}
+.code-copy:active .code-big { color: var(--paper); }
+.code-copy-hint {
+  display: block; font-size: 13.5px; font-weight: 800;
+  color: var(--muted); margin-top: 2px;
+}
+
+/* would-you-rather reveal split */
+.split-bar {
+  display: block; height: 12px; margin-top: 10px;
+  background: rgba(16, 30, 110, 0.35);
+  border: 2px solid var(--ink); border-radius: 4px; overflow: hidden;
+}
+.split-bar > span {
+  display: block; height: 100%; background: var(--marigold);
+  transition: width 0.6s var(--ease);
+}
+.option.sel .split-bar { background: rgba(29, 63, 224, 0.18); }
+.option.sel .split-bar > span { background: var(--coral); }
+
+/* small phones */
+@media (max-width: 380px) {
+  .wrap { padding-top: 14px; }
+  .card { padding: 18px 15px; box-shadow: 5px 5px 0 var(--ink); }
+  .hero h1 { font-size: clamp(58px, 19vw, 72px); }
+  .hero .logo-big { width: 88px; }
+  .hero p { max-width: calc(100% - 98px); }
+  .stats { gap: 7px; }
+  .stat strong { font-size: 27px; }
+  .stat span { font-size: 12.5px; }
+  .btn { font-size: 17px; padding: 14px 20px; }
+  .code-big { font-size: clamp(42px, 14vw, 54px); }
+  .brand .wordmark { font-size: 19px; }
+  .pill { padding: 8px 13px; }
+  .board { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+  .wheel { width: 168px; height: 168px; }
+}
+/* landscape phones: keep it usable, hero shrinks */
+@media (max-height: 500px) and (orientation: landscape) {
+  .hero { padding-top: 6px; }
+  .hero h1 { font-size: clamp(52px, 11vh, 84px); }
+  .hero .logo-big { width: 96px; }
+  .stats { margin-top: 16px; }
+  h2.section { margin-top: 24px; }
+  .wrap { padding-top: 14px; padding-bottom: 24px; }
+  .pass-screen { padding: 22px 10px; }
+  .modal-back { align-items: center; }
+}
+/* installed pwa: notch already handled by safe areas */
+@media (display-mode: standalone) {
+  .topbar { padding-top: calc(12px + env(safe-area-inset-top)); }
+}

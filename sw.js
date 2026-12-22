@@ -1,8 +1,8 @@
 // cache the app shell so one-phone mode works offline
-const CACHE = "partydoor-v8";
+const CACHE = "partydoor-v9";
 const FONT_CACHE = "partydoor-fonts-v1";
 const FILES = [
-  ".", "index.html", "css/styles.css?v=8", "js/app.js?v=8",
+  ".", "index.html", "css/styles.css?v=9", "js/app.js?v=9",
   "js/content.js", "js/games.js", "js/i18n.js", "js/logic.js",
   "js/transport.js", "js/firebase-config.js", "assets/logo.svg",
   "assets/icon-192.png", "assets/icon-512.png", "manifest.webmanifest",

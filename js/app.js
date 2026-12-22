@@ -4,7 +4,8 @@ import { AVATARS, COMING_SOON, GAMES, applyAction, gameById, minPlayers, newPlay
 import { STRINGS, pickText, t } from "./i18n.js";
 import {
   checkActionSender, cleanName, compatibility, escapeHtml, formatCode, formatCount, isValidCode, makeRoomCode,
-  normalize, num, parseCustomWords, roomExpired, sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName,
+  normalize, num, parseCustomWords, parseSavedSession, pendingPlayers, pickSplit, roomExpired,
+  sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName,
 } from "./logic.js";
 import { IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js";
 
@@ -32,6 +33,10 @@ const ui = {
   scrollKey: "",
   installPrompt: null,
   stats: null,
+  online: navigator.onLine !== false,
+  confirmLeave: false,
+  restoring: false,
+  lastTurnKey: "",
 };
 
 const L = (key, vars) => t(ui.lang, key, vars);
@@ -53,23 +58,74 @@ function gameMark(game, i = 0) {
   return `<span class="mark ${tone}">${initials}</span>`;
 }
 
-function blip(freq = 660) {
-  if (!ui.sound) return;
+// soft ui cues, synth only. sine/triangle through a warm
+// lowpass, gentle attack, pentatonic steps, master gain low.
+// sound only where it helps: tap, join, turn, reveal, win, error
+let audioCtx = null;
+let audioMaster = null;
+function audio() {
   try {
-    const ctx = blip.ctx || (blip.ctx = new (window.AudioContext || window.webkitAudioContext)());
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.frequency.value = freq;
-    osc.type = "sine";
-    gain.gain.setValueAtTime(0.12, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.2);
-  } catch {}
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.value = 2400;
+      filter.Q.value = 0.4;
+      audioMaster = audioCtx.createGain();
+      audioMaster.gain.value = 0.3;
+      filter.connect(audioMaster).connect(audioCtx.destination);
+      audioMaster.filter = filter;
+    }
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    return audioCtx;
+  } catch { return null; }
+}
+// ios unlock: first touch wakes the context
+window.addEventListener("pointerdown", () => { if (ui.sound) audio(); }, { passive: true });
+
+function tone(freq, { dur = 0.22, gain = 0.5, type = "sine", delay = 0, glideTo = 0 } = {}) {
+  const ctx = audio();
+  if (!ctx) return;
+  const now = ctx.currentTime + delay;
+  const osc = ctx.createOscillator();
+  const env = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, now);
+  if (glideTo) osc.frequency.exponentialRampToValueAtTime(glideTo, now + dur);
+  // gentle attack, long soft tail, never a click
+  env.gain.setValueAtTime(0.001, now);
+  env.gain.exponentialRampToValueAtTime(gain, now + 0.018);
+  env.gain.exponentialRampToValueAtTime(0.001, now + dur);
+  osc.connect(env).connect(audioMaster.filter);
+  osc.start(now);
+  osc.stop(now + dur + 0.02);
 }
 
+const CUES = {
+  tap() { tone(523.25, { dur: 0.16, gain: 0.28, glideTo: 659.25 }); },
+  join() { tone(659.25, { dur: 0.28, gain: 0.4 }); tone(783.99, { dur: 0.34, gain: 0.36, delay: 0.09 }); },
+  turn() { tone(440, { dur: 0.26, gain: 0.38, type: "triangle" }); tone(659.25, { dur: 0.36, gain: 0.38, delay: 0.11 }); },
+  reveal() {
+    tone(392, { dur: 0.4, gain: 0.36 });
+    tone(493.88, { dur: 0.44, gain: 0.34, delay: 0.08 });
+    tone(587.33, { dur: 0.55, gain: 0.34, delay: 0.16 });
+  },
+  win() {
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
+      tone(f, { dur: 0.55, gain: 0.36, delay: i * 0.1 }));
+  },
+  error() { tone(329.63, { dur: 0.3, gain: 0.32, type: "triangle", glideTo: 261.63 }); },
+  pop() { tone(880, { dur: 0.14, gain: 0.34, glideTo: 587.33 }); },
+};
+function cue(name) {
+  if (!ui.sound) return;
+  try { CUES[name] && CUES[name](); } catch {}
+}
+// old call sites keep working, mapped to the tap cue
+function blip() { cue("tap"); }
+
 function buzz(pattern = 40) {
+  if (!ui.sound) return;
   if (navigator.vibrate) navigator.vibrate(pattern);
 }
 
@@ -102,6 +158,38 @@ function saveHostSession() {
   } catch {}
 }
 
+// the seat on this phone. refresh, tab kill, browser restart:
+// same room, same player, no re-typing the code. explicit
+// leave or a dead room clears it
+function saveSeat() {
+  const s = ui.session;
+  try {
+    if (!s) return;
+    if (s.device === "one") {
+      localStorage.setItem("pd_one_session", JSON.stringify({ session: s, passKey: ui.passKey, savedAt: Date.now() }));
+      return;
+    }
+    const meNow = s.players.find((p) => p.id === ui.myId);
+    localStorage.setItem("pd_session", JSON.stringify({
+      code: s.code, playerId: ui.myId,
+      name: meNow ? meNow.name : "", avatar: meNow ? meNow.avatar : ui.avatar,
+      isHost: ui.isHost, uid: IS_LIVE ? transport.uid || "" : "",
+      savedAt: Date.now(),
+    }));
+  } catch {}
+}
+
+function clearSeat(code = "") {
+  try {
+    localStorage.removeItem("pd_session");
+    localStorage.removeItem("pd_one_session");
+    if (code) {
+      sessionStorage.removeItem("pd_identity_" + code);
+      localStorage.removeItem("pd_host_" + code);
+    }
+  } catch {}
+}
+
 // host and one-phone apply actions here, guests send them
 function act(action) {
   const session = ui.session;
@@ -112,6 +200,8 @@ function act(action) {
       transport.publish(session);
       saveHostSession();
     }
+    saveSeat();
+    maybeCueReveal(session);
     blip(520);
     render();
   } else {
@@ -129,6 +219,7 @@ function hostOnAction(action) {
   applyAction(ui.session, action);
   transport.publish(ui.session);
   saveHostSession();
+  saveSeat();
   render();
 }
 
@@ -201,16 +292,26 @@ function footer() {
         <p>${esc(L("starText"))}</p>
         <a class="star-btn" href="https://github.com/shehjadnoor/party-door" target="_blank" rel="noopener">${MARK.star}<span>${esc(L("starBtn"))}</span></a>
       </div>
-      <nav class="footer-links">
-        <a href="https://shehjadnoor.github.io/party-door/">${esc(L("liveSite"))}</a>
-        <a href="https://github.com/shehjadnoor/party-door" target="_blank" rel="noopener">GitHub</a>
-      </nav>
     </div>
   </footer>`;
 }
 
 function shell(inner) {
-  return header() + `<main class="wrap">${inner}</main>` + footer() +
+  const offline = ui.session && ui.session.device === "separate" && !ui.online;
+  const banner = offline
+    ? `<div class="conn-banner" role="status">${esc(L("reconnecting"))}</div>` : "";
+  const confirm = ui.confirmLeave ? `
+    <div class="modal-back" data-act="stay">
+      <div class="modal" role="dialog" aria-modal="true" aria-label="${esc(L("leaveConfirmTitle"))}">
+        <h3>${esc(L("leaveConfirmTitle"))}</h3>
+        <p>${esc(L("leaveConfirmBody"))}</p>
+        <div class="btnrow">
+          <button class="btn marigold" data-act="stay">${esc(L("stay"))}</button>
+          <button class="btn ghost" data-act="leaveYes">${esc(L("leaveYes"))}</button>
+        </div>
+      </div>
+    </div>` : "";
+  return header() + banner + `<main class="wrap">${inner}</main>` + footer() + confirm +
     (ui.toast ? `<div class="toast">${esc(ui.toast)}</div>` : "");
 }
 
@@ -457,7 +558,10 @@ function renderLobby() {
         ${gameMark(game)}
         <h2 style="margin:6px 0">${X(game.name)}</h2>
         <p class="muted" style="margin:0">${esc(L("roomCode"))}</p>
-        <div class="code-big">${esc(formatCode(s.code))}</div>
+        <button class="code-copy" data-act="copyCode" aria-label="${esc(L("copyCode"))}">
+          <span class="code-big">${esc(formatCode(s.code))}</span>
+          <span class="code-copy-hint">${esc(L("copyCode"))}</span>
+        </button>
         <p class="muted">${esc(L("shareCode"))}</p>
         ${syncBadge()}
         ${s.device === "separate" && !me() ? `<p class="error-box" style="margin-top:14px">${esc(L("waitingHost"))}</p>` : ""}
@@ -698,10 +802,14 @@ function resultHtml(session) {
          <p style="margin:8px 0 0">${esc((r.submissions || {})[p.id] || "")}</p></div>`).join("");
     case "wouldrather": {
       const picks = r.submissions || {};
-      return `<div class="prompt">${r.same ? esc(L("sameChoice")) : esc(L("diffChoice"))}</div>
+      const split = pickSplit(picks);
+      const pct = (n) => ui.lang === "bn" ? formatCount(n, "bn") + "%" : n + "%";
+      return `<div class="prompt">${esc(L("ratherPrompt"))}<br><small>${r.same ? esc(L("sameChoice")) : esc(L("diffChoice"))}</small></div>
         <div class="options">
-          <div class="option ${Object.values(picks).includes("a") ? "sel" : ""}">A · ${X(r.prompt.a)}</div>
-          <div class="option ${Object.values(picks).includes("b") ? "sel" : ""}">B · ${X(r.prompt.b)}</div>
+          <div class="option ${Object.values(picks).includes("a") ? "sel" : ""}">A · ${X(r.prompt.a)}<span class="sub">${pct(split.aPct)}</span>
+            <span class="split-bar"><span style="width:${split.aPct}%"></span></span></div>
+          <div class="option ${Object.values(picks).includes("b") ? "sel" : ""}">B · ${X(r.prompt.b)}<span class="sub">${pct(split.bPct)}</span>
+            <span class="split-bar"><span style="width:${split.bPct}%"></span></span></div>
         </div>
         <p class="center muted">${session.players.map((p) => esc(p.name) + ": " + String(picks[p.id] || "").toUpperCase()).join(" · ")}
         <br>${esc(L("streak"))}: ${num(session.streak)} · ${esc(L("compatibility"))}: ${compatibility(session.compat.matches, session.compat.total)}%</p>`;
@@ -726,7 +834,9 @@ function inputBlock(id, label, placeholder, buttonLabel, actName, textarea = fal
 }
 
 function waitingBlock(session, map, exceptId = "") {
-  return `<p class="center muted">${esc(L("waitingOthers"))}</p>${lockedList(session, map, exceptId)}`;
+  const pending = pendingPlayers(session.players, map, exceptId);
+  const names = pending.map((p) => esc(p.avatar) + " " + esc(p.name)).join(" · ");
+  return `<p class="center muted">${esc(L("waitingOthers"))}${names ? `<br><b style="color:var(--marigold)">${esc(L("waitingFor"))}: ${names}</b>` : ""}</p>${lockedList(session, map, exceptId)}`;
 }
 
 function renderGameBody(session) {
@@ -1033,11 +1143,11 @@ function renderGameBody(session) {
         ${lockedList(session, d.submissions)}</div>`;
     }
     case "wouldrather": {
-      if (submitted(d.submissions)) return `<div class="card">${roundHeader(session)}<p class="center muted">${esc(L("answerLocked"))}</p>${lockedList(session, d.submissions)}</div>`;
+      if (submitted(d.submissions)) return `<div class="card">${roundHeader(session)}<div class="prompt">${esc(L("ratherPrompt"))}</div><p class="center muted">${esc(L("answerLocked"))}</p>${waitingBlock(session, d.submissions)}</div>`;
       return `<div class="card">${roundHeader(session)}
-        <div class="prompt">⚖️ ${esc(L("ratherHelp"))}</div>
-        <p class="center muted">${playerAvatar(actor)} ${esc(playerName(actor))}</p>
-        <div class="options">
+        <p class="center muted">${playerAvatar(actor)} ${esc(playerName(actor))} · ${esc(L("ratherHelp"))}</p>
+        <div class="prompt" style="padding-bottom:4px">${esc(L("ratherPrompt"))}</div>
+        <div class="options" style="margin-top:6px">
           <button class="option" data-act="ratherPick" data-v="a">A · ${X(d.prompt.a)}</button>
           <button class="option" data-act="ratherPick" data-v="b">B · ${X(d.prompt.b)}</button>
         </div>${lockedList(session, d.submissions)}</div>`;
@@ -1190,6 +1300,8 @@ function bindSecretBox() {
 }
 
 function resetToHome() {
+  const code = ui.session && ui.session.code;
+  clearSeat(code);
   transport.clearPresence();
   transport.close();
   ui.session = null;
@@ -1198,7 +1310,104 @@ function resetToHome() {
   ui.screen = "home";
   ui.error = "";
   ui.passKey = "";
+  ui.confirmLeave = false;
+  releaseWakeLock();
   render();
+}
+
+function onSyncStatus(ok) {
+  const was = ui.online;
+  ui.online = !!ok && navigator.onLine !== false;
+  if (ui.online && !was && ui.session) toast(L("backOnline"));
+  if (was !== ui.online) render();
+}
+
+function attachHost(code) {
+  transport.listen(code, null, hostOnAction, ui.myId, onSyncStatus);
+}
+
+function attachGuest(code) {
+  transport.listen(code, guestOnState, null, ui.myId, onSyncStatus);
+}
+
+// every public state the host publishes lands here
+function guestOnState(state) {
+  if (ui.isHost || !state) return; // host keeps its own full copy
+  const code = state.code;
+  sanitizeSessionNumbers(state);
+  const wasIn = ui.session && ui.session.players.some((p) => p.id === ui.myId);
+  if (state.data && state.data.mySecret) {
+    state.data.secrets = { ...(state.data.secrets || {}), [ui.myId]: state.data.mySecret };
+  }
+  ui.session = state;
+  const stillIn = state.players.some((p) => p.id === ui.myId);
+  if (wasIn && !stillIn) {
+    resetToHome();
+    toast(L("kicked"));
+    return;
+  }
+  // the old host left and host duty landed on this phone
+  if (stillIn && state.hostId === ui.myId && !ui.isHost) {
+    ui.isHost = true;
+    attachHost(code);
+    toast(L("youAreHost"));
+    // pick up the full room copy the old host left behind.
+    // adoptHandover writes the room doc first, while the
+    // handover doc still exists, then deletes it
+    if (IS_LIVE) {
+      adoptHandover(transport, code, ui.session, transport.uid)
+        .then(({ session }) => { ui.session = session; saveHostSession(); saveSeat(); render(); })
+        .catch(() => {});
+    } else {
+      const full = JSON.parse(localStorage.getItem("pd_room_" + code) || "null");
+      if (full && full.hostId === ui.myId) ui.session = full;
+      transport.publish(ui.session);
+      saveHostSession();
+    }
+  }
+  saveSeat();
+  maybeBuzzTurn();
+  maybeCueReveal(state);
+  render();
+}
+
+// sit back down in a room this phone already belongs to.
+// used by manual rejoin and by auto-restore after refresh
+function sitInRoom(room, playerId) {
+  const player = room.players.find((x) => x.id === playerId);
+  if (!player) return false;
+  ui.path = room.path;
+  ui.device = "separate";
+  ui.gameId = room.gameId;
+  ui.myId = player.id;
+  ui.isHost = room.hostId === player.id;
+  ui.error = "";
+  if (ui.isHost) {
+    // restore the host full copy when this phone has one,
+    // so secrets and the round survive the refresh
+    let snapshot = null;
+    try { snapshot = JSON.parse(localStorage.getItem("pd_host_" + room.code) || "null"); } catch {}
+    ui.session = snapshot && snapshot.hostId === player.id &&
+      snapshot.players.some((x) => x.id === player.id) ? snapshot : room;
+    attachHost(room.code);
+    transport.publish(ui.session);
+    saveHostSession();
+    transport.heartbeat(ui.session.players.length);
+  } else {
+    // guests only ever hold public state plus their own secret,
+    // re-fetched by the poller from the private doc
+    const mine = room.data && room.data.secrets ? room.data.secrets[player.id] : null;
+    ui.session = publicSession(room);
+    if (mine) {
+      ui.session.data.mySecret = mine;
+      ui.session.data.secrets = { [player.id]: mine };
+    }
+    attachGuest(room.code);
+  }
+  saveSeat();
+  armBackGuard();
+  requestWakeLock();
+  return true;
 }
 
 async function createRoom() {
@@ -1229,11 +1438,14 @@ async function createRoom() {
     ui.myId = host.id;
     ui.isHost = true;
     ui.error = "";
-    transport.listen(session.code, null, hostOnAction, host.id);
+    attachHost(session.code);
     sessionStorage.setItem("pd_identity_" + session.code, JSON.stringify({ playerId: host.id, name }));
     saveHostSession();
+    saveSeat();
+    armBackGuard();
+    requestWakeLock();
     transport.heartbeat(session.players.length);
-    blip(880); buzz(60);
+    cue("join"); buzz(50);
   } catch (err) {
     console.error(err);
     ui.session = null;
@@ -1266,9 +1478,10 @@ async function joinRoom() {
   ui.busy = "join";
   ui.error = "";
   render();
-  const fail = (msg) => { ui.busy = ""; ui.error = msg; render(); };
+  const fail = (msg) => { ui.busy = ""; ui.error = msg; cue("error"); render(); };
   let room;
   try {
+    if (IS_LIVE) await transport.auth();
     room = await transport.fetchRoom(code);
   } catch (err) {
     console.error(err);
@@ -1278,68 +1491,23 @@ async function joinRoom() {
   if (!room) { noteJoinTry(); fail(L("wrongCode")); return; }
   if (roomExpired(room)) { fail(L("roomExpired")); return; }
 
-  const saved = JSON.parse(sessionStorage.getItem("pd_identity_" + code) || "null");
-  const existing = saved && room.players.find((p) => p.id === saved.playerId);
-  ui.path = room.path;
-  ui.device = "separate";
-  ui.gameId = room.gameId;
+  // same phone, same seat: saved seat first, old tab identity next
+  const seat = parseSavedSession(localStorage.getItem("pd_session"));
+  const tabSaved = JSON.parse(sessionStorage.getItem("pd_identity_" + code) || "null");
+  const savedId = (seat && seat.code === code && seat.playerId) ||
+    (tabSaved && tabSaved.playerId) || "";
+  const existing = savedId && room.players.find((x) => x.id === savedId);
   ui.error = "";
 
-  const onState = (state) => {
-    if (ui.isHost) return; // host keeps its own full copy
-    sanitizeSessionNumbers(state);
-    const wasIn = ui.session && ui.session.players.some((p) => p.id === ui.myId);
-    if (state.data && state.data.mySecret) {
-      state.data.secrets = { ...(state.data.secrets || {}), [ui.myId]: state.data.mySecret };
-    }
-    ui.session = state;
-    const stillIn = state.players.some((p) => p.id === ui.myId);
-    if (wasIn && !stillIn) {
-      resetToHome();
-      toast(L("kicked"));
+  if (existing) {
+    // live seat belongs to one anonymous uid. if this phone
+    // lost that identity, the seat cannot be claimed again
+    if (IS_LIVE && seat && seat.code === code && seat.uid && seat.uid !== transport.uid) {
+      clearSeat(code);
+      fail(L("sessionExpired"));
       return;
     }
-    // the old host left and host duty landed on this phone
-    if (stillIn && state.hostId === ui.myId && !ui.isHost) {
-      ui.isHost = true;
-      transport.listen(code, null, hostOnAction, ui.myId);
-      toast(L("youAreHost"));
-      // pick up the full room copy the old host left behind.
-      // adoptHandover writes the room doc first, while the
-      // handover doc still exists, then deletes it
-      if (IS_LIVE) {
-        adoptHandover(transport, code, ui.session, transport.uid)
-          .then(({ session }) => { ui.session = session; saveHostSession(); render(); })
-          .catch(() => {});
-      } else {
-        const full = JSON.parse(localStorage.getItem("pd_room_" + code) || "null");
-        if (full && full.hostId === ui.myId) ui.session = full;
-        transport.publish(ui.session);
-        saveHostSession();
-      }
-    }
-    render();
-  };
-
-  if (existing) {
-    ui.myId = existing.id;
-    ui.isHost = room.hostId === existing.id;
-    if (ui.isHost) {
-      // restore the host full copy when this phone has one
-      const snapshot = JSON.parse(localStorage.getItem("pd_host_" + code) || "null");
-      ui.session = snapshot && snapshot.players.some((p) => p.id === existing.id) ? snapshot : room;
-      transport.listen(code, null, hostOnAction, ui.myId);
-      transport.publish(ui.session);
-    } else {
-      // guests only ever hold public state plus their own secret
-      const mine = room.data && room.data.secrets ? room.data.secrets[existing.id] : null;
-      ui.session = publicSession(room);
-      if (mine) {
-        ui.session.data.mySecret = mine;
-        ui.session.data.secrets = { [existing.id]: mine };
-      }
-      transport.listen(code, onState, null, ui.myId);
-    }
+    sitInRoom(room, existing.id);
     toast(L("rejoin"));
   } else {
     if (room.locked || room.phase !== "lobby") { fail(L("roomLocked")); return; }
@@ -1352,18 +1520,174 @@ async function joinRoom() {
       fail(L("syncError"));
       return;
     }
+    ui.path = room.path;
+    ui.device = "separate";
+    ui.gameId = room.gameId;
     ui.session = publicSession(room);
     ui.myId = player.id;
     ui.isHost = false;
     sessionStorage.setItem("pd_identity_" + code, JSON.stringify({ playerId: player.id, name }));
     transport.code = code;
-    transport.listen(code, onState, null, ui.myId);
+    attachGuest(code);
+    saveSeat();
+    armBackGuard();
+    requestWakeLock();
     // host applies the join and publishes back
     setTimeout(() => transport.sendAction({ type: "join", playerId: player.id, player }), 60);
     toast(L("waitingHost"));
   }
   ui.busy = "";
   render();
+}
+
+// refresh, tab kill, browser restart: walk straight back in.
+// a dead room or a lost identity lands home with a clear word,
+// never a ghost seat and never someone else's seat
+async function restoreSeat() {
+  // one phone game first, it never leaves this device
+  try {
+    const one = JSON.parse(localStorage.getItem("pd_one_session") || "null");
+    if (one && one.session && one.session.device === "one" &&
+        one.session.players && one.session.players.length &&
+        Date.now() - num(one.savedAt) < 6 * 60 * 60 * 1000) {
+      ui.session = sanitizeSessionNumbers(one.session);
+      ui.myId = ui.session.players[0].id;
+      ui.isHost = true;
+      ui.path = ui.session.path;
+      ui.device = "one";
+      ui.gameId = ui.session.gameId;
+      ui.passKey = one.passKey || "";
+      armBackGuard();
+      requestWakeLock();
+      render();
+      return;
+    }
+    if (one) localStorage.removeItem("pd_one_session");
+  } catch {}
+
+  const seat = parseSavedSession(localStorage.getItem("pd_session"));
+  if (!seat) { render(); return; }
+  ui.restoring = true;
+  ui.toast = L("restoring");
+  render();
+  try {
+    if (IS_LIVE) await transport.auth();
+    if (IS_LIVE && seat.uid && seat.uid !== transport.uid) {
+      clearSeat(seat.code);
+      ui.restoring = false;
+      render();
+      toast(L("sessionExpired"));
+      return;
+    }
+    const { status, room } = await transport.fetchRoomStatus(seat.code);
+    ui.restoring = false;
+    if (!room) {
+      // 404 is a dead room. anything else is probably the
+      // network, so keep the seat and let them retry by hand
+      if (status === 404) {
+        clearSeat(seat.code);
+        render();
+        toast(L("sessionEnded"));
+      } else {
+        render();
+        toast(L("syncError"));
+      }
+      return;
+    }
+    if (roomExpired(room)) {
+      clearSeat(seat.code);
+      render();
+      toast(L("roomExpired"));
+      return;
+    }
+    if (!room.players.some((x) => x.id === seat.playerId)) {
+      clearSeat(seat.code);
+      render();
+      toast(L("sessionEnded"));
+      return;
+    }
+    sitInRoom(room, seat.playerId);
+    render();
+    toast(L("rejoin"));
+  } catch (err) {
+    ui.restoring = false;
+    render();
+    toast(L("syncError"));
+  }
+}
+
+// browser back must not silently kill a live room.
+// one guard entry sits behind the game; back asks first
+let backGuardArmed = false;
+function armBackGuard() {
+  if (backGuardArmed) return;
+  backGuardArmed = true;
+  try { history.pushState({ pdGuard: true }, ""); } catch {}
+}
+window.addEventListener("popstate", () => {
+  backGuardArmed = false;
+  if (!ui.session) return;
+  if (ui.session.phase === "play" || ui.session.phase === "config") {
+    ui.confirmLeave = true;
+    render();
+  } else {
+    ACTIONS.leave();
+  }
+});
+
+// keep the screen awake mid-game where the phone allows it.
+// fail-soft everywhere, released on leave and when hidden
+let wakeLock = null;
+async function requestWakeLock() {
+  try {
+    if (wakeLock || !navigator.wakeLock || document.visibilityState !== "visible") return;
+    wakeLock = await navigator.wakeLock.request("screen");
+    wakeLock.addEventListener("release", () => { wakeLock = null; });
+  } catch { wakeLock = null; }
+}
+function releaseWakeLock() {
+  try { if (wakeLock) wakeLock.release(); } catch {}
+  wakeLock = null;
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && ui.session) {
+    requestWakeLock();
+    // coming back from another app: poll right away instead
+    // of waiting for the next tick, timers catch up too
+    if (ui.session.device === "separate" && !ui.isHost) {
+      transport.fetchRoom(ui.session.code).then((room) => {
+        if (room) guestOnState(room);
+      }).catch(() => {});
+    }
+  }
+});
+window.addEventListener("online", () => onSyncStatus(true));
+window.addEventListener("offline", () => onSyncStatus(false));
+
+let lastRevealKey = "";
+function maybeCueReveal(state) {
+  const s = state || ui.session;
+  if (!s || !s.data) return;
+  const key = [s.round, s.phase, s.data.phase].join("-");
+  if (key === lastRevealKey) return;
+  lastRevealKey = key;
+  if (s.data.phase === "roundEnd") cue("reveal");
+  if (s.phase === "results") cue("win");
+}
+
+// a soft buzz when the turn lands on this phone.
+// sound toggle governs it, same as blips
+function maybeBuzzTurn() {
+  const s = ui.session;
+  if (!s || s.device !== "separate" || s.phase !== "play" || !ui.sound) return;
+  const d = s.data || {};
+  const mine = d.currentId === ui.myId || d.turnId === ui.myId || d.holderId === ui.myId;
+  const key = [s.round, d.phase, d.currentId || "", d.turnId || "", d.holderId || ""].join("-");
+  if (mine && key !== ui.lastTurnKey) {
+    ui.lastTurnKey = key;
+    buzz([50, 40, 50]);
+    cue("turn");
+  }
 }
 
 function startOne() {
@@ -1385,7 +1709,10 @@ function startOne() {
   ui.isHost = true;
   ui.error = "";
   ui.emojiTurn = 0;
-  blip(880); buzz(60);
+  saveSeat();
+  armBackGuard();
+  requestWakeLock();
+  cue("join"); buzz(50);
   render();
 }
 
@@ -1441,7 +1768,7 @@ function downloadCard() {
   a.download = "partydoor-result.png";
   a.href = canvas.toDataURL("image/png");
   a.click();
-  blip(990);
+  cue("win");
 }
 
 const ACTIONS = {
@@ -1485,7 +1812,20 @@ const ACTIONS = {
   startOne,
   createRoom,
   joinRoom,
-  async leave() {
+  leave() {
+    const session = ui.session;
+    const midGame = session && (session.phase === "play" || session.phase === "config" ||
+      (ui.isHost && session.players.length > 1 && session.phase === "lobby"));
+    if (midGame && !ui.confirmLeave) {
+      ui.confirmLeave = true;
+      render();
+      return;
+    }
+    return ACTIONS.leaveYes();
+  },
+  stay() { ui.confirmLeave = false; render(); },
+  async leaveYes() {
+    ui.confirmLeave = false;
     const session = ui.session;
     if (session && session.device === "separate") {
       if (ui.isHost) {
@@ -1497,9 +1837,20 @@ const ACTIONS = {
         }
       }
       myAction("leave");
-      sessionStorage.removeItem("pd_identity_" + session.code);
     }
     resetToHome();
+  },
+  async copyCode() {
+    const code = ui.session && ui.session.code;
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      toast(L("codeCopied"));
+      cue("pop");
+    } catch {
+      // clipboard blocked (old ios): show the code plainly
+      toast(formatCode(code));
+    }
   },
   kick(el) { myAction("kick", el.dataset.v); },
   toConfig() { myAction("toConfig"); },
@@ -1532,7 +1883,7 @@ const ACTIONS = {
     }
     buzz(70);
   },
-  passReady() { ui.passKey = ui.pendingPassKey; blip(700); render(); },
+  passReady() { ui.passKey = ui.pendingPassKey; cue("tap"); saveSeat(); render(); },
   react(el) { myAction("react", el.dataset.v); },
   ready() { act({ type: "ready", playerId: actorId(ui.session) }); },
   sendClue() {
@@ -1564,7 +1915,7 @@ const ACTIONS = {
   foreCorrect() {
     const judge = ui.session.players.find((p) => p.id !== ui.session.data.holderId);
     act({ type: "correct", playerId: ui.session.device === "one" ? (judge || {}).id : ui.myId });
-    blip(990); buzz(40);
+    cue("pop"); buzz(35);
   },
   forePass() {
     const judge = ui.session.players.find((p) => p.id !== ui.session.data.holderId);
@@ -1683,6 +2034,15 @@ document.addEventListener("input", (event) => {
   }
   if (el.name === "lieIndex") ui.form.lieIndex = el.value;
 });
+// keyboard open on phones: keep the field and its button
+// visible instead of buried under the keyboard
+document.addEventListener("focusin", (event) => {
+  const el = event.target;
+  if (!el || !/INPUT|TEXTAREA|SELECT/.test(el.tagName)) return;
+  setTimeout(() => {
+    try { el.scrollIntoView({ block: "center", behavior: "smooth" }); } catch {}
+  }, 320);
+});
 document.addEventListener("change", (event) => {
   const el = event.target;
   if (el.name === "lieIndex") ui.form.lieIndex = el.value;
@@ -1754,3 +2114,4 @@ if (IS_LIVE) {
 }
 
 render();
+restoreSeat();

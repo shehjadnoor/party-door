@@ -222,3 +222,40 @@ export function formatCount(value, lang) {
   if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
   return Math.max(0, Math.round(Number(value))).toLocaleString(lang === "bn" ? "bn-BD" : "en-US");
 }
+
+// saved session on this phone, so a refresh or tab kill
+// lands back in the same room as the same player.
+// shape only here; the room itself is checked live
+export function parseSavedSession(raw) {
+  let saved = null;
+  try { saved = typeof raw === "string" ? JSON.parse(raw) : raw; } catch { return null; }
+  if (!saved || typeof saved !== "object") return null;
+  const code = String(saved.code || "").replace(/\D/g, "");
+  if (!/^\d{6}$/.test(code)) return null;
+  if (!saved.playerId || typeof saved.playerId !== "string") return null;
+  return {
+    code,
+    playerId: saved.playerId.slice(0, 64),
+    name: cleanName(saved.name),
+    avatar: typeof saved.avatar === "string" ? saved.avatar.slice(0, 8) : "",
+    isHost: !!saved.isHost,
+    uid: typeof saved.uid === "string" ? saved.uid.slice(0, 128) : "",
+    savedAt: num(saved.savedAt, 0),
+  };
+}
+
+// who are we still waiting on, by name, for waiting screens
+export function pendingPlayers(players, map, exceptId = "") {
+  return (players || []).filter((p) => p.id !== exceptId && (!map || map[p.id] === undefined));
+}
+
+// would-you-rather reveal split, always adds up to 100
+export function pickSplit(submissions) {
+  const picks = Object.values(submissions || {});
+  const a = picks.filter((v) => v === "a").length;
+  const b = picks.filter((v) => v === "b").length;
+  const total = a + b;
+  if (!total) return { a: 0, b: 0, aPct: 0, bPct: 0 };
+  const aPct = Math.round((a / total) * 100);
+  return { a, b, aPct, bPct: 100 - aPct };
+}

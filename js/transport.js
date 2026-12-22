@@ -92,8 +92,9 @@ class DemoTransport {
     try { localStorage.setItem(this.key(session.code), JSON.stringify(session)); } catch {}
   }
 
-  listen(code, onState, onAction, myPlayerId) {
+  listen(code, onState, onAction, myPlayerId, onStatus) {
     this.code = code;
+    if (onStatus) onStatus(true);
     if (this.channel) this.channel.close();
     this.channel = new BroadcastChannel("pd_" + code);
     this.channel.onmessage = (event) => {
@@ -120,6 +121,11 @@ class DemoTransport {
 
   async fetchRoom(code) {
     return this.read(code);
+  }
+
+  async fetchRoomStatus(code) {
+    const room = this.read(code);
+    return { status: room ? 200 : 404, room };
   }
 
   publish(session) {
@@ -168,6 +174,8 @@ class FirebaseTransport {
     this.timer = null;
     this.uid = "";
     this.token = "";
+    this.refreshToken = "";
+    this.expiresAt = 0;
     this.lastSecrets = "";
     this.privateMissUntil = 0;
     this.privateMissKey = "";
@@ -179,13 +187,57 @@ class FirebaseTransport {
       "/databases/(default)/documents";
   }
 
+  saveAuth() {
+    try {
+      localStorage.setItem("pd_fb_auth", JSON.stringify({
+        uid: this.uid, token: this.token,
+        refreshToken: this.refreshToken || "",
+        expiresAt: this.expiresAt || 0,
+      }));
+    } catch {}
+  }
+
   async auth() {
-    if (this.token) return;
-    const saved = JSON.parse(localStorage.getItem("pd_fb_auth") || "null");
-    if (saved && saved.expiresAt > Date.now()) {
-      this.uid = saved.uid;
-      this.token = saved.token;
-      return;
+    if (this.token && this.expiresAt > Date.now() + 60000) return;
+    if (!this.uid) {
+      try {
+        const saved = JSON.parse(localStorage.getItem("pd_fb_auth") || "null");
+        if (saved && saved.uid) {
+          this.uid = saved.uid;
+          this.token = saved.token || "";
+          this.refreshToken = saved.refreshToken || "";
+          this.expiresAt = saved.expiresAt || 0;
+          if (this.token && this.expiresAt > Date.now() + 60000) return;
+        }
+      } catch {}
+    }
+    // refresh keeps the same anonymous uid. without this the
+    // token dies in an hour and the phone becomes a stranger
+    // to its own seat in the room
+    if (this.refreshToken) {
+      try {
+        const res = await fetch(
+          "https://securetoken.googleapis.com/v1/token?key=" + this.config.apiKey,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: "grant_type=refresh_token&refresh_token=" + encodeURIComponent(this.refreshToken),
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.id_token && data.user_id) {
+          this.uid = data.user_id;
+          this.token = data.id_token;
+          this.refreshToken = data.refresh_token || this.refreshToken;
+          this.expiresAt = Date.now() + (Number(data.expires_in) || 3600) * 1000;
+          this.saveAuth();
+          return;
+        }
+      } catch {}
+      // refresh refused: fall through to a fresh sign-in.
+      // the uid changes, and the app treats the old seat as
+      // expired instead of letting a stranger claim it
+      this.uid = ""; this.token = ""; this.refreshToken = ""; this.expiresAt = 0;
     }
     const res = await fetch(
       "https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + this.config.apiKey,
@@ -197,9 +249,9 @@ class FirebaseTransport {
     }
     this.uid = data.localId;
     this.token = data.idToken;
-    localStorage.setItem("pd_fb_auth", JSON.stringify({
-      uid: this.uid, token: this.token, expiresAt: Date.now() + 50 * 60 * 1000,
-    }));
+    this.refreshToken = data.refreshToken || "";
+    this.expiresAt = Date.now() + (Number(data.expiresIn) || 3600) * 1000;
+    this.saveAuth();
   }
 
   headers() {
@@ -264,6 +316,16 @@ class FirebaseTransport {
     const doc = await this.get("rooms/" + code);
     if (!doc || !doc.stateJson) return null;
     try { return sanitizeSessionNumbers(JSON.parse(doc.stateJson)); } catch { return null; }
+  }
+
+  // status too, so restore can tell "room gone" (404) apart
+  // from "no internet right now" (network throw)
+  async fetchRoomStatus(code) {
+    const got = await this.getStatus("rooms/" + code);
+    if (!got.ok || !got.doc || !got.doc.stateJson) return { status: got.status, room: null };
+    try {
+      return { status: got.status, room: sanitizeSessionNumbers(JSON.parse(got.doc.stateJson)) };
+    } catch { return { status: got.status, room: null }; }
   }
 
   async publish(session, opts = {}) {
@@ -346,13 +408,15 @@ class FirebaseTransport {
     });
   }
 
-  listen(code, onState, onAction, myPlayerId) {
+  listen(code, onState, onAction, myPlayerId, onStatus) {
     this.code = code;
+    if (onStatus) onStatus(true);
     if (this.timer) clearInterval(this.timer);
     const seenActions = new Set();
     const tick = async () => {
       try {
         const room = await this.fetchRoom(code);
+        if (this.onStatus) this.onStatus(!!room);
         if (room && onState) {
           if (myPlayerId && needsPrivate(room)) {
             // back off quietly when there is no secret for us
@@ -410,7 +474,9 @@ class FirebaseTransport {
           }
         }
       } catch (err) {
-        console.error("partydoor sync tick failed", err);
+        // offline or auth hiccup: the ui shows reconnecting,
+        // the seat stays saved, polling keeps trying
+        if (this.onStatus) this.onStatus(false);
       }
     };
     tick();

@@ -4,7 +4,7 @@ import { GAMES, applyAction, cleanConfig, gameById, minPlayers, newPlayer, newSe
 import { STRINGS } from "../js/i18n.js";
 import {
   checkActionSender, compatibility, escapeHtml, formatCode, formatCount, freshPresenceCount, guessMatches, isValidCode, makeRoomCode,
-  parseCustomWords, roomExpired, sanitizeSessionNumbers, survivingClues, topVoted, uniqueName,
+  parseCustomWords, parseSavedSession, pendingPlayers, pickSplit, roomExpired, sanitizeSessionNumbers, survivingClues, topVoted, uniqueName,
 } from "../js/logic.js";
 import { adoptHandover, needsPrivate, publicSession } from "../js/transport.js";
 
@@ -644,6 +644,65 @@ check("unique name with number fits cap",
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
   check("footer star link present", app.includes("https://github.com/shehjadnoor/party-door"));
   check("stats strip on home", app.includes("statsStrip()"));
+}
+
+// v9: session restore, footer, prompt, sound, mobile css
+{
+  const seat = parseSavedSession(JSON.stringify({
+    code: "483 920", playerId: "p1", name: "Arif", avatar: "🦊",
+    isHost: true, uid: "uid-1", savedAt: 123,
+  }));
+  check("saved seat parses", seat && seat.code === "483920" && seat.playerId === "p1" && seat.isHost);
+  check("saved seat bad code rejected", parseSavedSession('{"code":"12","playerId":"p1"}') === null);
+  check("saved seat no player rejected", parseSavedSession('{"code":"483920"}') === null);
+  check("saved seat garbage rejected", parseSavedSession("not json") === null);
+  check("saved seat caps fields", parseSavedSession(JSON.stringify({
+    code: "483920", playerId: "x".repeat(200), uid: "u".repeat(300),
+  })).playerId.length === 64);
+
+  const players = [{ id: "a", name: "A" }, { id: "b", name: "B" }, { id: "c", name: "C" }];
+  check("pending names who is left",
+    pendingPlayers(players, { a: 1 }).map((x) => x.id).join("") === "bc");
+  check("pending respects except",
+    pendingPlayers(players, { a: 1 }, "b").map((x) => x.id).join("") === "c");
+  check("pending empty map is everyone", pendingPlayers(players, null).length === 3);
+
+  const split = pickSplit({ a: "a", b: "b" });
+  check("rather split 50/50", split.aPct === 50 && split.bPct === 50);
+  const split2 = pickSplit({ a: "a", b: "a", c: "b" });
+  check("rather split adds to 100", split2.aPct + split2.bPct === 100 && split2.aPct === 67);
+  check("rather split empty safe", pickSplit({}).aPct === 0);
+
+  const fs = await import("node:fs");
+  const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  const css = fs.readFileSync(new URL("../css/styles.css", import.meta.url), "utf8");
+  const index = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  check("footer has no redundant links", !app.includes("footer-links") && !app.includes('L("liveSite")'));
+  check("footer star stays", app.includes("star-btn"));
+  check("restore on boot", app.includes("restoreSeat();"));
+  check("seat saved in localstorage", app.includes('localStorage.setItem("pd_session"'));
+  check("leave clears seat", app.includes("clearSeat(code)"));
+  check("leave confirm mid game", app.includes("confirmLeave") && app.includes("leaveYes"));
+  check("back guard armed", app.includes("armBackGuard") && app.includes("popstate"));
+  check("copy code tap", app.includes("copyCode") && app.includes("navigator.clipboard"));
+  check("reconnect banner", app.includes("conn-banner") && app.includes("reconnecting"));
+  check("wake lock fail soft", app.includes("navigator.wakeLock"));
+  const ratherAt = app.indexOf('case "wouldrather": {\n      if (submitted');
+  const promptAt = app.indexOf('L("ratherPrompt")', ratherAt);
+  const optionsAt = app.indexOf('data-act="ratherPick"', ratherAt);
+  check("rather prompt right above choices", ratherAt > -1 && promptAt > -1 && promptAt < optionsAt);
+  check("sound cues soft types only", !/type:\s*"(square|sawtooth)"/.test(app) && app.includes('"triangle"'));
+  check("sound master gain modest", app.includes("audioMaster.gain.value = 0.3"));
+  check("sound gentle attack", app.includes("now + 0.018"));
+  check("sound lowpass warmth", app.includes('filter.type = "lowpass"'));
+  check("sound toggle gates buzz", app.includes("function buzz(pattern = 40) {\n  if (!ui.sound) return;"));
+  check("auth refresh keeps uid", fs.readFileSync(new URL("../js/transport.js", import.meta.url), "utf8").includes("securetoken.googleapis.com"));
+  check("csp allows token refresh", index.includes("securetoken.googleapis.com"));
+  check("safe area insets", css.includes("env(safe-area-inset-bottom)") && css.includes("env(safe-area-inset-top)"));
+  check("dvh viewport", css.includes("100dvh"));
+  check("overscroll guarded", css.includes("overscroll-behavior-y: none"));
+  check("tap targets 48", css.includes(".pill { min-height: 48px"));
+  check("assets v9", index.includes("?v=9"));
 }
 
 console.log("\n" + pass + " passed, " + fail + " failed");
