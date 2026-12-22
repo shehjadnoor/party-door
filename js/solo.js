@@ -5,8 +5,8 @@ import {
   GROUP_CATEGORIES, RIDDLES, QUIZ, WYR,
   HIGHER_LOWER_ITEMS, HIGHER_LOWER_PAIRS, MEMORY_SYMBOLS,
   BOT_PLAYERS, BOT_WORDS, DAILY_WORDS,
-} from "./solo-content.js?v=14";
-import { helpFor } from "./help.js?v=14";
+} from "./solo-content.js?v=15";
+import { helpFor } from "./help.js?v=15";
 
 export const SOLO_GAMES = [
   { id: "daily-groups", kind: "daily", mins: 4, tone: "marigold", mark: "16",
@@ -969,12 +969,10 @@ export function createSolo(ctx = {}) {
     if (typeof ctx.rerender === "function") ctx.rerender();
   }
   function openGame(id) {
-    cue("tap");
     if (externalNav) ctx.openSolo(id);
     else { currentId = id; rerender(); }
   }
   function backToShelf() {
-    cue("tap");
     if (externalNav) ctx.openSolo(null);
     else { currentId = null; rerender(); }
   }
@@ -1099,11 +1097,9 @@ export function createSolo(ctx = {}) {
     a.download = "partydoor-solo.png";
     a.href = canvas.toDataURL("image/png");
     a.click();
-    cue("win");
   }
   async function doShare(kind) {
     const value = shareTextFor(kind);
-    cue("pop");
     try {
       // png card + text first; apps that refuse files
       // (messenger on some phones) get the text + link
@@ -1121,7 +1117,6 @@ export function createSolo(ctx = {}) {
     }
   }
   function doInvite() {
-    cue("join");
     if (typeof ctx.invite === "function") ctx.invite();
     else toast(L("Open PartyDoor with friends", "বন্ধুদের নিয়ে PartyDoor খোলো"));
   }
@@ -1789,7 +1784,6 @@ export function createSolo(ctx = {}) {
     if (act === "open") { openGame(v); return true; }
     if (act === "shelf") { backToShelf(); return true; }
     if (act === "home") {
-      cue("tap");
       currentId = null;
       if (typeof ctx.goHome === "function") ctx.goHome();
       else rerender();
@@ -1809,7 +1803,7 @@ export function createSolo(ctx = {}) {
       return true;
     }
 
-    if (act === "tweakOpen") { showTweak = showTweak === v ? "" : v; cue("tap"); rerender(); return true; }
+    if (act === "tweakOpen") { showTweak = showTweak === v ? "" : v; rerender(); return true; }
     if (act === "tweak") {
       const [id, raw] = String(v || "").split(":");
       const t = TWEAKS[id];
@@ -1818,7 +1812,6 @@ export function createSolo(ctx = {}) {
       if (!opt) return true;
       soloCfg[id] = { ...(soloCfg[id] || {}), [t.key]: opt[0] };
       storeSet("pd_solo_cfg", soloCfg);
-      cue("pop");
       // apply right away where a fresh start makes sense
       if (id === "memory") {
         memoryState = { cards: createMemoryDeck(Math.random, Number(tweakVal("memory"))), moves: 0, status: "playing", elapsed: 0 };
@@ -1843,15 +1836,12 @@ export function createSolo(ctx = {}) {
       if (state.status !== "playing") return true;
       const board = groupsBoardForDate(daily.date);
       if (act === "groups:toggle") {
-        cue("tap");
         if (state.selected.includes(v)) state.selected = state.selected.filter((id) => id !== v);
         else if (state.selected.length < 4) state.selected = [...state.selected, v];
         state.msg = "";
       } else if (act === "groups:clear") {
-        cue("tap");
         state.selected = [];
       } else if (act === "groups:shuffle") {
-        cue("pop");
         const solvedSet = new Set(state.solved);
         const remaining = board.tiles.filter((t) => !solvedSet.has(t.group)).map((t) => t.id);
         state.order = seededShuffle(remaining, "shuffle:" + Date.now());
@@ -1886,11 +1876,9 @@ export function createSolo(ctx = {}) {
       if (state.status !== "playing") return true;
       const riddle = riddleForDate(daily.date);
       if (act === "riddle:clue") {
-        cue("pop");
         state.clues = Math.min(3, state.clues + 1);
         state.msg = "";
       } else if (act === "riddle:choices") {
-        cue("tap");
         state.showChoices = true;
       } else if (act === "riddle:guess") {
         const input = typeof document !== "undefined" ? document.querySelector("#solo-riddle-input") : null;
@@ -1929,7 +1917,6 @@ export function createSolo(ctx = {}) {
     if (act.startsWith("quiz:")) {
       const state = daily.quiz;
       if (act === "quiz:timer") {
-        cue("tap");
         state.timerOn = !state.timerOn;
         saveDaily();
         rerender();
@@ -1943,7 +1930,6 @@ export function createSolo(ctx = {}) {
         const q = quizForDate(daily.date)[state.idx];
         cue(picked === q.answer ? "reveal" : "error");
       } else if (act === "quiz:next") {
-        cue("tap");
         if (state.idx >= 9) {
           state.status = "done";
           cue("win");
@@ -1960,7 +1946,6 @@ export function createSolo(ctx = {}) {
       const item = WYR[wyrState.order[wyrState.pos % wyrState.order.length]];
       if (act === "wyr:pick") {
         if (wyrState.picked) return true;
-        cue("pop");
         wyrState.picked = v === "b" ? "b" : "a";
         const local = wyrLocal[item.id] || { a: 0, b: 0 };
         local[wyrState.picked]++;
@@ -2004,7 +1989,6 @@ export function createSolo(ctx = {}) {
         return true;
       }
       if (act === "wyr:next") {
-        cue("tap");
         wyrState.pos++;
         wyrState.roundPos = (wyrState.roundPos || 0) + 1;
         if (Number(tweakVal("wyr")) && wyrState.roundPos >= Number(tweakVal("wyr"))) {
@@ -2041,14 +2025,12 @@ export function createSolo(ctx = {}) {
           cue("error");
         }
       } else if (act === "hl:next") {
-        cue("tap");
         s.current = s.reveal.item;
         s.recent = [...(s.recent || []), s.current.id].slice(-6);
         s.challenger = pickChallenger(s.current, Math.random, s.recent, tweakVal("higher-lower"));
         s.reveal = null;
         s.status = "playing";
       } else if (act === "hl:restart") {
-        cue("tap");
         const first = HIGHER_LOWER_ITEMS[Math.floor(Math.random() * HIGHER_LOWER_ITEMS.length)];
         higherState = { current: first, challenger: pickChallenger(first), score: 0, status: "playing", reveal: null, recent: [first.id] };
       } else return false;
@@ -2060,18 +2042,15 @@ export function createSolo(ctx = {}) {
     if (act.startsWith("block:")) {
       const s = blockState;
       if (act === "block:restart") {
-        cue("tap");
         blockState = {
           grid: emptyBlockGrid(),
           tray: Array.from({ length: Number(tweakVal("block-yard")) || 3 }, () => randomBlockPiece()),
           selected: -1, score: 0, status: "playing", cursor: { r: 0, c: 0 }, msg: "",
         };
       } else if (act === "block:pause") {
-        cue("tap");
         if (s.status === "playing") s.status = "paused";
         else if (s.status === "paused") s.status = "playing";
       } else if (act === "block:piece") {
-        cue("tap");
         s.selected = s.selected === Number(v) ? -1 : Number(v);
         s.msg = "";
       } else if (act === "block:cell") {
@@ -2096,7 +2075,7 @@ export function createSolo(ctx = {}) {
             s.msg = placed.lines
               ? L(`${placed.lines} line${placed.lines > 1 ? "s" : ""} cleared!`, `${fmt(placed.lines)} লাইন মুছে গেছে!`)
               : "";
-            cue(placed.lines ? "reveal" : "pop");
+            if (placed.lines) cue("reveal");
             if (s.tray.every((p) => p.used)) {
               s.tray = Array.from({ length: Number(tweakVal("block-yard")) || 3 }, () => randomBlockPiece());
             }
@@ -2125,13 +2104,10 @@ export function createSolo(ctx = {}) {
         return true;
       }
       if (act === "snake:start") {
-        cue("tap");
         snakeState = { ...s, status: "playing" };
       } else if (act === "snake:pause") {
-        cue("tap");
         snakeState = { ...s, status: s.status === "playing" ? "paused" : s.status === "over" ? "over" : "playing" };
       } else if (act === "snake:restart") {
-        cue("tap");
         snakeState = { ...createSnakeState(), status: "playing" };
       } else return false;
       saveRuns();
@@ -2142,17 +2118,14 @@ export function createSolo(ctx = {}) {
     if (act.startsWith("merge:")) {
       const s = mergeState;
       if (act === "merge:restart") {
-        cue("tap");
         mergeState = {
           grid: spawnMergeTile(spawnMergeTile(emptyMergeGrid())),
           score: 0, status: "playing", won: false, keepGoing: false,
         };
       } else if (act === "merge:pause") {
-        cue("tap");
         if (s.status === "playing") s.status = "paused";
         else if (s.status === "paused") s.status = "playing";
       } else if (act === "merge:continue") {
-        cue("tap");
         s.keepGoing = true;
       } else if (act === "merge:move") {
         if (s.status !== "playing" || (s.won && !s.keepGoing)) return true;
@@ -2162,7 +2135,7 @@ export function createSolo(ctx = {}) {
         s.score += moved.gained;
         bumpBest("merge", s.score);
         if (s.grid.flat().some((v) => v >= Number(tweakVal("merge"))) && !s.won) { s.won = true; cue("win"); }
-        else cue(moved.gained ? "pop" : "tap");
+        else if (moved.gained) cue("correct");
         if (mergeGameOver(s.grid)) { s.status = "over"; cue("error"); }
       } else return false;
       saveRuns();
@@ -2173,7 +2146,6 @@ export function createSolo(ctx = {}) {
     if (act.startsWith("memory:")) {
       const s = memoryState;
       if (act === "memory:restart") {
-        cue("tap");
         memoryState = { cards: createMemoryDeck(Math.random, Number(tweakVal("memory"))), moves: 0, status: "playing", elapsed: 0 };
         memoryStartedAt = 0;
       } else if (act === "memory:flip") {
@@ -2182,7 +2154,7 @@ export function createSolo(ctx = {}) {
         const flipped = flipMemory(s.cards, Number(v));
         if (flipped.result === "ignored") return true;
         s.cards = flipped.cards;
-        cue(flipped.result === "match" || flipped.result === "done" ? "reveal" : "tap");
+        if (flipped.result === "match" || flipped.result === "done") cue("reveal");
         if (flipped.result === "match" || flipped.result === "miss" || flipped.result === "done") {
           s.moves++;
         }
@@ -2214,14 +2186,13 @@ export function createSolo(ctx = {}) {
     }
 
     if (act.startsWith("bots:")) {
-      if (act === "bots:start") { cue("pop"); startBots(); rerender(); return true; }
+      if (act === "bots:start") { startBots(); rerender(); return true; }
       if (!botState) return true;
       const st = botState;
-      if (act === "bots:clues") { cue("tap"); st.phase = "clues"; }
+      if (act === "bots:clues") { st.phase = "clues"; }
       else if (act === "bots:clue") {
         st.yourClue = st.options[Number(v)] || st.options[0];
         st.phase = "vote";
-        cue("pop");
       } else if (act === "bots:vote" || act === "bots:reveal") {
         st.yourVote = act === "bots:vote" ? v : "";
         st.votes = botVotes(st.round, st.yourClue ? st.yourClue.suspicion : 1);
@@ -2270,8 +2241,7 @@ export function createSolo(ctx = {}) {
       st.msg = "";
       if (marks.every((m) => m === "exact")) { st.status = "won"; cue("win"); }
       else if (st.guesses.length >= (Number(tweakVal("daily-word")) || 6)) { st.status = "lost"; cue("error"); }
-      else cue("pop");
-      storeSet("pd_solo_word", wordStore);
+      else      storeSet("pd_solo_word", wordStore);
       rerender();
       return true;
     }
@@ -2290,7 +2260,6 @@ export function createSolo(ctx = {}) {
           customStore.riddles = [...customStore.riddles, { id: "r" + Date.now().toString(36), clue: clue.slice(0, 140), answer: answer.slice(0, 80) }].slice(-50);
           saveCustom();
           customMsg = L("Riddle saved on this phone.", "ধাঁধা এই ফোনে সেভ হয়েছে।");
-          cue("pop");
         }
       } else if (act === "custom:addQuiz") {
         const q = read("solo-custom-q");
@@ -2302,23 +2271,18 @@ export function createSolo(ctx = {}) {
           customStore.quiz = [...customStore.quiz, { id: "q" + Date.now().toString(36), q: q.slice(0, 140), correct: correct.slice(0, 80), wrongs: wrongs.map((x) => x.slice(0, 80)) }].slice(-50);
           saveCustom();
           customMsg = L("Question saved on this phone.", "প্রশ্ন এই ফোনে সেভ হয়েছে।");
-          cue("pop");
         }
       } else if (act === "custom:delRiddle") {
         customStore.riddles = customStore.riddles.filter((r) => r.id !== v);
-        saveCustom(); cue("tap");
-      } else if (act === "custom:delQuiz") {
+        saveCustom();      } else if (act === "custom:delQuiz") {
         customStore.quiz = customStore.quiz.filter((q) => q.id !== v);
-        saveCustom(); cue("tap");
-      } else if (act === "custom:playRiddle") {
+        saveCustom();      } else if (act === "custom:playRiddle") {
         customPlay = { kind: "riddle", id: v, msg: "", done: false };
-        cue("tap");
       } else if (act === "custom:playQuiz") {
         const item = customStore.quiz.find((q) => q.id === v);
         if (!item) return true;
         customPlay = { kind: "quiz", id: v, msg: "", done: false,
           options: seededShuffle([item.correct, ...item.wrongs], "custom:" + Date.now()) };
-        cue("tap");
       } else if (act === "custom:guess") {
         const item = customStore.riddles.find((r) => r.id === (customPlay && customPlay.id));
         const input = typeof document !== "undefined" ? document.querySelector("#solo-custom-input") : null;
@@ -2343,7 +2307,6 @@ export function createSolo(ctx = {}) {
         cue(picked === item.correct ? "win" : "error");
       } else if (act === "custom:back") {
         customPlay = null;
-        cue("tap");
       } else return false;
       rerender();
       return true;
@@ -2527,7 +2490,7 @@ export function createSolo(ctx = {}) {
             prevSnake = snakeState.snake;
             const before = snakeState.score;
             snakeState = { ...stepSnake(snakeState), status: "playing" };
-            if (snakeState.score > before) { cue("pop"); bumpBest("snake", snakeState.score); }
+            if (snakeState.score > before) { bumpBest("snake", snakeState.score); }
             if (snakeState.over) {
               snakeState = { ...snakeState, status: "over" };
               bumpBest("snake", snakeState.score);

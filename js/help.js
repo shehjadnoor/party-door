@@ -1143,8 +1143,8 @@ for (const [id, extra] of Object.entries(EXTRA)) {
 // comeback note on every party game, announced not hidden
 for (const h of Object.values(HELP)) {
   const note = {
-    en: " Final-round comeback (on by default, host can turn it off): in 3+ player games, whoever is alone in last place before the final round gets double points in that round. It is announced to everyone before the round starts — never hidden.",
-    bn: " শেষ রাউন্ডের কামব্যাক (ডিফল্টে চালু, হোস্ট বন্ধ করতে পারে): ৩+ জনের গেমে শেষ রাউন্ডের আগে যে একা সবার পেছনে থাকবে, সে ওই রাউন্ডে ডাবল পয়েন্ট পাবে। রাউন্ড শুরুর আগেই সবার সামনে ঘোষণা দেওয়া হয় — কখনো লুকানো না।",
+    en: " Comeback: last place gets double points in the final round (host can turn it off).",
+    bn: " কামব্যাক: শেষ রাউন্ডে সবার পেছনের জন ডাবল পয়েন্ট পাবে (হোস্ট বন্ধ করতে পারে)।",
   };
   if (h.extra) { h.extra = { en: h.extra.en + note.en, bn: h.extra.bn + note.bn }; }
   else h.extra = { en: note.en.trim(), bn: note.bn.trim() };

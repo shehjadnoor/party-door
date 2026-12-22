@@ -1,10 +1,10 @@
 // partydoor ui. one phone runs locally, separate phones sync via transport.
-import { CONTENT } from "./content.js?v=14";
+import { CONTENT } from "./content.js?v=15";
 import {
   AVATARS, COMING_SOON, CUSTOM_GAMES, GAMES, POSTER_AVATARS, REACTIONS, applyAction, computeAwards, deckInfo,
   gameById, minPlayers, newPlayer, newSession,
-} from "./games.js?v=14";
-import { STRINGS, pickText, t } from "./i18n.js?v=14";
+} from "./games.js?v=15";
+import { STRINGS, pickText, t } from "./i18n.js?v=15";
 import {
   PHOTO_AVATAR_MAX, QUICK_PHRASES, buildShareText, checkActionSender, cleanAvatar, cleanName,
   cleanPack, cleanPairDoc, cleanPairText, cleanReveal, compatibility, dayKey, escapeHtml,
@@ -12,10 +12,10 @@ import {
   normalize, num, pairCommitment, pairQuestionIndex, pairStreakNext, parseCustomWords,
   parseSavedSession, pendingPlayers, pickSplit, posterAvatar, roomExpired,
   sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName, verifyReveal,
-} from "./logic.js?v=14";
-import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=14";
-import { createSolo } from "./solo.js?v=14";
-import { helpFor } from "./help.js?v=14";
+} from "./logic.js?v=15";
+import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=15";
+import { createSolo } from "./solo.js?v=15";
+import { helpFor } from "./help.js?v=15";
 
 const $ = (sel) => document.querySelector(sel);
 const transport = makeTransport();
@@ -190,7 +190,6 @@ function tone(freq, { dur = 0.22, gain = 0.55, type = "sine", delay = 0, glideTo
 }
 
 const CUES = {
-  tap() { tone(740, { dur: 0.14, gain: 0.4, glideTo: 880 }); },
   join() { tone(784, { dur: 0.26, gain: 0.55 }); tone(1046.5, { dur: 0.32, gain: 0.5, delay: 0.09 }); },
   turn() { tone(659.25, { dur: 0.24, gain: 0.55, type: "triangle" }); tone(987.77, { dur: 0.34, gain: 0.55, delay: 0.11 }); },
   correct() { tone(784, { dur: 0.2, gain: 0.6 }); tone(1174.7, { dur: 0.34, gain: 0.6, delay: 0.08 }); },
@@ -211,7 +210,6 @@ const CUES = {
   count() { tone(880, { dur: 0.16, gain: 0.55, type: "triangle" }); },
   land() { tone(587.33, { dur: 0.2, gain: 0.55, type: "triangle" }); tone(880, { dur: 0.32, gain: 0.55, delay: 0.09 }); },
   error() { tone(440, { dur: 0.28, gain: 0.45, type: "triangle", glideTo: 349.23 }); },
-  pop() { tone(1046.5, { dur: 0.13, gain: 0.45, glideTo: 784 }); },
   test() {
     tone(784, { dur: 0.24, gain: 0.65 });
     tone(1046.5, { dur: 0.3, gain: 0.65, delay: 0.12 });
@@ -222,8 +220,6 @@ function cue(name) {
   if (!ui.sound) return;
   try { CUES[name] && CUES[name](); } catch {}
 }
-// old call sites keep working, mapped to the tap cue
-function blip() { cue("tap"); }
 
 // the sound toggle gates vibration too, one switch for both
 function buzz(pattern = 40) {
@@ -519,7 +515,6 @@ function header() {
     <div class="spacer"></div>
     ${ui.installPrompt ? `<button class="pill solid" data-act="install">${esc(L("install"))}</button>` : ""}
     <button class="pill" data-act="sound" aria-label="${esc(L("sound"))}">${ui.sound ? MARK.soundOn : MARK.soundOff}</button>
-    <button class="pill" data-act="soundTest">${esc(L("soundTest"))}</button>
     <button class="pill" data-act="lang">${ui.lang === "bn" ? "EN" : "বাংলা"}</button>
   </header>`;
 }
@@ -571,6 +566,10 @@ function helpModal() {
       <h4>${esc(L("helpScoring"))}</h4><p>${pick(h.scoring)}</p>
       <h4>${esc(L("helpExample"))}</h4><p>${pick(h.example)}</p>
       ${h.extra ? `<p class="chat-note">${pick(h.extra)}</p>` : ""}
+      <div class="sound-check">
+        <button class="btn paper" data-act="soundTest">${esc(L("soundTest"))}</button>
+        <p>${esc(L("soundTestNote"))}</p>
+      </div>
       <button class="btn block" data-act="helpClose">${esc(L("helpClose"))}</button>
     </div>
   </div>`;
@@ -725,14 +724,13 @@ function renderHome() {
       <span class="tag coral">${esc(L("soloStreak", { n: ui.lang === "bn" ? solo.dailyStatus().streak.toLocaleString("bn-BD") : solo.dailyStatus().streak }))}</span>
       ${solo.dailyStatus().badge ? `<span class="tag">★ ${esc(ui.lang === "bn" ? solo.dailyStatus().badge.toLocaleString("bn-BD") : solo.dailyStatus().badge)} ${esc(L("soloBadge"))}</span>` : ""}</div>
     </button>
-    ${pairCard()}
-    ${packHomeCard()}
     <h2 class="section">${esc(L("whoPlaying"))}</h2>
     <div class="seg-home" role="tablist">
       <button class="${path === "friends" ? "sel" : ""}" data-act="homePath" data-v="friends">${esc(L("friends"))}</button>
       <button class="${path === "partner" ? "sel" : ""}" data-act="homePath" data-v="partner">${esc(L("partner"))}</button>
     </div>
     <p class="path-sub">${esc(L(path === "partner" ? "partnerSub" : "friendsSub"))}</p>
+    ${path === "partner" ? pairCard() : ""}
     <h2 class="section">${esc(L("howPlaying"))}</h2>
     <div class="grid two">
       <button class="card" data-act="homeDevice" data-v="one">
@@ -1327,6 +1325,7 @@ function renderConfig() {
   }
   if (promptGames.includes(s.gameId)) {
     tweak += `<div class="field pack-box"><label>${esc(L("packTitle"))} ${helpBtn("pack")}</label>
+      <p class="muted">${esc(L("packSub"))}</p>
       <p class="muted">${esc(L("packShareHint"))}</p>
       ${ui.form.packNote ? `<p class="tag solid">${esc(ui.form.packNote)}</p>` : ""}
       <div class="btnrow" style="margin-top:8px">
@@ -2971,7 +2970,6 @@ async function shareResults() {
     try {
       await navigator.clipboard.writeText(text);
       toast(L("shareCopied"));
-      cue("pop");
     } catch {
       toast(text.split("\n")[0]);
     }
@@ -3543,18 +3541,6 @@ async function loadPack(code, fromConfig) {
   render();
 }
 
-function packHomeCard() {
-  return `<div class="card pack-card">
-    <div class="pair-card-head"><h3>${esc(L("packTitle"))}</h3>${helpBtn("pack")}</div>
-    <p>${esc(L("packSub"))}</p>
-    <div class="pack-load-row">
-      <input class="input code-input" id="packCodeHome" inputmode="numeric" maxlength="7"
-        value="${esc(ui.form.packCodeHome || "")}" placeholder="123 456" autocomplete="off"
-        aria-label="${esc(L("packCodeLabel"))}">
-      <button class="btn marigold" data-act="packLoadHome">${esc(L("packLoad"))}</button>
-    </div>
-  </div>`;
-}
 
 
 const ACTIONS = {
@@ -3566,7 +3552,7 @@ const ACTIONS = {
   sound() {
     ui.sound = !ui.sound;
     localStorage.setItem("pd_sound", ui.sound ? "on" : "off");
-    if (ui.sound) { unlockAudio(); cue("test"); buzz(40); }
+    if (ui.sound) unlockAudio();
     render();
   },
   soundTest() {
@@ -3623,18 +3609,15 @@ const ACTIONS = {
     if (!ui.pair) return;
     try {
       await navigator.clipboard.writeText(ui.pair.code);
-      toast(L("codeCopied")); cue("pop");
-    } catch { toast(formatCode(ui.pair.code)); }
+      toast(L("codeCopied"));    } catch { toast(formatCode(ui.pair.code)); }
   },
   packShare() { sharePack(); },
-  packLoadHome() { loadPack($("#packCodeHome")?.value || ui.form.packCodeHome, false); },
   packLoadConfig() { loadPack($("#packCodeConfig")?.value || ui.form.packCodeConfig, true); },
   async packCopy() {
     if (!ui.packCode) return;
     try {
       await navigator.clipboard.writeText(ui.packCode);
-      toast(L("codeCopied")); cue("pop");
-    } catch { toast(formatCode(ui.packCode)); }
+      toast(L("codeCopied"));    } catch { toast(formatCode(ui.packCode)); }
   },
   goSolo() { ui.screen = "solo"; ui.soloId = ""; render(); },
   dismissDailyFunnel() {
@@ -3722,7 +3705,6 @@ const ACTIONS = {
     try {
       await navigator.clipboard.writeText(code);
       toast(L("codeCopied"));
-      cue("pop");
     } catch {
       // clipboard blocked (old ios): show the code plainly
       toast(formatCode(code));
@@ -3795,7 +3777,6 @@ const ACTIONS = {
       ui.helpPaused = true;
       myAction("pause", true);
     }
-    cue("tap");
     render();
   },
   helpClose() {
@@ -3804,11 +3785,10 @@ const ACTIONS = {
     ui.helpPaused = false;
     render();
   },
-  passReady() { ui.passKey = ui.pendingPassKey; cue("tap"); saveSeat(); render(); },
+  passReady() { ui.passKey = ui.pendingPassKey; saveSeat(); render(); },
   react(el) {
     const pid = ui.session && ui.session.device === "one" ? actorId(ui.session) : ui.myId;
     act({ type: "react", playerId: pid, value: el.dataset.v });
-    cue("pop");
   },
   chatOpen() {
     ui.chatOpen = true;

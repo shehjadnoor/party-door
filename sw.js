@@ -1,12 +1,12 @@
 // cache the app shell so one-phone mode works offline
-const CACHE = "partydoor-v14";
+const CACHE = "partydoor-v15";
 const FONT_CACHE = "partydoor-fonts-v1";
 const FILES = [
-  ".", "index.html", "css/styles.css?v=14", "js/app.js?v=14",
-  "js/content.js?v=14", "js/games.js?v=14", "js/i18n.js?v=14",
-  "js/logic.js?v=14", "js/transport.js?v=14",
-  "js/firebase-config.js?v=14", "js/solo.js?v=14",
-  "js/solo-content.js?v=14", "js/help.js?v=14", "css/solo.css?v=14", "assets/logo.svg",
+  ".", "index.html", "css/styles.css?v=15", "js/app.js?v=15",
+  "js/content.js?v=15", "js/games.js?v=15", "js/i18n.js?v=15",
+  "js/logic.js?v=15", "js/transport.js?v=15",
+  "js/firebase-config.js?v=15", "js/solo.js?v=15",
+  "js/solo-content.js?v=15", "js/help.js?v=15", "css/solo.css?v=15", "assets/logo.svg",
   "assets/icon-192.png", "assets/icon-512.png", "manifest.webmanifest",
 ];
 self.addEventListener("install", (event) => {

@@ -1039,3 +1039,16 @@ button, a { -webkit-tap-highlight-color: transparent; }
 }
 .pair-demo-note small { font-weight: 700; }
 .pair-reveal-card .tag { display: inline-block; margin-top: 6px; }
+
+/* v15: note text stays dark on marigold, even in modals */
+.modal .chat-note, .help-modal .chat-note { color: var(--ink); }
+.sound-check { margin: 18px 0 14px; padding-top: 14px; border-top: 2px dashed var(--line); }
+.sound-check .btn { min-height: 48px; }
+.sound-check p { margin-top: 8px; font-size: 14px; }
+
+/* v15 home alignment: cards center as blocks, header never clips */
+button.card { display: block; }
+@media (max-width: 520px) {
+  .topbar:has(.pill.solid) .brand > div { display: none; }
+  .topbar .pill { flex: 0 0 auto; white-space: nowrap; }
+}

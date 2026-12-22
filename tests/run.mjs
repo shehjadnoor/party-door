@@ -710,7 +710,7 @@ check("unique name with number fits cap",
   check("dvh viewport", css.includes("100dvh"));
   check("overscroll guarded in room", css.includes("html.in-room, body.in-room { overscroll-behavior-y: none; }"));
   check("tap targets 48", css.includes(".pill { min-height: 48px"));
-  check("assets v14 in index", index.includes("?v=14"));
+  check("assets v15 in index", index.includes("?v=15"));
 }
 
 // v10: flicker guard, pull-refresh scope, update banner, restore toast
@@ -725,7 +725,7 @@ check("unique name with number fits cap",
   check("pull refresh free outside room", !/^html \{[^}]*overscroll/m.test(css) && app.includes('classList.toggle("in-room", !!ui.session)'));
   check("update banner tap only", app.includes("updateNow") && app.includes("SKIP_WAITING") && sw.includes("SKIP_WAITING"));
   check("sw waits for tap", !sw.includes(".then(() => self.skipWaiting())"));
-  check("sw cache purge old", sw.includes("partydoor-v14") && sw.includes("caches.delete"));
+  check("sw cache purge old", sw.includes("partydoor-v15") && sw.includes("caches.delete"));
   check("update check periodic", app.includes("reg.update()") && app.includes("30 * 60 * 1000"));
   check("no forced reload on update", app.includes("if (updateTapped) location.reload()"));
   check("restore toast wording en", STRINGS.en.rejoin === "You're back — still in the room");
@@ -734,8 +734,8 @@ check("unique name with number fits cap",
   check("no beforeunload popup", !app.includes("beforeunload"));
   const modules = ["app", "games", "transport"].map((n) =>
     fs.readFileSync(new URL("../js/" + n + ".js", import.meta.url), "utf8")).join("\n");
-  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=14"'));
-  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=14") && sw.includes("js/transport.js?v=14"));
+  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=15"'));
+  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=15") && sw.includes("js/transport.js?v=15"));
 }
 
 
@@ -750,9 +750,9 @@ check("unique name with number fits cap",
   const index = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const sw = fs.readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 
-  check("assets v14", index.includes("?v=14") && !index.includes("?v=10"));
-  check("sw cache v14", sw.includes("partydoor-v14") && sw.includes("js/app.js?v=14"));
-  check("module imports v14", app.includes('from "./i18n.js?v=14"') && !app.includes("?v=10"));
+  check("assets v15", index.includes("?v=15") && !index.includes("?v=10"));
+  check("sw cache v15", sw.includes("partydoor-v15") && sw.includes("js/app.js?v=15"));
+  check("module imports v15", app.includes('from "./i18n.js?v=15"') && !app.includes("?v=10"));
 
   // avatars
   check("poster avatars 24+", POSTER_AVATARS.length >= 24);
@@ -1064,7 +1064,7 @@ check("unique name with number fits cap",
   const rd = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8");
   const app = rd("js/app.js"), styles = rd("css/styles.css"), soloCss = rd("css/solo.css");
   const solo = rd("js/solo.js"), index = rd("index.html");
-  check("assets v14", index.includes("?v=14"));
+  check("assets v15", index.includes("?v=15"));
   check("chat fab lifts above footer", app.includes("positionChatFab") && app.includes("obstacles"));
   check("chat fab hidden while open", app.includes("fab-hidden"));
   check("chat swipe down closes", app.includes("bindChatSwipe"));
@@ -1454,7 +1454,7 @@ function makeCfg(gameId, path, count, cfg = {}) {
   check("comeback ui wired", app.includes("comebackBanner")
     && app.includes('seg("comeback"'));
   check("pair help exists", !!helpFor("pair") && !!helpFor("pack"));
-  check("comeback in help", helpFor("faking").extra.en.includes("comeback"));
+  check("comeback in help", helpFor("faking").extra.en.includes("Comeback"));
   const setup = readFileSync(new URL("../SETUP_FIREBASE.md", import.meta.url), "utf8");
   check("rules cover wyr pairs packs",
     setup.includes("match /wyr/{itemId}")
@@ -1464,6 +1464,27 @@ function makeCfg(gameId, path, count, cfg = {}) {
   check("rules pair slots locked",
     setup.includes("resource.data.aDone == false")
     && setup.includes("resource.data.bDone == true"));
+}
+
+{
+  // v15: sound check in help, home placement, cue cleanup
+  const app = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  const solo = readFileSync(new URL("../js/solo.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../css/styles.css", import.meta.url), "utf8");
+  const header = app.slice(app.indexOf("function header()"), app.indexOf("function footer()"));
+  check("no sound test in header", !header.includes("soundTest"));
+  check("sound check in help modal", app.includes('class="sound-check"')
+    && app.indexOf('class="sound-check"') > app.indexOf("function helpModal()"));
+  check("no tap/pop cues anywhere", !app.includes('cue("tap")') && !app.includes('cue("pop")')
+    && !solo.includes('cue("tap")') && !solo.includes('cue("pop")'));
+  check("help open is silent", !app.slice(app.indexOf("helpOpen(el)"), app.indexOf("helpClose()")).includes("cue("));
+  check("pair card partner-only on home", app.includes('path === "partner" ? pairCard() : ""'));
+  check("no pack card on home", !app.includes("packHomeCard") && !app.includes("packLoadHome"));
+  check("pack load lives in setup", app.includes('data-act="packLoadConfig"'));
+  check("comeback hint one line", STRINGS.en.comebackHint === "Last place gets double points in the final round."
+    && STRINGS.bn.comebackHint.length < 60);
+  check("chat note dark on marigold in modal", css.includes(".modal .chat-note")
+    && css.includes("color: var(--ink)"));
 }
 
 console.log("\n" + pass + " passed, " + fail + " failed");

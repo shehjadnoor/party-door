@@ -1,10 +1,10 @@
 // game list + round engine. host (or the one phone) runs this.
-import { CONTENT } from "./content.js?v=14";
+import { CONTENT } from "./content.js?v=15";
 import {
   CHAT_MAX_MSGS, CHAT_RATE_MS, LEGACY_AVATARS, POSTER_AVATARS, QUICK_PHRASES, REACTIONS,
   addScore, cleanAvatar, cleanChatText, comebackTarget, guessMatches, isAvatarValue, normalize, num,
   parseCustomWords, pick, shuffle, sortedPlayers, survivingClues, topVoted, uniqueName,
-} from "./logic.js?v=14";
+} from "./logic.js?v=15";
 
 export const AVATARS = LEGACY_AVATARS;
 export { POSTER_AVATARS, REACTIONS };
