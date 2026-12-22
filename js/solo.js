@@ -5,8 +5,8 @@ import {
   GROUP_CATEGORIES, RIDDLES, QUIZ, WYR,
   HIGHER_LOWER_ITEMS, HIGHER_LOWER_PAIRS, MEMORY_SYMBOLS,
   BOT_PLAYERS, BOT_WORDS, DAILY_WORDS,
-} from "./solo-content.js?v=17";
-import { helpFor } from "./help.js?v=17";
+} from "./solo-content.js?v=20";
+import { helpFor } from "./help.js?v=20";
 
 export const SOLO_GAMES = [
   { id: "daily-groups", kind: "daily", mins: 4, tone: "marigold", mark: "16",
@@ -776,6 +776,7 @@ export function createSolo(ctx = {}) {
   let timers = [];
   let keyHandler = null;
   let quizDeadline = 0;
+  let quizDeadlineKey = "";
   let memoryStartedAt = 0;
 
   // daily record, one per dhaka date
@@ -807,7 +808,7 @@ export function createSolo(ctx = {}) {
     "daily-riddle": { key: "startClues", label: ["Clues at start", "শুরুতে ক্লু"], def: 1,
       options: [[1, "1", "১"], [2, "2", "২"]] },
     "daily-quiz": { key: "timerSecs", label: ["Timer per question", "প্রতি প্রশ্নে সময়"], def: 15,
-      options: [[0, "Off", "বন্ধ"], [10, "10s", "১০ সে"], [15, "15s", "১৫ সে"], [30, "30s", "৩০ সে"]] },
+      options: [[0, "Off", "বন্ধ"], [10, "10s", "১০ সেকেন্ড"], [15, "15s", "১৫ সেকেন্ড"], [30, "30s", "৩০ সেকেন্ড"]] },
     "wyr": { key: "roundLen", label: ["Round length", "রাউন্ড কত লম্বা"], def: 10,
       options: [[5, "5 picks", "৫টা"], [10, "10 picks", "১০টা"], [0, "Endless", "শেষ নাই"]] },
     "higher-lower": { key: "scope", label: ["Numbers from", "সংখ্যা কোথাকার"], def: "all",
@@ -973,6 +974,7 @@ export function createSolo(ctx = {}) {
     else { currentId = id; rerender(); }
   }
   function backToShelf() {
+    unmount();
     if (externalNav) ctx.openSolo(null);
     else { currentId = null; rerender(); }
   }
@@ -1047,8 +1049,15 @@ export function createSolo(ctx = {}) {
     return url && !raw.includes(url) ? raw + "\n" + url : raw;
   }
   // poster png card, same look as the party result card
-  function makeSoloCard(kind) {
+  async function makeSoloCard(kind) {
     if (typeof document === "undefined") return null;
+    try {
+      await Promise.all([
+        document.fonts.load("190px Anton"),
+        document.fonts.load("700 46px 'Hind Siliguri'"),
+        document.fonts.load("800 52px 'Hind Siliguri'"),
+      ]);
+    } catch {}
     const canvas = document.createElement("canvas");
     canvas.width = 1080; canvas.height = 1350;
     const c = canvas.getContext("2d");
@@ -1065,21 +1074,54 @@ export function createSolo(ctx = {}) {
     c.fillStyle = "#ffc531"; c.fillText("DOOR", 64, 428);
     const doorW = c.measureText("DOOR").width;
     c.fillStyle = "#ff5a4e"; c.fillText(".", 64 + doorW, 428);
-    const lines = wrapCardLines(shareTextRaw(kind), 30).slice(0, 9);
-    let y = 580;
-    lines.forEach((line, i) => {
-      c.font = (i === 0 ? "800 52px" : "700 46px") + " 'Hind Siliguri', system-ui, sans-serif";
-      c.fillStyle = i === 0 ? "#ffc531" : "#fff7e8";
-      c.fillText(line, 68, y);
-      y += 74;
+    // wrap by measured pixels, not character count, so the
+    // bn head stays on one line and grid rows never rewrap.
+    // then shrink the step so every line fits, no dropped rows
+    const maxW = 944;
+    const lines = [];
+    shareTextRaw(kind).split("\n").forEach((raw, rawIdx) => {
+      const head = rawIdx === 0;
+      c.font = (head ? "800 52px" : "700 46px") + " 'Hind Siliguri', system-ui, sans-serif";
+      let line = "";
+      const push = () => { if (line) lines.push({ text: line, head }); line = ""; };
+      for (const word of raw.split(" ")) {
+        if (!word) continue;
+        if (c.measureText(word).width > maxW) {
+          push();
+          let chunk = "";
+          for (const g of graphemes(word)) {
+            if (chunk && c.measureText(chunk + g).width > maxW) {
+              lines.push({ text: chunk, head });
+              chunk = g;
+            } else chunk += g;
+          }
+          line = chunk;
+        } else if (!line || c.measureText(line + " " + word).width <= maxW) {
+          line = line ? line + " " + word : word;
+        } else {
+          push();
+          line = word;
+        }
+      }
+      push();
     });
+    const step = Math.min(74, Math.floor(630 / Math.max(1, lines.length)));
+    const scale = step / 74;
+    let y = 580;
+    for (const line of lines) {
+      const px = Math.max(20, Math.floor((line.head ? 52 : 46) * scale));
+      c.font = (line.head ? "800 " : "700 ") + px + "px 'Hind Siliguri', system-ui, sans-serif";
+      c.fillStyle = line.head ? "#ffc531" : "#fff7e8";
+      c.fillText(line.text, 68, y);
+      y += step;
+    }
     c.font = "700 40px 'Hind Siliguri', system-ui, sans-serif";
     c.fillStyle = "#c9d2ff";
     c.fillText(siteUrl().replace(/^https?:\/\//, ""), 68, 1278);
     return canvas;
   }
   async function shareCardFile(kind) {
-    const canvas = makeSoloCard(kind);
+    const canvas = await makeSoloCard(kind);
     if (!canvas || !canvas.toBlob) return false;
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!blob) return false;
@@ -1090,8 +1132,8 @@ export function createSolo(ctx = {}) {
     }
     return false;
   }
-  function downloadCard(kind) {
-    const canvas = makeSoloCard(kind);
+  async function downloadCard(kind) {
+    const canvas = await makeSoloCard(kind);
     if (!canvas) { toast(L("Card not available here", "এখানে কার্ড হবে না")); return; }
     const a = document.createElement("a");
     a.download = "partydoor-solo.png";
@@ -1234,7 +1276,7 @@ export function createSolo(ctx = {}) {
           ${tiles.map((tile) => `<button type="button" class="solo-word ${state.selected.includes(tile.id) ? "solo-word-sel" : ""}"
             data-act="solo:groups:toggle" data-v="${esc(tile.id)}" aria-pressed="${state.selected.includes(tile.id)}">${text(tile.word)}</button>`).join("")}
         </div>
-        <div class="solo-btnrow">
+        <div class="solo-btnrow solo-groups-actions">
           <button type="button" class="solo-btn solo-btn-ghost" data-act="solo:groups:shuffle">${esc(L("Shuffle", "এলোমেলো করো"))}</button>
           <button type="button" class="solo-btn solo-btn-ghost" data-act="solo:groups:clear" ${state.selected.length ? "" : "disabled"}>${esc(L("Clear", "মুছে দাও"))}</button>
           <button type="button" class="solo-btn solo-btn-coral" data-act="solo:groups:submit" ${state.selected.length === 4 ? "" : "disabled"}>${esc(L("Submit", "জমা দাও"))} (${fmt(state.selected.length)}/${fmt(4)})</button>
@@ -1549,13 +1591,13 @@ export function createSolo(ctx = {}) {
     return `<section class="solo-root">${header(gameById("memory"))}
       <div class="solo-meta-row">
         <span>${esc(L("Moves", "চাল"))} <strong>${fmt(s.moves)}</strong></span>
-        <span>${esc(L("Time", "সময়"))} <strong data-solo-memory-time>${fmt(s.elapsed)}${esc(L("s", " সে"))}</strong></span>
+        <span>${esc(L("Time", "সময়"))} <strong data-solo-memory-time>${fmt(s.elapsed)}${esc(L("s", " সেকেন্ড"))}</strong></span>
         ${best.memoryMoves ? `<span class="solo-best">${esc(L("Best", "সেরা"))} ${fmt(best.memoryMoves)} ${esc(L("moves", "চাল"))}</span>` : ""}
       </div>
       <div class="solo-memory-board">${cards}</div>
       ${s.status === "done" ? `<div class="solo-result solo-reveal">
         <p class="solo-result-big">${esc(L("All pairs found!", "সব জোড়া পেয়ে গেছো!"))}</p>
-        <p>${fmt(s.moves)} ${esc(L("moves", "চাল"))} · ${fmt(s.elapsed)}${esc(L("s", " সে"))}</p>
+        <p>${fmt(s.moves)} ${esc(L("moves", "চাল"))} · ${fmt(s.elapsed)}${esc(L("s", " সেকেন্ড"))}</p>
         ${resultActions("memory")}
       </div>` : ""}
       <div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-ghost" data-act="solo:memory:restart">${esc(L("New game", "নতুন খেলা"))}</button></div>
@@ -1688,10 +1730,16 @@ export function createSolo(ctx = {}) {
         ${resultActions("word")}
       </div>`;
     }
-    return `<section class="solo-root">${header(game)}
-      <div class="solo-wordboard">${rows.join("")}</div>
-      ${usedChips ? `<div class="solo-usedchips">${usedChips}</div>` : ""}
-      ${body}</section>`;
+    // input first: under the board it hid behind the
+    // sticky guess button at load on phones
+    return st.status === "playing"
+      ? `<section class="solo-root">${header(game)}${body}
+        <div class="solo-wordboard">${rows.join("")}</div>
+        ${usedChips ? `<div class="solo-usedchips">${usedChips}</div>` : ""}</section>`
+      : `<section class="solo-root">${header(game)}
+        <div class="solo-wordboard">${rows.join("")}</div>
+        ${usedChips ? `<div class="solo-usedchips">${usedChips}</div>` : ""}
+        ${body}</section>`;
   }
 
   function renderCustom() {
@@ -2241,7 +2289,7 @@ export function createSolo(ctx = {}) {
       st.msg = "";
       if (marks.every((m) => m === "exact")) { st.status = "won"; cue("win"); }
       else if (st.guesses.length >= (Number(tweakVal("daily-word")) || 6)) { st.status = "lost"; cue("error"); }
-      else      storeSet("pd_solo_word", wordStore);
+      storeSet("pd_solo_word", wordStore);
       rerender();
       return true;
     }
@@ -2317,7 +2365,9 @@ export function createSolo(ctx = {}) {
 
   // mount and cleanup
   let rafId = 0;
+  let mountToken = 0;
   function unmount() {
+    mountToken++;
     if (rafId && typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(rafId);
     rafId = 0;
     for (const timer of timers) {
@@ -2482,8 +2532,9 @@ export function createSolo(ctx = {}) {
         const stepMs = () => snakeSpeedMs(snakeState) * ({ calm: 1.5, normal: 1, fast: 0.65 }[tweakVal("snake")] || 1);
         let lastStep = performance.now();
         prevSnake = snakeState.snake;
+        const token = mountToken;
         const frame = (now) => {
-          if (currentId !== "snake" || snakeState.status !== "playing") return;
+          if (token !== mountToken || currentId !== "snake" || snakeState.status !== "playing") return;
           let guard = 0;
           while (now - lastStep >= stepMs() && guard++ < 4) {
             lastStep += stepMs();
@@ -2513,19 +2564,28 @@ export function createSolo(ctx = {}) {
     }
     if (currentId === "daily-quiz") {
       const state = daily.quiz;
-      if (Number(tweakVal("daily-quiz")) && state.status === "playing" && state.answers.length <= state.idx) {
-        quizDeadline = Date.now() + Number(tweakVal("daily-quiz")) * 1000;
-        every(200, () => {
+      const secs = Number(tweakVal("daily-quiz"));
+      if (secs && state.status === "playing" && state.answers.length <= state.idx) {
+        // remounts (toast, poll) must not restart the clock:
+        // only a new question or a new timer setting does
+        const key = daily.date + ":" + state.idx + ":" + secs;
+        if (key !== quizDeadlineKey) {
+          quizDeadlineKey = key;
+          quizDeadline = Date.now() + secs * 1000;
+        }
+        const tick = () => {
           const left = Math.max(0, Math.ceil((quizDeadline - Date.now()) / 1000));
           const el = document.querySelector("[data-solo-qtime]");
           if (el) el.textContent = fmt(left);
-          if (left <= 0) {
+          if (left <= 0 && daily.quiz.answers.length <= daily.quiz.idx) {
             daily.quiz.answers = [...daily.quiz.answers, -1];
             cue("error");
             saveDaily();
             rerender();
           }
-        });
+        };
+        tick();
+        if (daily.quiz.answers.length <= daily.quiz.idx) every(200, tick);
       }
     }
     if (currentId === "memory") {
@@ -2544,7 +2604,7 @@ export function createSolo(ctx = {}) {
       every(500, () => {
         memoryState.elapsed = Math.round((Date.now() - memoryStartedAt) / 1000);
         const el = document.querySelector("[data-solo-memory-time]");
-        if (el) el.textContent = fmt(memoryState.elapsed) + L("s", " সে");
+        if (el) el.textContent = fmt(memoryState.elapsed) + L("s", " সেকেন্ড");
       });
     }
   }

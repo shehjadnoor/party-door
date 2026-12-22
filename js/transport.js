@@ -1,6 +1,6 @@
 // room sync. demo = tabs on one device. firebase = real separate phones.
-import { FIREBASE_CONFIG } from "./firebase-config.js?v=17";
-import { REACTIONS, cleanAvatar, cleanChatList, freshPresenceCount, num, sanitizeSessionNumbers } from "./logic.js?v=17";
+import { FIREBASE_CONFIG } from "./firebase-config.js?v=20";
+import { REACTIONS, cleanAvatar, cleanChatList, freshPresenceCount, num, sanitizeSessionNumbers } from "./logic.js?v=20";
 
 export const IS_LIVE = !!FIREBASE_CONFIG;
 
@@ -36,7 +36,10 @@ export function publicSession(session) {
   delete d.fakerId;
   delete d.fakerIds;
   delete d.mrWhiteId;
-  delete d.guesserId;
+  // just one's guesser is public: everyone writes clues for
+  // them, and their phone needs the id to show the guess box.
+  // faking's last-guess id stays secret like the faker's
+  if (copy.gameId !== "justone") delete d.guesserId;
   delete d.truth;
   delete d.itemB;
   delete d.bets;
@@ -68,9 +71,18 @@ export function publicSession(session) {
     d.crownVotes = Object.fromEntries(Object.keys(d.crownVotes).map((id) => [id, true]));
   }
   // vote options stay anonymous: text only, no author, no real
-  // flag, and a host-hidden caption never travels at all
-  if (d.options) d.options = d.options.map((o) => o.hidden
-    ? { text: "", hidden: true } : { text: o.text });
+  // flag, and a host-hidden caption never travels at all.
+  // every text is normalised to {en, bn}: the real lie answer
+  // arrives bilingual while fakes are plain strings, and that
+  // shape difference alone would identify it in public state
+  if (d.options) d.options = d.options.map((o) => {
+    if (o && o.hidden) return { text: { en: "", bn: "" }, hidden: true };
+    const t = o && o.text;
+    const text = t && typeof t === "object"
+      ? { en: String(t.en ?? ""), bn: String(t.bn ?? t.en ?? "") }
+      : { en: String(t ?? ""), bn: String(t ?? "") };
+    return { text };
+  });
   return copy;
 }
 
@@ -100,8 +112,8 @@ export async function adoptHandover(transport, code, session, uid) {
   // with the full copy, rewrite every private doc as the new
   // host. without it, leave the dealt secrets where they are
   transport.lastSecrets = full ? "" : JSON.stringify((adopted.data && adopted.data.secrets) || {});
-  await transport.publish(adopted);
-  return { ok: true, session: adopted };
+  const second = await transport.publish(adopted);
+  return { ok: !second || second.ok !== false, session: adopted };
 }
 
 export class DemoTransport {
@@ -109,6 +121,26 @@ export class DemoTransport {
     this.kind = "demo";
     this.channel = null;
     this.code = "";
+    // same failure hooks as firebase, so the ui wires one path:
+    // onError({kind, status}) on a failed publish/send,
+    // syncFailed until a later write lands, retryPending()
+    // republishes the last failed session
+    this.onStatus = null;
+    this.onError = null;
+    this.syncFailed = false;
+    this.pendingSession = null;
+  }
+
+  reportSync(kind, status = 0) {
+    this.syncFailed = true;
+    if (this.onStatus) this.onStatus(false);
+    if (this.onError) this.onError({ kind, status });
+  }
+
+  reportSyncOk() {
+    if (!this.syncFailed) return;
+    this.syncFailed = false;
+    if (this.onStatus) this.onStatus(true);
   }
 
   key(code) { return "pd_room_" + code; }
@@ -121,12 +153,16 @@ export class DemoTransport {
   }
 
   write(session) {
-    try { localStorage.setItem(this.key(session.code), JSON.stringify(session)); } catch {}
+    try {
+      localStorage.setItem(this.key(session.code), JSON.stringify(session));
+      return true;
+    } catch { return false; }
   }
 
   listen(code, onState, onAction, myPlayerId, onStatus) {
     this.code = code;
-    if (onStatus) onStatus(true);
+    this.onStatus = onStatus || null;
+    if (onStatus) onStatus(!this.syncFailed);
     if (this.channel) this.channel.close();
     this.channel = new BroadcastChannel("pd_" + code);
     this.channel.onmessage = (event) => {
@@ -163,14 +199,35 @@ export class DemoTransport {
   publish(session) {
     // full copy stays on this device so the host tab can recover;
     // other tabs only receive the public state plus their own secret
-    this.write(session);
-    if (this.channel) {
-      this.channel.postMessage({
-        kind: "state",
-        session: publicSession(session),
-        secrets: (session.data && session.data.secrets) || {},
-      });
+    if (!this.write(session)) {
+      this.pendingSession = session;
+      this.reportSync("publish");
+      return { ok: false, status: 0 };
     }
+    if (this.channel) {
+      try {
+        this.channel.postMessage({
+          kind: "state",
+          session: publicSession(session),
+          secrets: (session.data && session.data.secrets) || {},
+        });
+      } catch {
+        this.pendingSession = session;
+        this.reportSync("publish");
+        return { ok: false, status: 0 };
+      }
+    }
+    this.pendingSession = null;
+    this.reportSyncOk();
+    return { ok: true, status: 200 };
+  }
+
+  async retryPending() {
+    // nothing pending (a lost send, say): the failure was
+    // already surfaced, clear the banner instead of
+    // leaving it up while reads work fine
+    if (!this.pendingSession) { this.reportSyncOk(); return { ok: true, status: 200 }; }
+    return this.publish(this.pendingSession);
   }
 
   // demo tabs share local storage, the full room is already there
@@ -179,10 +236,18 @@ export class DemoTransport {
   async deleteHandover() {}
 
   sendAction(action) {
-    if (!this.channel && this.code) {
-      this.channel = new BroadcastChannel("pd_" + this.code);
+    try {
+      if (!this.channel && this.code) {
+        this.channel = new BroadcastChannel("pd_" + this.code);
+      }
+      if (!this.channel) throw new Error("no channel");
+      this.channel.postMessage({ kind: "action", action });
+      this.reportSyncOk();
+      return { ok: true, status: 200 };
+    } catch {
+      this.reportSync("send");
+      return { ok: false, status: 0 };
     }
-    if (this.channel) this.channel.postMessage({ kind: "action", action });
   }
 
   async fetchStats() { return null; }
@@ -252,12 +317,15 @@ export class DemoTransport {
   close() {
     if (this.channel) this.channel.close();
     this.channel = null;
+    this.onStatus = null;
+    this.pendingSession = null;
+    this.syncFailed = false;
   }
 }
 
 // firestore rest polling, no sdk. host writes public state,
 // secrets go to private docs only the owner can read (see rules).
-class FirebaseTransport {
+export class FirebaseTransport {
   constructor(config) {
     this.kind = "firebase";
     this.config = config;
@@ -271,6 +339,66 @@ class FirebaseTransport {
     this.privateMissUntil = 0;
     this.privateMissKey = "";
     this.privateMisses = 0;
+    // failure hooks for the ui: onStatus(false) drives the
+    // reconnect banner, onError({kind, status}) fires on a
+    // publish/send that still failed after retries, and
+    // retryPending() republishes the last failed session
+    // (call it on reconnect / a timer, not inside onError)
+    this.onStatus = null;
+    this.onError = null;
+    this.syncFailed = false;
+    this.pendingSession = null;
+    this.publishChain = Promise.resolve();
+    this.listenGen = 0;
+    this.pollMs = 1500;
+    this.retryDelayMs = 400;
+  }
+
+  reportSync(kind, status = 0) {
+    this.syncFailed = true;
+    if (this.onStatus) this.onStatus(false);
+    if (this.onError) this.onError({ kind, status });
+  }
+
+  reportSyncOk() {
+    if (!this.syncFailed) return;
+    this.syncFailed = false;
+    if (this.onStatus) this.onStatus(true);
+  }
+
+  // a hung fetch must not wedge the poller or the publish
+  // queue forever
+  async fetchT(url, opts = {}) {
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
+    try {
+      return await fetch(url, ctrl ? { ...opts, signal: ctrl.signal } : opts);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  // bounded retry for writes that are safe to repeat: network
+  // drops, 429 and 5xx retry, a 401 refreshes auth once, a
+  // rules refusal (403) returns at once. never rejects, the
+  // caller checks res.ok and surfaces it
+  async writeRetry(fn, accept404 = false) {
+    let res = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { res = await fn(); } catch { res = null; }
+      if (res && (res.ok || (accept404 && res.status === 404))) return res;
+      const retryable = !res || res.status === 401 || res.status === 429 || res.status >= 500;
+      if (!retryable) return res;
+      if (attempt === 2) break;
+      if (res && res.status === 401) {
+        this.expiresAt = 0;
+        try { await this.auth(); } catch {}
+      }
+      if (this.retryDelayMs > 0) {
+        await new Promise((r) => setTimeout(r, this.retryDelayMs * (attempt + 1)));
+      }
+    }
+    return res || { ok: false, status: 0 };
   }
 
   base() {
@@ -307,7 +435,7 @@ class FirebaseTransport {
     // to its own seat in the room
     if (this.refreshToken) {
       try {
-        const res = await fetch(
+        const res = await this.fetchT(
           "https://securetoken.googleapis.com/v1/token?key=" + this.config.apiKey,
           {
             method: "POST",
@@ -330,7 +458,7 @@ class FirebaseTransport {
       // expired instead of letting a stranger claim it
       this.uid = ""; this.token = ""; this.refreshToken = ""; this.expiresAt = 0;
     }
-    const res = await fetch(
+    const res = await this.fetchT(
       "https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + this.config.apiKey,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ returnSecureToken: true }) }
     );
@@ -369,7 +497,7 @@ class FirebaseTransport {
 
   async put(path, obj) {
     await this.auth();
-    const res = await fetch(this.base() + "/" + path, {
+    const res = await this.fetchT(this.base() + "/" + path, {
       method: "PATCH", headers: this.headers(),
       body: JSON.stringify({ fields: this.fields(obj) }),
     });
@@ -379,7 +507,7 @@ class FirebaseTransport {
 
   async get(path) {
     await this.auth();
-    const res = await fetch(this.base() + "/" + path, { headers: this.headers() });
+    const res = await this.fetchT(this.base() + "/" + path, { headers: this.headers() });
     if (!res.ok) return null;
     const data = await res.json();
     return this.unfields(data.fields);
@@ -389,7 +517,7 @@ class FirebaseTransport {
   // logged. a missing private doc is normal, not an error
   async getStatus(path) {
     await this.auth();
-    const res = await fetch(this.base() + "/" + path, { headers: this.headers() });
+    const res = await this.fetchT(this.base() + "/" + path, { headers: this.headers() });
     if (!res.ok) return { ok: false, status: res.status, doc: null };
     const data = await res.json().catch(() => ({}));
     return { ok: true, status: res.status, doc: this.unfields(data.fields) };
@@ -400,7 +528,7 @@ class FirebaseTransport {
     session.hostUid = this.uid;
     // caller checks ok: a taken or expired code can refuse
     // the write, and then a fresh code has to be tried
-    return this.publish(session);
+    return this.publish(session, { noPending: true });
   }
 
   async fetchRoom(code) {
@@ -419,57 +547,112 @@ class FirebaseTransport {
     } catch { return { status: got.status, room: null }; }
   }
 
-  async publish(session, opts = {}) {
-    await this.auth();
-    const writeRoom = () => this.put("rooms/" + session.code, {
+  // publishes run one at a time, in call order, each on a
+  // snapshot taken at call time: a slow older write can never
+  // land after newer state and rewind the room. the result
+  // always resolves {ok, status}; failures also fire onError
+  // and stay pending for retryPending()
+  publish(session, opts = {}) {
+    const snap = JSON.parse(JSON.stringify(session));
+    const run = () => this.publishNow(snap, opts);
+    const result = this.publishChain.then(run, run);
+    this.publishChain = result.then(() => {}, () => {});
+    return result;
+  }
+
+  async retryPending() {
+    // nothing pending (a lost send, say): the failure was
+    // already surfaced, clear the banner instead of
+    // leaving it up while reads work fine
+    if (!this.pendingSession) { this.reportSyncOk(); return { ok: true, status: 200 }; }
+    return this.publish(this.pendingSession);
+  }
+
+  async publishNow(session, opts = {}) {
+    try {
+      return await this.publishInner(session, opts);
+    } catch {
+      if (!opts.noPending) this.pendingSession = session;
+      this.reportSync("publish", 0);
+      return { ok: false, status: 0, kind: "publish" };
+    }
+  }
+
+  async publishInner(session, opts = {}) {
+    const fail = (kind, res) => {
+      if (!opts.noPending) this.pendingSession = session;
+      this.reportSync(kind, res ? res.status : 0);
+      return { ok: false, status: res ? res.status : 0, kind };
+    };
+    try {
+      await this.auth();
+    } catch {
+      return fail("publish", null);
+    }
+    const writeRoom = () => this.writeRetry(() => this.put("rooms/" + session.code, {
       stateJson: JSON.stringify(publicSession(session)),
       hostUid: session.hostUid || this.uid,
       expiresAt: session.expiresAt,
       updatedAt: Date.now(),
-    });
+    }));
     // takeover: room first, private docs only once the rules
     // see this phone as host. normal rounds do the opposite,
     // so a phone never sees a round before its secret lands
     let roomRes = null;
     if (opts.roomFirst) {
       roomRes = await writeRoom();
-      if (!roomRes.ok) return roomRes;
+      if (!roomRes.ok) return fail("publish", roomRes);
     }
     if (!opts.skipPrivate) {
       const secrets = (session.data && session.data.secrets) || {};
       const stamp = JSON.stringify(secrets);
       if (stamp !== this.lastSecrets) {
-        this.lastSecrets = stamp;
         for (const p of session.players) {
           if (!p.uid) continue;
-          if (secrets[p.id]) {
-            await this.put("rooms/" + session.code + "/private/" + p.id, {
-              secretJson: JSON.stringify(secrets[p.id]),
-              ownerUid: p.uid,
-            });
-          } else {
-            // no secret this round, clear the stale one
-            fetch(this.base() + "/rooms/" + session.code + "/private/" + p.id, {
-              method: "DELETE", headers: this.headers(),
-            }).catch(() => {});
-          }
+          const res = secrets[p.id]
+            ? await this.writeRetry(() => this.put(
+              "rooms/" + session.code + "/private/" + p.id, {
+                secretJson: JSON.stringify(secrets[p.id]),
+                ownerUid: p.uid,
+              }))
+            // no secret this round, clear the stale one. a
+            // failed clear counts too, or last round's secret
+            // could be read as this round's
+            : await this.writeRetry(async () => {
+              await this.auth();
+              return this.fetchT(
+                this.base() + "/rooms/" + session.code + "/private/" + p.id,
+                { method: "DELETE", headers: this.headers() });
+            }, true);
+          if (!res.ok) return fail("private", res);
         }
+        // only now: a failed private write leaves the stamp
+        // stale, so the next publish (or retryPending) really
+        // does rewrite the secrets instead of skipping them
+        this.lastSecrets = stamp;
       }
     }
-    if (!opts.roomFirst) roomRes = await writeRoom();
+    if (!opts.roomFirst) {
+      roomRes = await writeRoom();
+      if (!roomRes.ok) return fail("publish", roomRes);
+    }
+    this.pendingSession = null;
+    this.reportSyncOk();
     return roomRes;
   }
 
   // old host leaves the full room copy for the next host only
   async handOver(session, nextHost) {
-    if (!nextHost || !nextHost.uid) return;
-    await this.auth();
+    if (!nextHost || !nextHost.uid) return { ok: false, status: 0 };
     const copy = JSON.parse(JSON.stringify(session));
     copy.feed = (copy.feed || []).slice(-10);
-    await this.put("rooms/" + session.code + "/handover/" + nextHost.uid, {
-      stateJson: JSON.stringify(copy),
-      ownerUid: nextHost.uid,
-    });
+    const res = await this.writeRetry(() => this.put(
+      "rooms/" + session.code + "/handover/" + nextHost.uid, {
+        stateJson: JSON.stringify(copy),
+        ownerUid: nextHost.uid,
+      }));
+    if (!res.ok) this.reportSync("handover", res.status);
+    return res;
   }
 
   async fetchHandover(code) {
@@ -483,31 +666,55 @@ class FirebaseTransport {
 
   async deleteHandover(code) {
     await this.auth();
-    await fetch(this.base() + "/rooms/" + code + "/handover/" + this.uid, {
+    await this.fetchT(this.base() + "/rooms/" + code + "/handover/" + this.uid, {
       method: "DELETE", headers: this.headers(),
     }).catch(() => {});
   }
 
   async sendAction(action) {
-    await this.auth();
+    try {
+      await this.auth();
+    } catch {
+      this.reportSync("send", 0);
+      return { ok: false, status: 0 };
+    }
     action.fromUid = this.uid;
     const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-    await this.put("rooms/" + this.code + "/actions/" + id, {
-      actionJson: JSON.stringify(action),
-      fromUid: this.uid,
-      at: Date.now(),
-    });
+    const res = await this.writeRetry(() => this.put(
+      "rooms/" + this.code + "/actions/" + id, {
+        actionJson: JSON.stringify(action),
+        fromUid: this.uid,
+        at: Date.now(),
+      }));
+    if (!res.ok) {
+      this.reportSync("send", res.status);
+      return { ok: false, status: res.status };
+    }
+    this.reportSyncOk();
+    return res;
   }
 
   listen(code, onState, onAction, myPlayerId, onStatus) {
     this.code = code;
-    if (onStatus) onStatus(true);
+    // stored, not just called once: poll failures below drive
+    // the reconnect banner through this same callback
+    this.onStatus = onStatus || null;
+    if (onStatus) onStatus(!this.syncFailed);
     if (this.timer) clearInterval(this.timer);
+    const gen = ++this.listenGen;
     const seenActions = new Set();
+    let busy = false;
     const tick = async () => {
+      // one tick at a time: a slow fetch must never let an
+      // older room state resolve after a newer one
+      if (busy) return;
+      busy = true;
       try {
         const room = await this.fetchRoom(code);
-        if (this.onStatus) this.onStatus(!!room);
+        if (gen !== this.listenGen) return;
+        // a failed publish keeps the banner up even while
+        // reads work, until retryPending lands the write
+        if (this.onStatus) this.onStatus(!!room && !this.syncFailed);
         if (room && onState) {
           if (myPlayerId && needsPrivate(room)) {
             // back off quietly when there is no secret for us
@@ -520,6 +727,7 @@ class FirebaseTransport {
             }
             if (Date.now() >= this.privateMissUntil) {
               const got = await this.getStatus("rooms/" + code + "/private/" + myPlayerId);
+              if (gen !== this.listenGen) return;
               if (got.ok && got.doc && got.doc.secretJson) {
                 this.privateMisses = 0;
                 room.data = room.data || {};
@@ -537,7 +745,10 @@ class FirebaseTransport {
           await this.auth();
           // small page on purpose: a flood of action docs can
           // only ever move the game a few steps per tick
-          const res = await fetch(this.base() + "/rooms/" + code + "/actions?pageSize=20", { headers: this.headers() });
+          const res = await this.fetchT(
+            this.base() + "/rooms/" + code + "/actions?pageSize=20",
+            { headers: this.headers() });
+          if (gen !== this.listenGen) return;
           if (res.ok) {
             const data = await res.json();
             let handled = 0;
@@ -558,20 +769,29 @@ class FirebaseTransport {
                   onAction(action);
                 }
               }
-              fetch(this.base() + "/rooms/" + code + "/actions/" + name, {
+              this.fetchT(this.base() + "/rooms/" + code + "/actions/" + name, {
                 method: "DELETE", headers: this.headers(),
               }).catch(() => {});
+            }
+            // handled docs are deleted above, so the seen set
+            // only needs a recent window, not the whole session
+            if (seenActions.size > 500) {
+              for (const name of [...seenActions].slice(0, seenActions.size - 250)) {
+                seenActions.delete(name);
+              }
             }
           }
         }
       } catch (err) {
         // offline or auth hiccup: the ui shows reconnecting,
         // the seat stays saved, polling keeps trying
-        if (this.onStatus) this.onStatus(false);
+        if (gen === this.listenGen && this.onStatus) this.onStatus(false);
+      } finally {
+        busy = false;
       }
     };
     tick();
-    this.timer = setInterval(tick, 1500);
+    this.timer = setInterval(tick, this.pollMs);
   }
 
   // counters + presence. every call fails soft: until the new
@@ -592,7 +812,7 @@ class FirebaseTransport {
   async listPresence() {
     try {
       await this.auth();
-      const res = await fetch(this.base() + "/presence?pageSize=100", { headers: this.headers() });
+      const res = await this.fetchT(this.base() + "/presence?pageSize=100", { headers: this.headers() });
       if (!res.ok) return null;
       const data = await res.json().catch(() => ({}));
       const docs = (data.documents || []).map((d) => this.unfields(d.fields));
@@ -607,10 +827,10 @@ class FirebaseTransport {
     try {
       await this.auth();
       for (let i = 0; i < 3; i++) {
-        const res = await fetch(this.base() + "/stats/global", { headers: this.headers() });
+        const res = await this.fetchT(this.base() + "/stats/global", { headers: this.headers() });
         if (res.status === 404) {
           const first = { visited: 0, played: 0, [field]: 1 };
-          const made = await fetch(this.base() + "/stats/global?currentDocument.exists=false", {
+          const made = await this.fetchT(this.base() + "/stats/global?currentDocument.exists=false", {
             method: "PATCH", headers: this.headers(),
             body: JSON.stringify({ fields: this.fields(first) }),
           });
@@ -627,7 +847,7 @@ class FirebaseTransport {
         next[field] += 1;
         const url = this.base() + "/stats/global?currentDocument.updateTime=" +
           encodeURIComponent(data.updateTime || "");
-        const put = await fetch(url, {
+        const put = await this.fetchT(url, {
           method: "PATCH", headers: this.headers(),
           body: JSON.stringify({ fields: this.fields(next) }),
         });
@@ -648,10 +868,10 @@ class FirebaseTransport {
     try {
       await this.auth();
       for (let i = 0; i < 4; i++) {
-        const res = await fetch(this.base() + "/wyr/" + itemId, { headers: this.headers() });
+        const res = await this.fetchT(this.base() + "/wyr/" + itemId, { headers: this.headers() });
         if (res.status === 404) {
           const first = { a: side === "a" ? 1 : 0, b: side === "b" ? 1 : 0 };
-          const made = await fetch(this.base() + "/wyr/" + itemId + "?currentDocument.exists=false", {
+          const made = await this.fetchT(this.base() + "/wyr/" + itemId + "?currentDocument.exists=false", {
             method: "PATCH", headers: this.headers(),
             body: JSON.stringify({ fields: this.fields(first) }),
           });
@@ -667,7 +887,7 @@ class FirebaseTransport {
         next[side] += 1;
         const url = this.base() + "/wyr/" + itemId + "?currentDocument.updateTime=" +
           encodeURIComponent(data.updateTime || "");
-        const put = await fetch(url, {
+        const put = await this.fetchT(url, {
           method: "PATCH", headers: this.headers(),
           body: JSON.stringify({ fields: this.fields(next) }),
         });
@@ -694,7 +914,7 @@ class FirebaseTransport {
   async clearPresence() {
     try {
       await this.auth();
-      await fetch(this.base() + "/presence/" + this.uid, {
+      await this.fetchT(this.base() + "/presence/" + this.uid, {
         method: "DELETE", headers: this.headers(),
       });
     } catch {}
@@ -714,7 +934,7 @@ class FirebaseTransport {
   // refusal the caller can retry with a fresh code
   async createDoc(path, obj) {
     await this.auth();
-    const res = await fetch(this.base() + "/" + path + "?currentDocument.exists=false", {
+    const res = await this.fetchT(this.base() + "/" + path + "?currentDocument.exists=false", {
       method: "PATCH", headers: this.headers(),
       body: JSON.stringify({ fields: this.fields(obj) }),
     });
@@ -727,7 +947,7 @@ class FirebaseTransport {
     await this.auth();
     const mask = Object.keys(obj)
       .map((k) => "updateMask.fieldPaths=" + encodeURIComponent(k)).join("&");
-    const res = await fetch(this.base() + "/" + path + "?" + mask, {
+    const res = await this.fetchT(this.base() + "/" + path + "?" + mask, {
       method: "PATCH", headers: this.headers(),
       body: JSON.stringify({ fields: this.fields(obj) }),
     });
@@ -751,7 +971,7 @@ class FirebaseTransport {
   async pairDelete(code) {
     try {
       await this.auth();
-      const res = await fetch(this.base() + "/pairs/" + code, {
+      const res = await this.fetchT(this.base() + "/pairs/" + code, {
         method: "DELETE", headers: this.headers(),
       });
       return { ok: res.ok, status: res.status };
@@ -775,7 +995,7 @@ class FirebaseTransport {
   async pairPrivateDelete(code) {
     try {
       await this.auth();
-      const res = await fetch(this.base() + "/pairs/" + code + "/private/" + this.uid, {
+      const res = await this.fetchT(this.base() + "/pairs/" + code + "/private/" + this.uid, {
         method: "DELETE", headers: this.headers(),
       });
       return { ok: res.ok, status: res.status };
@@ -795,6 +1015,12 @@ class FirebaseTransport {
   close() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    // stale ticks check the generation and drop their result,
+    // and a pending publish from a room we left never retries
+    this.listenGen += 1;
+    this.onStatus = null;
+    this.pendingSession = null;
+    this.syncFailed = false;
   }
 }
 

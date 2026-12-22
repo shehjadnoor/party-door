@@ -6,10 +6,10 @@ import {
   PACK_GAMES, checkActionSender, cleanPack, cleanPairDoc, cleanReveal, comebackTarget,
   compatibility, dayKey, escapeHtml, formatCode, formatCount, freshPresenceCount, guessMatches,
   isValidCode, makeRoomCode, pairCommitment, pairQuestionIndex, pairStreakNext, prevDayKey,
-  cluesNear, parseCustomWords, parseSavedSession, pendingPlayers, pickSplit, roomExpired,
+  chatUnread, cluesNear, parseCustomWords, parseSavedSession, pendingPlayers, pickSplit, roomExpired,
   sanitizeSessionNumbers, survivingClues, topVoted, uniqueName, verifyReveal,
 } from "../js/logic.js";
-import { DemoTransport, adoptHandover, needsPrivate, publicSession } from "../js/transport.js";
+import { DemoTransport, FirebaseTransport, adoptHandover, needsPrivate, publicSession } from "../js/transport.js";
 import { HELP, helpFor } from "../js/help.js";
 import { readFileSync } from "node:fs";
 
@@ -137,14 +137,15 @@ function makeSession(gameId, path, count) {
   applyAction(s, { type: "clue", playerId: others[2].id, value: "sweet" });
   check("justone duplicates cancelled in engine", s.data.phase === "guess" && s.data.surviving.length === 1);
   applyAction(s, { type: "guess", playerId: guesser, value: s.data.word.en });
-  check("justone correct scores all", s.players.every((p) => p.score === 50));
+  check("justone team score only, no equal points", s.players.every((p) => p.score === 0) && s.justScore === 1);
 }
 
 {
   const s = makeSession("lie", "friends", 3);
   for (const p of s.players) applyAction(s, { type: "submit", playerId: p.id, value: "fake " + p.name });
   check("lie options include real", s.data.options.some((o) => o.real) && s.data.options.length === 4);
-  for (const p of s.players) applyAction(s, { type: "vote", playerId: p.id, value: "real" });
+  const realIdx = s.data.options.findIndex((o) => o.real);
+  for (const p of s.players) applyAction(s, { type: "vote", playerId: p.id, value: realIdx });
   check("lie real finders score", s.players.every((p) => p.score === 100));
 }
 
@@ -710,7 +711,7 @@ check("unique name with number fits cap",
   check("dvh viewport", css.includes("100dvh"));
   check("overscroll guarded in room", css.includes("html.in-room, body.in-room { overscroll-behavior-y: none; }"));
   check("tap targets 48", css.includes(".pill { min-height: 48px"));
-  check("assets v17 in index", index.includes("?v=17"));
+  check("assets v20 in index", index.includes("?v=20"));
 }
 
 // v10: flicker guard, pull-refresh scope, update banner, restore toast
@@ -725,7 +726,7 @@ check("unique name with number fits cap",
   check("pull refresh free outside room", !/^html \{[^}]*overscroll/m.test(css) && app.includes('classList.toggle("in-room", !!ui.session)'));
   check("update banner tap only", app.includes("updateNow") && app.includes("SKIP_WAITING") && sw.includes("SKIP_WAITING"));
   check("sw waits for tap", !sw.includes(".then(() => self.skipWaiting())"));
-  check("sw cache purge old", sw.includes("partydoor-v17") && sw.includes("caches.delete"));
+  check("sw cache purge old", sw.includes("partydoor-v20") && sw.includes("caches.delete"));
   check("update check periodic", app.includes("reg.update()") && app.includes("30 * 60 * 1000"));
   check("no forced reload on update", app.includes("if (updateTapped) location.reload()"));
   check("restore toast wording en", STRINGS.en.rejoin === "You're back — still in the room");
@@ -734,8 +735,8 @@ check("unique name with number fits cap",
   check("no beforeunload popup", !app.includes("beforeunload"));
   const modules = ["app", "games", "transport"].map((n) =>
     fs.readFileSync(new URL("../js/" + n + ".js", import.meta.url), "utf8")).join("\n");
-  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=17"'));
-  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=17") && sw.includes("js/transport.js?v=17"));
+  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=20"'));
+  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=20") && sw.includes("js/transport.js?v=20"));
 }
 
 
@@ -750,9 +751,9 @@ check("unique name with number fits cap",
   const index = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const sw = fs.readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 
-  check("assets v17", index.includes("?v=17") && !index.includes("?v=10"));
-  check("sw cache v17", sw.includes("partydoor-v17") && sw.includes("js/app.js?v=17"));
-  check("module imports v17", app.includes('from "./i18n.js?v=17"') && !app.includes("?v=10"));
+  check("assets v20", index.includes("?v=20") && !index.includes("?v=10"));
+  check("sw cache v20", sw.includes("partydoor-v20") && sw.includes("js/app.js?v=20"));
+  check("module imports v20", app.includes('from "./i18n.js?v=20"') && !app.includes("?v=10"));
 
   // avatars
   check("poster avatars 24+", POSTER_AVATARS.length >= 24);
@@ -824,10 +825,10 @@ check("unique name with number fits cap",
     check("crafted chat msg cleaned",
       cleaned.every((m) => !m.id.includes("<") && typeof m.at === "number"));
     check("chat xss escaped in ui", app.includes("esc(msg.phrase ? L(msg.phrase) : msg.text)"));
-    check("chat panel + unread + sheet css",
-      app.includes("chat-panel") && app.includes("chat-badge") && css.includes(".chat-panel"));
+    check("chat inline card + unread badge",
+      app.includes("chat-card") && app.includes("chat-badge") && css.includes(".chat-card"));
     check("no-hints reminder", app.includes("noHints") && !!STRINGS.bn.noHints);
-    check("one-phone chat reason", app.includes("chatOnePhone"));
+    check("one-phone gets no chat card", app.includes('if (!s || s.device === "one") return "";'));
   }
 
   // reactions
@@ -1064,10 +1065,10 @@ check("unique name with number fits cap",
   const rd = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8");
   const app = rd("js/app.js"), styles = rd("css/styles.css"), soloCss = rd("css/solo.css");
   const solo = rd("js/solo.js"), index = rd("index.html");
-  check("assets v17", index.includes("?v=17"));
+  check("assets v20", index.includes("?v=20"));
   check("chat fab lifts above footer", app.includes("positionChatFab") && app.includes("obstacles"));
-  check("chat fab hidden while open", app.includes("fab-hidden"));
-  check("chat swipe down closes", app.includes("bindChatSwipe"));
+  check("chat fab hidden while card in view", app.includes("fab-hidden") && app.includes("ui.chatInView = inView"));
+  check("chat collapses in place", app.includes("chatCollapse") && app.includes("collapsed"));
   check("keyboard viewport var", app.includes("--vvh") && styles.includes("var(--vvh"));
   check("dpad hidden on touch", soloCss.includes("(hover: none) and (pointer: coarse)") && soloCss.includes(".solo-dpad { display: none; }"));
   check("swipe fires on move", solo.includes("pointermove") && solo.includes("setPointerCapture"));
@@ -1221,7 +1222,8 @@ function makeCfg(gameId, path, count, cfg = {}) {
   applyAction(cap, { type: "hideCaption", playerId: cap.hostId, value: hideIdx });
   check("host hides caption", cap.data.options[hideIdx].hidden === true);
   check("hidden caption text stripped publicly",
-    publicSession(cap).data.options[hideIdx].text === "");
+    publicSession(cap).data.options[hideIdx].text.en === ""
+    && publicSession(cap).data.options[hideIdx].text.bn === "");
   check("vote for hidden rejected",
     !!applyAction(cap, { type: "vote", playerId: cap.players[3].id, value: hideIdx }).error);
   for (const pl of cap.players) {
@@ -1249,7 +1251,7 @@ function makeCfg(gameId, path, count, cfg = {}) {
   check("wyr defend phase", wyr.data.phase === "defend");
   check("wyr defend hides result publicly", !publicSession(wyr).data.result);
   applyAction(wyr, { type: "defendDone", playerId: wyr.hostId });
-  check("wyr predict bonus both", wa.score === 50 && wb.score === 50);
+  check("wyr predict no points, history kept", wa.score === 0 && wb.score === 0 && wyr.wyrHistory.length === 1 && wyr.data.result.predictRight[wa.id] && wyr.data.result.predictRight[wb.id]);
   const em = makeCfg("emoji", "friends", 3, { emojiCat: "food" });
   check("emoji food category", CONTENT.emojiDecks.food.some((x) => x.en === em.data.item.en));
   check("justone near dupes cancel", cluesNear("cats", "cat") && cluesNear("hot", "hotter")
@@ -1492,8 +1494,452 @@ function makeCfg(gameId, path, count, cfg = {}) {
   const css = readFileSync(new URL("../css/styles.css", import.meta.url), "utf8");
   check("no undefined blip calls", !app.includes("blip("));
   check("one-phone has no chat layer", app.includes('if (!s || s.device === "one") return "";'));
-  check("desktop chat backdrop click-through", css.includes(".chat-back { background: transparent; pointer-events: none; }"));
+  check("no chat overlay backdrop", !css.includes(".chat-back") && !app.includes("chat-back"));
   check("tap pending feedback", app.includes("tap-pending") && css.includes(".tap-pending"));
+}
+
+{
+  // v18: chat inline in side column, scroll restore
+  const app = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../css/styles.css", import.meta.url), "utf8");
+  check("chat card in side column", app.includes("chatCard(session)") && app.includes('class="side-col"'));
+  check("no floating chat panel", !app.includes("chat-panel") && !css.includes(".chat-panel"));
+  check("chat scroll captured before rebuild", app.includes("captureChatScroll()") && app.includes("restoreChatScroll()"));
+  check("reopen lands latest or divider", app.includes("chatJustOpened") && app.includes("chatDivider"));
+  check("new messages pill", app.includes("chatJumpNew") && css.includes(".chat-new-pill"));
+  check("history anchor by message id", app.includes("data-mid") && app.includes("firstOffset"));
+  check("grouped bubbles", app.includes("grouped") && css.includes(".chat-msg.grouped"));
+  check("desktop chat sticks in side rail", css.includes(".side-col .chat-card { position: sticky;"));
+  check("mobile chat full width below feed", css.includes("height: min(46dvh, 460px)"));
+  check("assets v20", readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("?v=20"));
+}
+
+{
+  // v18 audit wave 1: deadlines, public state, vote anonymity
+  const { forceAdvance } = await import("../js/games.js");
+
+  // H1: discuss clock expiring opens the vote, never skips it
+  const f = makeSession("faking", "friends", 4);
+  for (const p of f.players) applyAction(f, { type: "ready", playerId: p.id });
+  f.data.endsAt = Date.now() - 1000;
+  applyAction(f, { type: "answerTimeUp", playerId: f.hostId });
+  check("discuss expiry opens vote with no stale clock",
+    f.data.phase === "vote" && f.data.endsAt === undefined);
+  check("second timer tick cannot skip the vote",
+    !!applyAction(f, { type: "answerTimeUp", playerId: f.hostId }).error
+    && f.data.phase === "vote");
+
+  // M1: maybe call phase inherits no discuss clock, either path
+  const m = makeSession("maybe", "partner", 2);
+  for (const p of m.players) applyAction(m, { type: "ready", playerId: p.id });
+  m.data.endsAt = Date.now() - 1000;
+  applyAction(m, { type: "answerTimeUp", playerId: m.hostId });
+  check("maybe discuss expiry opens call with no clock",
+    m.data.phase === "call" && m.data.endsAt === undefined);
+  const m2 = makeSession("maybe", "partner", 2);
+  for (const p of m2.players) applyAction(m2, { type: "ready", playerId: p.id });
+  applyAction(m2, { type: "toVote", playerId: m2.hostId });
+  check("maybe toVote drops the discuss clock",
+    m2.data.phase === "call" && m2.data.endsAt === undefined);
+
+  // typed clues -> vote/call drops any stale clock too
+  const fc = makeCfg("faking", "friends", 3, { clueMode: "type" });
+  for (const p of fc.players) applyAction(fc, { type: "ready", playerId: p.id });
+  fc.data.endsAt = Date.now() - 1000;
+  for (const p of fc.players) applyAction(fc, { type: "clue", playerId: p.id, value: "clue" });
+  check("faking clues to vote drops stale clock",
+    fc.data.phase === "vote" && fc.data.endsAt === undefined);
+  const mc = makeCfg("maybe", "partner", 2, { clueMode: "type" });
+  for (const p of mc.players) applyAction(mc, { type: "ready", playerId: p.id });
+  mc.data.endsAt = Date.now() - 1000;
+  for (const p of mc.players) applyAction(mc, { type: "clue", playerId: p.id, value: "clue" });
+  check("maybe clues to call drops stale clock",
+    mc.data.phase === "call" && mc.data.endsAt === undefined);
+
+  // M2 engine side: intentional answer clocks arm fresh in
+  // their own phase, round end and last guess keep none
+  const sec = makeCfg("secret", "friends", 3, { answerSecs: 30 });
+  for (const p of sec.players) applyAction(sec, { type: "ready", playerId: p.id });
+  check("secret play arms a fresh answer clock",
+    sec.data.phase === "play" && sec.data.endsAt > Date.now() + 20000);
+  const who = makeCfg("whoami", "friends", 3, { answerSecs: 30 });
+  check("whoami play arms a fresh answer clock",
+    who.data.phase === "play" && who.data.endsAt > Date.now() + 20000);
+  const ml = makeCfg("mostlikely", "friends", 3, { countdown: "on", answerSecs: 30 });
+  ml.device = "one";
+  ml.data.endsAt = Date.now() - 1000;
+  applyAction(ml, { type: "countdownDone", playerId: ml.hostId });
+  check("hostPick gets a fresh clock, not the countdown one",
+    ml.data.phase === "hostPick" && ml.data.endsAt > Date.now() + 20000);
+  const capT = makeCfg("caption", "friends", 3, { answerSecs: 30 });
+  capT.data.endsAt = Date.now() - 1000;
+  for (const p of capT.players) applyAction(capT, { type: "submit", playerId: p.id, value: "cap " + p.name });
+  check("caption vote re-arms instead of inheriting input clock",
+    capT.data.phase === "vote" && capT.data.endsAt > Date.now() + 20000);
+  const em = makeCfg("emoji", "friends", 3, { answerSecs: 30 });
+  applyAction(em, { type: "guess", playerId: em.players[0].id, value: em.data.item.en });
+  check("round end leaves no live clock",
+    em.data.phase === "roundEnd" && em.data.endsAt === undefined);
+  const lg = makeSession("faking", "friends", 4);
+  for (const p of lg.players) applyAction(lg, { type: "ready", playerId: p.id });
+  applyAction(lg, { type: "toVote", playerId: lg.hostId });
+  lg.data.endsAt = Date.now() + 60000;
+  for (const p of lg.players) {
+    const target = p.id === lg.data.fakerId
+      ? lg.players.find((x) => x.id !== p.id).id : lg.data.fakerId;
+    applyAction(lg, { type: "vote", playerId: p.id, value: target });
+  }
+  check("last guess inherits no vote clock",
+    lg.data.phase === "lastGuess" && lg.data.endsAt === undefined);
+  check("forceAdvance discuss drops clock",
+    (() => { const s2 = makeSession("faking", "friends", 3);
+      for (const p of s2.players) applyAction(s2, { type: "ready", playerId: p.id });
+      return forceAdvance(s2) && s2.data.phase === "vote" && s2.data.endsAt === undefined; })());
+
+  // H2: just one guesser is public, faking guesser is not
+  const j = makeSession("justone", "friends", 4);
+  check("public state keeps justone guesser",
+    publicSession(j).data.guesserId === j.data.guesserId);
+  const fk = makeSession("faking", "friends", 3);
+  fk.data.guesserId = fk.players[1].id;
+  check("public state hides faking guesser",
+    publicSession(fk).data.guesserId === undefined);
+  const jOthers = j.players.filter((p) => p.id !== j.data.guesserId);
+  for (const p of jOthers) applyAction(j, { type: "clue", playerId: p.id, value: "clue" + p.name });
+  check("guest guesser can guess from public state",
+    !applyAction(j, { type: "guess", playerId: publicSession(j).data.guesserId, value: j.data.word.en }).error
+    && j.data.phase === "roundEnd");
+
+  // M7: caption/lie votes take an index, never an author id
+  const cap = makeCfg("caption", "friends", 3, { captionAudience: "on" });
+  for (const p of cap.players) applyAction(cap, { type: "submit", playerId: p.id, value: "cap " + p.name });
+  const authorId = cap.data.options.find((o) => o.id !== cap.players[0].id).id;
+  check("caption vote by author id rejected",
+    !!applyAction(cap, { type: "vote", playerId: cap.players[0].id, value: authorId }).error
+    && cap.data.votes[cap.players[0].id] === undefined);
+  check("crown vote by author id rejected",
+    !!applyAction(cap, { type: "crownVote", playerId: cap.players[0].id, value: authorId }).error);
+  check("caption vote null and boolean rejected",
+    !!applyAction(cap, { type: "vote", playerId: cap.players[0].id, value: null }).error
+    && !!applyAction(cap, { type: "vote", playerId: cap.players[0].id, value: true }).error);
+  const capIdx = cap.data.options.findIndex((o) => o.id !== cap.players[0].id);
+  check("caption vote by index string still works",
+    !applyAction(cap, { type: "vote", playerId: cap.players[0].id, value: String(capIdx) }).error);
+  const lie = makeSession("lie", "friends", 3);
+  for (const p of lie.players) applyAction(lie, { type: "submit", playerId: p.id, value: "fake " + p.name });
+  check("lie vote by author id rejected",
+    !!applyAction(lie, { type: "vote", playerId: lie.players[0].id, value: authorId }).error
+    && lie.data.votes[lie.players[0].id] === undefined);
+
+  // M8: public options all one shape, no author or real flag
+  const liePub = publicSession(lie).data.options;
+  check("lie public options uniform shape",
+    liePub.length === 4 && liePub.every((o) => o.text && typeof o.text === "object"
+      && typeof o.text.en === "string" && typeof o.text.bn === "string"
+      && !("id" in o) && !("real" in o) && !("name" in o)));
+  const capPub = publicSession(cap).data.options;
+  check("caption public options uniform shape",
+    capPub.every((o) => o.text && typeof o.text.en === "string" && !("id" in o)));
+
+  // L1: unread survives the seen message falling off the cap
+  const chat = [
+    { id: "c1", pid: "a" }, { id: "c2", pid: "me" },
+    { id: "c3", pid: "b" }, { id: "c4", pid: "b" },
+  ];
+  check("chat unread after seen message",
+    chatUnread(chat, "c1", "me").count === 2 && chatUnread(chat, "c1", "me").firstId === "c3");
+  check("chat unread when seen fell off the cap",
+    chatUnread(chat, "gone", "me").count === 3 && chatUnread(chat, "gone", "me").firstId === "c1");
+  check("chat unread with nothing seen yet",
+    chatUnread(chat, "", "me").count === 3);
+  check("chat unread empty and all mine",
+    chatUnread([], "c1", "me").count === 0
+    && chatUnread([{ id: "x", pid: "me" }], "gone", "me").count === 0);
+}
+
+{
+  // v18 audit wave 1: transport failure handling, fake fetch
+  const realFetch = globalThis.fetch;
+  const realError = console.error;
+  console.error = () => {};
+  const mkTransport = () => {
+    const t = new FirebaseTransport({ projectId: "demo", apiKey: "x" });
+    t.auth = async () => {};
+    t.uid = "host-uid";
+    t.code = "123456";
+    t.retryDelayMs = 0;
+    return t;
+  };
+  const roomSession = () => ({
+    code: "123456", hostId: "p1", hostUid: "host-uid", gameId: "secret",
+    phase: "play", round: 1, totalRounds: 3, expiresAt: Date.now() + 3600000,
+    players: [
+      { id: "p1", uid: "host-uid", name: "Host", avatar: "av:arif", score: 0 },
+      { id: "p2", uid: "guest-uid", name: "Guest", avatar: "av:mim", score: 0 },
+    ],
+    chat: [], reactions: [],
+    data: { phase: "secret", secrets: { p1: { mission: "a" }, p2: { mission: "b" } } },
+  });
+  try {
+    // M4: private write failure retries, then surfaces, and
+    // the stamp stays stale so retryPending really rewrites
+    let privateOk = false;
+    const urls = [];
+    globalThis.fetch = async (url) => {
+      urls.push(String(url));
+      const ok = !String(url).includes("/private/") || privateOk;
+      return { ok, status: ok ? 200 : 500, json: async () => ({}) };
+    };
+    const t = mkTransport();
+    const errors = [];
+    const statuses = [];
+    t.onError = (e) => errors.push(e);
+    t.onStatus = (v) => statuses.push(v);
+    const failed = await t.publish(roomSession());
+    check("failed private write surfaces and skips room write",
+      failed.ok === false && failed.kind === "private"
+      && !urls.some((u) => u.endsWith("/rooms/123456"))
+      && errors.length === 1 && errors[0].kind === "private"
+      && t.syncFailed === true && statuses.includes(false)
+      && t.lastSecrets === "" && !!t.pendingSession);
+    privateOk = true;
+    const retried = await t.retryPending();
+    check("retryPending rewrites secrets then room",
+      retried.ok === true && t.syncFailed === false
+      && t.pendingSession === null && t.lastSecrets !== ""
+      && urls.some((u) => u.endsWith("/rooms/123456")));
+    const privateCalls = urls.filter((u) => u.includes("/private/")).length;
+    await t.publish(roomSession());
+    check("unchanged secrets are not rewritten",
+      urls.filter((u) => u.includes("/private/")).length === privateCalls);
+
+    // one transient private failure heals inside publish
+    let privateTries = 0;
+    globalThis.fetch = async (url) => {
+      if (String(url).includes("/private/")) {
+        privateTries += 1;
+        if (privateTries === 1) return { ok: false, status: 503, json: async () => ({}) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+    const t2 = mkTransport();
+    check("transient private failure retries inside publish",
+      (await t2.publish(roomSession())).ok === true && privateTries >= 3);
+
+    // publishes land in call order even when the first is slow
+    const order = [];
+    let roomWrites = 0;
+    globalThis.fetch = async (url, opts) => {
+      if (String(url).endsWith("/rooms/123456")) {
+        roomWrites += 1;
+        if (roomWrites === 1) await new Promise((r) => setTimeout(r, 40));
+        const body = JSON.parse(opts.body);
+        order.push(JSON.parse(body.fields.stateJson.stringValue).round);
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+    const t3 = mkTransport();
+    const s3 = roomSession();
+    s3.players = [];
+    s3.data = { phase: "secret", secrets: {} };
+    const first = t3.publish(s3);
+    s3.round = 2;
+    const second = t3.publish(s3);
+    await Promise.all([first, second]);
+    check("publishes are serialised in call order",
+      order.length === 2 && order[0] === 1 && order[1] === 2);
+
+    // sendAction retries on the same doc id, then surfaces
+    const sendUrls = [];
+    let sendTries = 0;
+    globalThis.fetch = async (url) => {
+      sendUrls.push(String(url));
+      sendTries += 1;
+      const ok = sendTries > 1;
+      return { ok, status: ok ? 200 : 500, json: async () => ({}) };
+    };
+    const t4 = mkTransport();
+    check("sendAction retries the same action doc",
+      (await t4.sendAction({ type: "chat", playerId: "p2" })).ok === true
+      && sendUrls.length === 2 && sendUrls[0] === sendUrls[1]);
+    globalThis.fetch = async () => ({ ok: false, status: 403, json: async () => ({}) });
+    const sendErrors = [];
+    t4.onError = (e) => sendErrors.push(e);
+    const sendFailed = await t4.sendAction({ type: "chat", playerId: "p2" });
+    check("sendAction failure surfaces via onError",
+      sendFailed.ok === false && sendFailed.status === 403
+      && sendErrors.length === 1 && sendErrors[0].kind === "send");
+
+    // M3 + L4: status callback stored, ticks never overlap
+    const t5 = mkTransport();
+    t5.pollMs = 5;
+    let concurrent = 0;
+    let maxConcurrent = 0;
+    let room = { code: "123456", gameId: "faking", round: 1, data: { phase: "discuss" } };
+    t5.fetchRoom = async () => {
+      concurrent += 1;
+      maxConcurrent = Math.max(maxConcurrent, concurrent);
+      await new Promise((r) => setTimeout(r, 25));
+      concurrent -= 1;
+      return room;
+    };
+    const seen5 = [];
+    let states5 = 0;
+    t5.listen("123456", () => { states5 += 1; }, null, "p2", (v) => seen5.push(v));
+    await new Promise((r) => setTimeout(r, 90));
+    check("poll ticks never overlap and status is stored",
+      maxConcurrent === 1 && states5 >= 2 && seen5.includes(true)
+      && typeof t5.onStatus === "function");
+    room = null;
+    await new Promise((r) => setTimeout(r, 60));
+    check("poll failure reports reconnect status", seen5.includes(false));
+    t5.close();
+    const statesAtClose = states5;
+    await new Promise((r) => setTimeout(r, 60));
+    check("close clears status and stops polling",
+      t5.onStatus === null && states5 === statesAtClose);
+  } finally {
+    globalThis.fetch = realFetch;
+    console.error = realError;
+  }
+
+  // demo transport carries the same hooks
+  const demo = new DemoTransport();
+  const demoErrors = [];
+  demo.onError = (e) => demoErrors.push(e);
+  const demoSend = demo.sendAction({ type: "chat" });
+  check("demo send with no channel surfaces failure",
+    demoSend.ok === false && demoErrors.length === 1 && demo.syncFailed === true);
+  // nothing pending: retryPending clears the stuck banner
+  const demoRetry = await demo.retryPending();
+  check("retryPending with nothing pending clears syncFailed",
+    demoRetry.ok === true && demo.syncFailed === false);
+  demo.syncFailed = true;
+  demo.pendingSession = { code: "123456" };
+  demo.close();
+  check("demo close clears pending sync state",
+    demo.syncFailed === false && demo.pendingSession === null && demo.onStatus === null);
+}
+
+{
+  // v19 integration: code-wave hooks wired in app.js
+  const app = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  const solo = readFileSync(new URL("../js/solo.js", import.meta.url), "utf8");
+  check("chat badge+divider use logic chatUnread",
+    app.includes("chatUnread(session ? session.chat : [], ui.chatSeenId, ui.myId)")
+    && !app.includes("chatUnreadCount") && !app.includes("firstUnreadId"));
+  check("transport onError surfaces sync failure",
+    app.includes("transport.onError = surfaceSyncError")
+    && app.includes("demoTransport.onError = surfaceSyncError")
+    && app.includes('toast(L("reconnecting"))'));
+  check("retryPending on interval/reconnect, not in onError",
+    app.includes("setInterval(retrySync, 6000)")
+    && app.includes("if (ok) retrySync()")
+    && !/surfaceSyncError\(\) \{[^}]*retryPending/.test(app));
+  check("publish/send results checked",
+    app.includes("function publishRoom(session)") && app.includes("function sendRoomAction(action)")
+    && app.includes("res.ok === false"));
+  check("clock in secret/whoami play + hostPick",
+    app.includes('"hostPick"].includes(d.phase)')
+    && app.includes('d.phase === "play" && ["secret", "whoami"].includes(session.gameId)'));
+  check("solo seconds spelled out in bangla",
+    solo.includes('"১০ সেকেন্ড"') && solo.includes('L("s", " সেকেন্ড")')
+    && !solo.includes('" সে"') && !solo.includes("১০ সে\""));
+}
+
+{
+  // scoring fairness: no equal points where nothing is judged
+  const { NO_POINT_GAMES, pointsMatter, computeAwards: awards2 } = await import("../js/games.js");
+  check("no-point games listed", ["wouldrather", "deeptalk", "justone"].every((g) => NO_POINT_GAMES.includes(g)));
+  const w = makeCfg("wouldrather", "partner", 2, { rounds: 3 });
+  const [wa, wb] = w.players;
+  applyAction(w, { type: "pick", playerId: wa.id, value: "a" });
+  applyAction(w, { type: "pick", playerId: wb.id, value: "a" });
+  check("wyr match pays nobody", wa.score === 0 && wb.score === 0 && w.compat.matches === 1 && w.streak === 1);
+  applyAction(w, { type: "next", playerId: w.hostId });
+  applyAction(w, { type: "pick", playerId: wa.id, value: "a" });
+  applyAction(w, { type: "pick", playerId: wb.id, value: "b" });
+  check("wyr mismatch resets streak, history shows both",
+    w.streak === 0 && w.wyrHistory.length === 2
+    && w.wyrHistory[0].same && !w.wyrHistory[1].same
+    && w.wyrHistory[1].matches === 1 && w.wyrHistory[1].total === 2
+    && w.data.result.history.length === 2);
+  check("wyr points do not matter", !pointsMatter(w));
+  check("wyr no champion title", awards2(w).every((r) => r.titleKey !== "titleChampion" && r.titleKey !== "titleRunner"));
+  // defend phase must not leak match/history before reveal
+  const wd = makeCfg("wouldrather", "partner", 2, { wyrDefend: "on" });
+  applyAction(wd, { type: "pick", playerId: wd.players[0].id, value: "a" });
+  applyAction(wd, { type: "pick", playerId: wd.players[1].id, value: "a" });
+  check("wyr defend hides compat+history", wd.data.phase === "defend"
+    && wd.compat.total === 0 && wd.wyrHistory.length === 0
+    && !JSON.stringify(publicSession(wd)).includes("pendingResult"));
+  applyAction(wd, { type: "defendDone", playerId: wd.hostId });
+  check("wyr defend reveal commits once", wd.compat.total === 1 && wd.wyrHistory.length === 1);
+  // deep talk: no points, no champion
+  const deep = makeCfg("deeptalk", "partner", 2, { rounds: 1 });
+  for (const pl of deep.players) applyAction(deep, { type: "submit", playerId: pl.id, value: "honest" });
+  check("deeptalk no points no champion", deep.players.every((pl) => pl.score === 0)
+    && awards2(deep).every((r) => r.titleKey !== "titleChampion"));
+  // maybe faking keeps points: calling it right is judged
+  const mb = makeCfg("maybe", "partner", 2, { rounds: 1 });
+  for (const pl of mb.players) applyAction(mb, { type: "ready", playerId: pl.id });
+  if (mb.data.phase === "discuss") applyAction(mb, { type: "toVote", playerId: mb.hostId });
+  for (const pl of mb.players) {
+    const partner = mb.players.find((x) => x.id !== pl.id);
+    const faking = mb.data.truth === "bothFaking" || partner.id === mb.data.fakerId;
+    applyAction(mb, { type: "call", playerId: pl.id, value: faking ? "faking" : "real" });
+  }
+  check("maybe right calls still score", mb.players.every((pl) => pl.score === 100)
+    && mb.data.earned[mb.players[0].id] === 100 && mb.data.result.right[mb.players[0].id]);
+  // earned chips track real gains, bet losses included
+  const em = makeCfg("emoji", "friends", 3, { rounds: 1 });
+  applyAction(em, { type: "guess", playerId: em.players[1].id, value: em.data.item.en });
+  check("earned tracked per round", em.data.earned[em.players[1].id] === 100);
+  const off = makeCfg("emoji", "friends", 3, { rounds: 1, scoring: "off" });
+  applyAction(off, { type: "guess", playerId: off.players[1].id, value: off.data.item.en });
+  check("points off pays nothing, no winner", off.players.every((pl) => pl.score === 0) && !pointsMatter(off));
+  // most likely self-vote blocked in engine
+  const ml = makeCfg("mostlikely", "friends", 3, { rounds: 1 });
+  check("mostlikely self vote rejected",
+    !!applyAction(ml, { type: "vote", playerId: ml.players[0].id, value: ml.players[0].id }).error);
+  // secret catcher cannot settle their own catch for points
+  const sec = makeCfg("secret", "friends", 3, { rounds: 1 });
+  for (const pl of sec.players) applyAction(sec, { type: "ready", playerId: pl.id });
+  applyAction(sec, { type: "claim", playerId: sec.players[1].id });
+  applyAction(sec, { type: "caught", playerId: sec.players[2].id, value: sec.players[1].id });
+  check("secret catcher cannot self-settle",
+    !!applyAction(sec, { type: "settle", playerId: sec.players[2].id, value: { targetId: sec.players[1].id, counted: false } }).error);
+  applyAction(sec, { type: "settle", playerId: sec.hostId, value: { targetId: sec.players[1].id, counted: false } });
+  check("secret third party settles, catcher paid", sec.players[2].score === 50);
+  // truth or dare bottle rotates: nobody repeats before all had a turn
+  const td = makeCfg("truthdare", "friends", 3, { rounds: 3 });
+  const seen = [];
+  for (let r = 0; r < 3; r += 1) {
+    applyAction(td, { type: "spin", playerId: td.hostId });
+    seen.push(td.data.currentId);
+    applyAction(td, { type: "bottleDone", playerId: td.hostId });
+    applyAction(td, { type: "choose", playerId: td.data.currentId, value: "truth" });
+    applyAction(td, { type: "tdDone", playerId: td.data.currentId, value: true });
+    if (r < 2) applyAction(td, { type: "next", playerId: td.hostId });
+  }
+  check("bottle gives everyone a turn first", new Set(seen).size === 3);
+  // comeback never promised where last place may get no turn
+  for (const g of ["forehead", "truthdare", "whoami"]) {
+    const cs = makeCfg(g, "friends", 3, { rounds: 2 });
+    cs.players[0].score = 300; cs.players[1].score = 100; cs.players[2].score = 200;
+    // end round 1 by host skip chain until roundEnd, then next
+    let guard = 0;
+    while (cs.data.phase !== "roundEnd" && guard < 6) { applyAction(cs, { type: "skip", playerId: cs.hostId }); guard += 1; }
+    applyAction(cs, { type: "next", playerId: cs.hostId });
+    check("no comeback promise in " + g, !cs.data.comeback);
+  }
+  check("help scoring honest", helpFor("wouldrather").scoring.en.includes("No points")
+    && helpFor("justone").scoring.en.includes("team")
+    && !helpFor("wouldrather").extra.en.includes("Comeback")
+    && !helpFor("deeptalk").extra.en.includes("Comeback"));
+  const app2 = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  check("history+earned ui wired", app2.includes("wyrHistoryHtml") && app2.includes("earnedHtml")
+    && app2.includes("pointsMatter"));
 }
 
 console.log("\n" + pass + " passed, " + fail + " failed");

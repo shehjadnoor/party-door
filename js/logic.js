@@ -391,15 +391,29 @@ export function cleanChatList(list) {
   return list.map(cleanChatMsg).filter(Boolean).slice(-CHAT_MAX_MSGS);
 }
 
+// unread chat after the last seen message. if that message
+// already fell off the 60-message cap, everything still in
+// the list counts: reporting zero would hide the badge and
+// the new-messages divider forever. app wires this up for
+// both the badge count and the divider position
+export function chatUnread(chat, seenId, myId) {
+  const list = (Array.isArray(chat) ? chat : []).filter((m) => m && m.id);
+  const at = seenId ? list.findIndex((m) => m.id === seenId) : -1;
+  const rest = at >= 0 ? list.slice(at + 1) : list;
+  const unread = rest.filter((m) => m.pid !== myId);
+  return { count: unread.length, firstId: unread.length ? unread[0].id : "" };
+}
+
 // share text for results. plain words, messenger friendly,
 // a title for everyone, not just the winner
-export function buildShareText(lang, { game = "", rows = [], compat = null, url = "" } = {}) {
+export function buildShareText(lang, { game = "", rows = [], compat = null, url = "", showScore = true } = {}) {
   const bn = lang === "bn";
   const lines = [];
   lines.push(bn ? "🚪 PartyDoor — " + game + " রেজাল্ট" : "🚪 PartyDoor — " + game + " results");
   rows.forEach((row, i) => {
-    const medal = ["🥇", "🥈", "🥉"][i] || (i + 1) + ".";
-    lines.push(medal + " " + row.name + " — " + num(row.score) + (bn ? " পয়েন্ট" : " pts") +
+    const medal = showScore ? (["🥇", "🥈", "🥉"][i] || (i + 1) + ".") : "•";
+    lines.push(medal + " " + row.name +
+      (showScore ? " — " + num(row.score) + (bn ? " পয়েন্ট" : " pts") : "") +
       (row.title ? " · " + row.title : ""));
   });
   if (compat !== null && compat !== undefined) {

@@ -659,33 +659,6 @@ input[type="range"] { width: 100%; min-height: 48px; accent-color: var(--marigol
   min-width: 26px; height: 26px; padding: 0 6px;
   font-weight: 800; font-size: 14px; line-height: 22px; text-align: center;
 }
-.chat-back { position: fixed; inset: 0; z-index: 66; background: rgba(16, 30, 110, 0.55); }
-.chat-panel {
-  position: fixed; z-index: 67; display: flex; flex-direction: column;
-  background: var(--cobalt-deep); border: 3px solid var(--ink);
-  box-shadow: 8px 8px 0 var(--ink);
-  left: 0; right: 0; bottom: 0; max-height: 78dvh;
-  border-radius: 16px 16px 0 0;
-  padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
-  animation: sheet-up 0.3s var(--ease) both;
-}
-@keyframes sheet-up { from { transform: translateY(26px); opacity: 0; } to { transform: none; opacity: 1; } }
-@media (min-width: 861px) {
-  .chat-panel {
-    left: auto; right: 18px; bottom: 18px; top: 84px;
-    width: 370px; max-height: none; border-radius: 16px;
-  }
-  /* desktop side panel: backdrop must not swallow clicks
-     meant for the game behind it */
-  .chat-back { background: transparent; pointer-events: none; }
-}
-.chat-head { display: flex; align-items: center; gap: 9px; }
-.chat-head h3 { flex: 1; margin: 0; font-family: var(--bangla-display); font-size: 23px; }
-.chat-note {
-  margin: 10px 0 0; padding: 9px 13px; border-radius: 9px;
-  background: var(--marigold); color: var(--ink);
-  font-weight: 700; font-size: 14.5px; line-height: 1.55;
-}
 .chat-msgs {
   flex: 1; overflow-y: auto; min-height: 120px;
   display: flex; flex-direction: column; gap: 10px;
@@ -784,7 +757,6 @@ body.in-room .wrap { padding-bottom: 118px; }
    thumb-zone actions, chat never covers the star */
 .chat-fab { transition: bottom 0.18s var(--ease), transform 0.12s var(--ease), opacity 0.18s var(--ease); }
 .chat-fab.fab-hidden { opacity: 0; pointer-events: none; transform: scale(0.7); }
-.chat-panel { max-height: min(86dvh, calc(var(--vvh, 100dvh) * 0.92)); }
 .help-btn { width: 48px; height: 48px; min-width: 48px; }
 button, a { -webkit-tap-highlight-color: transparent; }
 .btn, .option, .game-row, .card, .pill, .seg button { touch-action: manipulation; }
@@ -867,7 +839,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
     background: linear-gradient(transparent, var(--cobalt) 34%);
   }
   body.in-room .wrap .btnrow { padding-right: 74px; }
-  .modal .btnrow, .chat-panel .btnrow { position: static; padding: 0; background: none; }
+  .modal .btnrow { position: static; padding: 0; background: none; }
   .btn { min-height: 60px; font-size: 18px; padding: 14px 22px; }
   .btnrow .btn { flex: 1 1 140px; }
 
@@ -886,8 +858,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
   }
   .help-modal { max-height: calc(var(--vvh, 100dvh) * 0.94); font-size: 16.5px; }
   .avatar-modal { max-height: calc(var(--vvh, 100dvh) * 0.94); }
-  .chat-panel { padding: 12px 14px calc(12px + env(safe-area-inset-bottom)); }
-  .chat-msgs { min-height: 90px; padding: 10px 2px; }
+    .chat-msgs { min-height: 90px; padding: 10px 2px; }
   .chat-bubble span { font-size: 16.5px; }
   .chat-quick button { min-height: 48px; font-size: 15.5px; }
   .chat-reacts button { min-height: 54px; }
@@ -919,8 +890,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
   .pill { min-height: 44px; }
   .hero h1 { font-size: clamp(44px, 13vh, 64px); }
   .footer { padding-top: 14px; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
-  .chat-panel { max-height: calc(var(--vvh, 100dvh) * 0.96); }
-  .modal { max-height: calc(var(--vvh, 100dvh) * 0.96); }
+    .modal { max-height: calc(var(--vvh, 100dvh) * 0.96); }
   .pass-screen { padding: 14px 8px; }
   .prompt { padding: 8px 2px; }
 }
@@ -932,11 +902,6 @@ button, a { -webkit-tap-highlight-color: transparent; }
   font-weight: 900; font-size: 16px;
 }
 .chat-fab svg { width: 26px; height: 26px; }
-.chat-grab {
-  width: 52px; height: 6px; border-radius: 999px;
-  background: var(--line); margin: 0 auto 10px;
-}
-.chat-panel { touch-action: pan-y; }
 .chat-quick {
   flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
   -webkit-overflow-scrolling: touch; padding-bottom: 12px;
@@ -948,8 +913,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .chat-compose .btn { min-width: 76px; font-size: 17px; }
 @media (max-width: 640px) {
   /* game peeks above the sheet, input rides the keyboard */
-  .chat-panel { max-height: min(74dvh, calc(var(--vvh, 100dvh) * 0.94)); }
-  .chat-head h3 { font-size: 24px; }
+    .chat-head h3 { font-size: 24px; }
   .chat-head .pill { min-height: 50px; min-width: 50px; }
   .chat-compose .input { min-height: 58px; }
   .chat-compose .btn { min-height: 58px; }
@@ -1054,3 +1018,176 @@ button.card { display: block; }
 
 /* tap feedback while a guest action waits for the poll */
 .tap-pending { opacity: 0.65; outline: 3px solid var(--marigold); outline-offset: 2px; }
+
+/* v18 chat in the page, not over it. desktop: side
+   column under score + feed, stretched to fill the gap.
+   phone: full-width card below game + feed, fab jumps
+   to it. bubbles both sides, own right, others left */
+.layout { grid-template-columns: minmax(0, 1fr) 400px; }
+.side-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.chat-card {
+  display: flex; flex-direction: column; min-height: 0;
+  padding: 16px 16px 14px; scroll-margin-top: 76px;
+}
+.chat-card.collapsed { padding-bottom: 12px; }
+.chat-collapse { min-width: 50px; min-height: 50px; justify-content: center; font-size: 18px; }
+.chat-badge.inline {
+  position: static; display: inline-block; vertical-align: 2px; margin-left: 4px;
+}
+.chat-preview {
+  margin: 8px 0 0; color: var(--muted); font-weight: 600; font-size: 15px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.chat-msgs-wrap { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.chat-msgs {
+  flex: 1; min-height: 180px; max-height: min(52dvh, 520px);
+  overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 12px 2px 10px; scrollbar-width: thin;
+}
+.chat-msg { margin-top: 9px; }
+.chat-msg.grouped { margin-top: 0; }
+.chat-msg .avatar.ghost-av { background: transparent; }
+.chat-bubble { max-width: 100%; }
+.chat-msg.mine .chat-bubble small { color: #6b4e00; }
+.chat-divider {
+  display: flex; align-items: center; gap: 10px; margin: 12px 0 4px;
+  color: var(--marigold); font-weight: 800; font-size: 13px;
+}
+.chat-divider::before, .chat-divider::after {
+  content: ""; flex: 1; border-top: 2px dashed var(--marigold); opacity: 0.7;
+}
+.chat-new-pill {
+  position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
+  z-index: 3; border: 3px solid var(--ink); border-radius: 999px;
+  background: var(--marigold); color: var(--ink);
+  font-weight: 900; font-size: 15px; padding: 10px 18px; min-height: 48px;
+  box-shadow: 4px 4px 0 var(--ink); white-space: nowrap;
+}
+.chat-new-pill:active { transform: translateX(-50%) scale(0.96); }
+.chat-card .chat-reacts { padding: 8px 0 8px; }
+.chat-card .chat-reacts button { min-height: 50px; }
+.chat-card .chat-quick { margin: 0 -16px; padding-left: 16px; padding-right: 16px; }
+.chat-compose .input { font-size: 17px; }
+
+@media (min-width: 861px) {
+  body.in-room .wrap { max-width: 1240px; }
+  /* side rail sticks and chat takes the leftover height,
+     so the column ends where the viewport does */
+  .side-col .players { max-height: 220px; overflow-y: auto; scrollbar-width: thin; }
+  .side-col .feed { max-height: 170px; }
+  /* chat sticks under the topbar once score + feed scroll
+     past, so it stays reachable through the whole game */
+  .side-col .chat-card { position: sticky; top: 76px; }
+  .side-col .chat-msgs { height: min(44dvh, 460px); min-height: 240px; max-height: none; flex: none; }
+}
+@media (max-width: 860px) {
+  .layout { grid-template-columns: 1fr; }
+  .chat-card { padding: 14px 14px 12px; }
+  .chat-msgs { height: min(46dvh, 460px); max-height: none; flex: none; }
+  .chat-card .chat-quick { margin: 0 -14px; padding-left: 14px; padding-right: 14px; }
+  .chat-compose .input, .chat-compose .btn { min-height: 58px; }
+}
+@media (max-width: 640px) {
+  .chat-head h3 { font-size: 24px; }
+  .chat-head .pill { min-height: 50px; }
+  .chat-bubble span { font-size: 16.5px; }
+  .chat-quick button { min-height: 48px; font-size: 15.5px; }
+  .chat-reacts button { min-height: 52px; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .chat-msgs { height: 52dvh; min-height: 120px; }
+  .side-col { max-height: none; position: static; }
+}
+.chat-msg { align-self: flex-start; max-width: 88%; }
+.chat-msg.mine { align-self: flex-end; }
+
+.chat-note {
+  margin: 10px 0 0; padding: 9px 13px; border-radius: 9px;
+  background: var(--marigold); color: var(--ink);
+  font-weight: 700; font-size: 14.5px; line-height: 1.55;
+}
+.chat-head h3 { min-width: 0; white-space: nowrap; }
+.chat-head .pill { flex: 0 0 auto; white-space: nowrap; }
+.chat-head { display: flex; align-items: center; gap: 9px; }
+.chat-head h3 { flex: 1; margin: 0; font-family: var(--bangla-display); font-size: 23px; }
+.chat-card .chat-note { color: var(--ink); }
+@media (min-width: 1101px) {
+  /* wide desktop: game | score+feed | chat. chat gets its
+     own full-height column instead of squeezing under feed */
+  .layout { grid-template-columns: minmax(0, 1fr) 290px; margin-right: 388px; }
+  .layout:not(:has(.chat-card)) { grid-template-columns: minmax(0, 1fr) 340px; margin-right: 0; }
+  .side-col .chat-card {
+    position: fixed; top: 76px; bottom: 16px; z-index: 30;
+    right: max(18px, calc(50vw - 602px)); width: 370px;
+  }
+  .side-col .chat-msgs { flex: 1; height: auto; min-height: 0; }
+  .side-col .chat-card.collapsed { bottom: auto; }
+}
+
+/* wave 2 ux fixes */
+.toast { pointer-events: none; }
+.card.join-card .tag { color: var(--ink); border-color: rgba(16, 30, 110, 0.45); }
+.card.join-card .tag.coral { color: #141b4d; border-color: var(--coral); }
+.player-row .name { flex: 1 1 auto; min-width: 110px; }
+.player-row .score { white-space: nowrap; }
+.side-col .player-row .kick { order: 3; }
+@media (max-width: 640px) {
+  .player-row .kick { order: 3; }
+  .podium .points-word { display: none; }
+  body.in-room .toast { bottom: calc(158px + env(safe-area-inset-bottom)); }
+}
+/* feed reactions: even rows, never a 5+1 orphan */
+.reacts { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+.reacts button { width: auto; height: 52px; }
+@media (max-width: 640px), (min-width: 1101px) {
+  .reacts { grid-template-columns: repeat(3, 1fr); }
+}
+/* quick phrases fade at the edge so the clip reads as scrollable */
+.chat-quick {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 38px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 38px), transparent);
+}
+.bottle-seat { max-width: 104px; }
+.bottle-seat small { max-width: 104px; font-size: 13px; }
+/* classes the markup already used but css never defined */
+.badge.gold { background: var(--marigold); color: var(--ink); }
+.btn.plum { background: #b388eb; color: #141b4d; }
+.pair-main { max-width: 660px; margin-inline: auto; }
+.chat-fab-label { white-space: nowrap; }
+@media (max-width: 860px) {
+  /* empty chat is a small card, not a tall blank one */
+  .chat-msgs {
+    height: auto; min-height: 120px;
+    max-height: min(46dvh, 460px); flex: none;
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .chat-msgs { height: 52dvh; min-height: 90px; }
+}
+@media (min-width: 1101px) {
+  /* fixed chat lane stays clear of the footer star */
+  body.in-room:has(.chat-card) .footer-in { margin-right: 388px; }
+}
+/* podium keeps score on the name line, lobby/scoreboard
+   names get the full first line and host buttons wrap */
+.podium .player-row .name { min-width: 0; }
+@media (max-width: 640px) {
+  .player-row:has(.kick) .name { flex: 1 1 calc(100% - 60px); }
+  .podium .player-row { gap: 8px; }
+  .podium .medal { width: 28px; flex-basis: 28px; }
+  .podium .player-row .avatar { width: 38px; height: 38px; flex-basis: 38px; }
+  .podium .player-row .score { font-size: 20px; }
+}
+.side-col .player-row:has(.kick) .name { flex: 1 1 calc(100% - 112px); }
+@media (min-width: 1101px) {
+  body.in-room:has(.chat-card) .footer-in { margin-right: 404px; }
+}
+
+/* would-you-rather round history */
+.wyr-history { display: grid; gap: 10px; margin: 10px 0 16px; text-align: left; }
+.wyr-row { border: 2px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.wyr-row.same { border-color: var(--marigold); }
+.wyr-row-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-weight: 800; margin-bottom: 6px; }
+.wyr-row-head .muted { margin-left: auto; }
+.wyr-pick { display: flex; gap: 8px; flex-wrap: wrap; padding: 3px 0; line-height: 1.45; }

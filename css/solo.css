@@ -592,3 +592,34 @@
   .solo-wordtile { width: clamp(46px, 15vw, 60px); height: clamp(46px, 15vw, 60px); }
   .daily-funnel .btn { flex: 1 1 auto; }
 }
+
+/* wave 2 ux fixes */
+.solo-btn-coral { background: var(--solo-coral); color: #141b4d; }
+.solo-mark-marigold { background: var(--solo-marigold); color: var(--solo-ink); }
+.solo-wyr-option { min-height: 68px; }
+.solo-card-help { width: 44px; height: 44px; min-width: 44px; }
+.solo-input { scroll-margin-bottom: 120px; }
+/* bn words shrink instead of splitting mid-syllable, and
+   the last row can scroll clear of the sticky buttons */
+.solo-wordgrid { padding-bottom: 88px; }
+.solo-word {
+  overflow-wrap: normal; word-break: keep-all; hyphens: none;
+  font-size: clamp(12px, 3.6vw, 16px); scroll-margin-bottom: 96px;
+}
+@media (max-width: 640px) {
+  .solo-card-help { width: 48px; height: 48px; min-width: 48px; }
+  .solo-word { font-size: clamp(12px, 3.6vw, 16px); min-height: 60px; }
+  .solo-wordboard { margin: 10px 0; gap: 7px; }
+}
+/* groups actions stay one row so the sticky bar is short */
+.solo-groups-actions { flex-wrap: nowrap; }
+.solo-groups-actions .solo-btn {
+  flex: 1 1 0; min-width: 0; padding: 10px 6px;
+  font-size: 15px; min-height: 54px;
+}
+@media (max-width: 640px) {
+  .solo-wordtile {
+    width: clamp(46px, 13vw, 60px); height: clamp(46px, 13vw, 60px);
+  }
+}
+.solo-groups-actions .solo-btn { white-space: nowrap; font-size: 14.5px; }

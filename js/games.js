@@ -1,12 +1,11 @@
 // game list + round engine. host (or the one phone) runs this.
-import { CONTENT } from "./content.js?v=17";
+import { CONTENT } from "./content.js?v=20";
 import {
-  CHAT_MAX_MSGS, CHAT_RATE_MS, LEGACY_AVATARS, POSTER_AVATARS, QUICK_PHRASES, REACTIONS,
+  CHAT_MAX_MSGS, CHAT_RATE_MS, POSTER_AVATARS, QUICK_PHRASES, REACTIONS,
   addScore, cleanAvatar, cleanChatText, comebackTarget, guessMatches, isAvatarValue, normalize, num,
   parseCustomWords, pick, shuffle, sortedPlayers, survivingClues, topVoted, uniqueName,
-} from "./logic.js?v=17";
+} from "./logic.js?v=20";
 
-export const AVATARS = LEGACY_AVATARS;
 export { POSTER_AVATARS, REACTIONS };
 
 export const GAMES = [
@@ -33,6 +32,14 @@ export const COMING_SOON = [
   { id: "drawchain", icon: "🎨", mood: "laugh", name: { en: "Draw Chain", bn: "আঁকার চেইন" } },
   { id: "werewolf", icon: "🐺", mood: "bluff", name: { en: "Werewolf Night", bn: "নেকড়ে রাত" } },
 ];
+
+// no winner to judge here: match %, team score or the
+// talk itself is the result, so points would only tie
+export const NO_POINT_GAMES = ["wouldrather", "deeptalk", "justone"];
+export function pointsMatter(session) {
+  if (!session || NO_POINT_GAMES.includes(session.gameId)) return false;
+  return ((session.data && session.data.config) || {}).scoring !== "off";
+}
 
 export function gameById(id) {
   return GAMES.find((g) => g.id === id);
@@ -63,7 +70,7 @@ export function newSession({ path, device, gameId, hostPlayer, code = "", maxPla
     hostId: hostPlayer ? hostPlayer.id : "",
     players: hostPlayer ? [hostPlayer] : [],
     phase: "lobby", round: 0, totalRounds: 3,
-    feed: [], data: {}, compat: { matches: 0, total: 0 }, streak: 0,
+    feed: [], data: {}, compat: { matches: 0, total: 0 }, streak: 0, wyrHistory: [], tdTurns: {},
     createdAt: Date.now(), expiresAt: Date.now() + 2 * 60 * 60 * 1000,
     locked: false, joinLock: false, paused: false, pausedAt: 0,
     chat: [], chatOn: true, chatAt: {}, reactions: [], reactAt: {},
@@ -128,7 +135,7 @@ function fresh(session, key, pool) {
 
 function resetRound(session) {
   const keep = { config: session.data.config };
-  session.data = { ...keep, phase: "play", submissions: {}, votes: {}, ready: {}, secrets: {}, result: null, scored: false };
+  session.data = { ...keep, phase: "play", submissions: {}, votes: {}, ready: {}, secrets: {}, result: null, scored: false, earned: {} };
 }
 
 // per player counters behind the recap awards
@@ -145,7 +152,14 @@ function score(session, pid, points) {
     mult *= 2;
     cb.earned = num(cb.earned, 0) + Math.round(points * mult / 2);
   }
+  const before = player(session, pid) ? num(player(session, pid).score, 0) : 0;
   addScore(session.players, pid, Math.round(points * mult));
+  // reveal shows the real gain, difficulty/comeback included
+  if (session.data && player(session, pid)) {
+    session.data.earned = session.data.earned || {};
+    session.data.earned[pid] = num(session.data.earned[pid], 0)
+      + (num(player(session, pid).score, 0) - before);
+  }
 }
 
 function bumpStat(session, pid, key, by = 1) {
@@ -163,8 +177,15 @@ function enterDiscuss(session) {
   session.data.endsAt = Date.now() + (num(cfg.discussSecs, 90) || 90) * 1000;
 }
 
-// answer clock for typed phases, only when the host set one
+function dropDeadline(session) {
+  delete session.data.endsAt;
+}
+
+// answer clock for typed phases, only when the host set one.
+// always clears the previous phase clock first: a deadline
+// must never carry over and fire in the next phase
 function armAnswerTimer(session) {
+  dropDeadline(session);
   const secs = num((session.data.config || {}).answerSecs, 0);
   if (secs > 0) session.data.endsAt = Date.now() + secs * 1000;
 }
@@ -269,6 +290,8 @@ export function applyConfig(session, config = {}) {
   session.players.forEach((p) => { p.score = 0; });
   session.compat = { matches: 0, total: 0 };
   session.streak = 0;
+  session.wyrHistory = [];
+  session.tdTurns = {};
   session.stats = {};
   session.againVotes = {};
   session.paused = false;
@@ -282,6 +305,7 @@ export function applyConfig(session, config = {}) {
 }
 
 function endRound(session, result) {
+  dropDeadline(session);
   session.data.phase = "roundEnd";
   session.data.result = result;
 }
@@ -309,6 +333,8 @@ export function rematch(session) {
   session.players.forEach((p) => { p.score = 0; });
   session.compat = { matches: 0, total: 0 };
   session.streak = 0;
+  session.wyrHistory = [];
+  session.tdTurns = {};
   session.stats = {};
   session.againVotes = {};
   session.paused = false;
@@ -435,7 +461,7 @@ function initRound(session) {
   // team games and two-player games sit this out
   if (config.comeback !== "off" && config.scoring !== "off"
     && session.totalRounds >= 2 && session.round >= session.totalRounds
-    && session.gameId !== "justone") {
+    && !["justone", "wouldrather", "deeptalk", "forehead", "whoami", "truthdare"].includes(session.gameId)) {
     const target = comebackTarget(session.players);
     if (target) {
       d.comeback = { pid: target.id, earned: 0 };
@@ -810,7 +836,10 @@ function tallyFakingVotes(session) {
   d.accusedId = d.tied ? "" : top.id;
   d.caught = !d.tied && (fakerIds.includes(top.id) || top.id === d.mrWhiteId);
   if (d.caught) d.guesserId = top.id;
-  if (d.caught && d.mode !== "number" && player(session, top.id)) d.phase = "lastGuess";
+  if (d.caught && d.mode !== "number" && player(session, top.id)) {
+    d.phase = "lastGuess";
+    dropDeadline(session);
+  }
   else finishFaking(session, false);
 }
 
@@ -832,11 +861,25 @@ function finishMaybe(session) {
       }
     }
   });
+  const right = {};
+  for (const pl of session.players) {
+    const partner = session.players.find((x) => x.id !== pl.id);
+    const partnerFaking = d.truth === "diff" || d.truth === "bothFaking" || (partner && partner.id === d.fakerId);
+    right[pl.id] = (d.votes[pl.id] === "faking") === partnerFaking;
+  }
   endRound(session, {
-    truth: d.truth, word: d.item, wordB: d.itemB || null,
+    truth: d.truth, word: d.item, wordB: d.itemB || null, votes: d.votes, right,
     fakerId: d.fakerId, fakerName: nameOf(session, d.fakerId),
     series: (d.config || {}).maybeSeries === "on" ? { ...(session.maybeWins || {}) } : null,
   });
+}
+
+// vote options are picked by number only. an author id is
+// public in room state, so accepting one would let a crafted
+// client vote for a person instead of the anonymous option
+function optionAt(options, value) {
+  if (!Number.isInteger(value) && !/^\d+$/.test(String(value))) return null;
+  return options[Number(value)] || null;
 }
 
 function buildVoteOptions(session) {
@@ -857,7 +900,6 @@ function buildVoteOptions(session) {
     if (index >= 0) d.secrets[p.id] = { optionIndex: index };
   }
   d.phase = "vote";
-  delete d.endsAt;
   armAnswerTimer(session);
 }
 
@@ -928,7 +970,7 @@ function finishTwoTruths(session) {
   // until the subject tells the story behind it
   if ((d.config || {}).storyReveal === "on" && d.phase !== "story" && !d.storyDone) {
     d.phase = "story";
-    delete d.endsAt;
+    dropDeadline(session);
     return;
   }
   scoreOnce(session, () => {
@@ -968,41 +1010,56 @@ function finishKnowMe(session) {
   endRound(session, { prompt: d.prompt, submissions: d.submissions, right: { [a.id]: aRight, [b.id]: bRight } });
 }
 
+// no points here, there is no wrong pick. match % and
+// the streak are the score, history shows every round
+function commitWouldRather(session, result) {
+  if (result.committed) return;
+  result.committed = true;
+  session.compat = session.compat || { matches: 0, total: 0 };
+  session.compat.total += 1;
+  if (result.same) {
+    session.compat.matches += 1;
+    session.streak = num(session.streak, 0) + 1;
+  } else session.streak = 0;
+  session.wyrHistory = session.wyrHistory || [];
+  session.wyrHistory.push({
+    round: session.round, prompt: result.prompt,
+    picks: result.submissions, predicts: result.predicts,
+    predictRight: result.predictRight, same: result.same,
+    matches: session.compat.matches, total: session.compat.total,
+    streak: session.streak,
+  });
+  result.history = session.wyrHistory;
+  result.matches = session.compat.matches;
+  result.total = session.compat.total;
+  result.streak = session.streak;
+}
+
 function finishWouldRather(session) {
   const d = session.data;
   const entries = Object.entries(d.submissions || {});
   if (entries.length < 2) return;
   const pickOf = (v) => (v && typeof v === "object" ? v.pick : v);
   const picks = entries.map(([, v]) => pickOf(v));
-  const same = picks[0] === picks[1];
-  scoreOnce(session, () => {
-    session.compat.total += 1;
-    if (same) {
-      session.compat.matches += 1;
-      session.streak += 1;
-      session.players.forEach((p) => score(session, p.id, 50));
-    } else session.streak = 0;
-    // predict the group: call your partner's pick for a bonus
-    if ((d.config || {}).wyrPredict === "on") {
-      for (const [pid, v] of entries) {
-        const partner = entries.find(([id]) => id !== pid);
-        if (partner && v && typeof v === "object" && v.predict
-          && v.predict === pickOf(partner[1])) score(session, pid, 50);
-      }
-    }
-  });
   const plain = Object.fromEntries(entries.map(([id, v]) => [id, pickOf(v)]));
   const predicts = Object.fromEntries(entries
     .filter(([, v]) => v && typeof v === "object" && v.predict)
     .map(([id, v]) => [id, v.predict]));
-  const result = { prompt: d.prompt, submissions: plain, predicts, same };
+  const predictRight = {};
+  for (const [pid, guess] of Object.entries(predicts)) {
+    const partner = entries.find(([id]) => id !== pid);
+    predictRight[pid] = !!partner && guess === pickOf(partner[1]);
+  }
+  const result = { prompt: d.prompt, submissions: plain, predicts, predictRight, same: picks[0] === picks[1] };
   if ((d.config || {}).wyrDefend === "on" && d.phase !== "defend") {
-    // ten seconds to defend your pick before the reveal settles
+    // hold compat/history back too, or the scoreboard
+    // would give the answer away during the defend talk
     d.pendingResult = result;
     d.phase = "defend";
     d.endsAt = Date.now() + 10000;
     return;
   }
+  commitWouldRather(session, result);
   endRound(session, result);
 }
 
@@ -1012,7 +1069,6 @@ function openJustOneGuess(session) {
   d.surviving = survivingClues(clues);
   d.cancelledCount = clues.length - d.surviving.length;
   d.phase = "guess";
-  delete d.endsAt;
   armAnswerTimer(session);
 }
 
@@ -1020,16 +1076,20 @@ function openJustOneGuess(session) {
 function settleProgress(session) {
   const d = session.data;
   if (session.phase !== "play" || !d || d.phase === "roundEnd") return;
-  const ready = () => { if (allIn(session, d.ready)) { if (d.clueMode === "type") d.phase = "clues"; else enterDiscuss(session); } };
+  const ready = () => {
+    if (!allIn(session, d.ready)) return;
+    if (d.clueMode === "type") { d.phase = "clues"; dropDeadline(session); }
+    else enterDiscuss(session);
+  };
   switch (session.gameId) {
     case "faking":
       if (d.phase === "secret") ready();
-      else if (d.phase === "clues" && allIn(session, d.submissions)) d.phase = "vote";
+      else if (d.phase === "clues" && allIn(session, d.submissions)) { d.phase = "vote"; dropDeadline(session); }
       else if (d.phase === "vote" && allIn(session, d.votes)) tallyFakingVotes(session);
       break;
     case "maybe":
       if (d.phase === "secret") ready();
-      else if (d.phase === "clues" && allIn(session, d.submissions)) d.phase = "call";
+      else if (d.phase === "clues" && allIn(session, d.submissions)) { d.phase = "call"; dropDeadline(session); }
       else if (d.phase === "call" && allIn(session, d.votes)) finishMaybe(session);
       break;
     case "secret":
@@ -1131,6 +1191,7 @@ function removePlayer(session, targetId) {
   if (session.phase !== "play" || d.phase === "roundEnd") return target;
   if (session.players.length < minPlayers(session)) {
     // not enough people left to keep playing this game
+    dropDeadline(session);
     session.phase = "results";
     feed(session, "🏆", "Game finished", "খেলা শেষ");
     return target;
@@ -1171,6 +1232,7 @@ function removePlayer(session, targetId) {
     d.choice = "";
     d.bottle = null;
     d.phase = "spin";
+    dropDeadline(session);
   }
   if (session.gameId === "whoami" && d.turnId === targetId) {
     endRound(session, {
@@ -1218,8 +1280,8 @@ export function computeAwards(session) {
     const award = AWARD_KEYS.find(([key]) => holder[key] === p.id);
     let titleKey = award ? award[1] : "";
     if (!titleKey && session.path === "partner" && compatPct !== null && compatPct >= 80) titleKey = "awardCompat";
-    if (!titleKey && i === 0) titleKey = "titleChampion";
-    if (!titleKey && i === 1) titleKey = "titleRunner";
+    if (!titleKey && pointsMatter(session) && i === 0) titleKey = "titleChampion";
+    if (!titleKey && pointsMatter(session) && i === 1) titleKey = "titleRunner";
     if (!titleKey) { titleKey = FUN_TITLES[funAt % FUN_TITLES.length]; funAt += 1; }
     return {
       pid: p.id, name: p.name, avatar: p.avatar, score: num(p.score, 0),
@@ -1238,7 +1300,6 @@ export function forceAdvance(session) {
   switch (d.phase) {
     case "countdown":
       d.phase = session.device === "one" ? "hostPick" : "vote";
-      delete d.endsAt;
       armAnswerTimer(session);
       return true;
     case "revealCountdown":
@@ -1246,6 +1307,7 @@ export function forceAdvance(session) {
       delete d.pendingResult;
       return true;
     case "defend":
+      if (session.gameId === "wouldrather" && d.pendingResult) commitWouldRather(session, d.pendingResult);
       endRound(session, d.pendingResult || { skipped: true });
       delete d.pendingResult;
       return true;
@@ -1272,17 +1334,23 @@ export function forceAdvance(session) {
     case "secret":
       for (const p of session.players) d.ready[p.id] = true;
       if (session.gameId === "secret") { d.phase = "play"; armAnswerTimer(session); }
-      else if (d.clueMode === "type") d.phase = "clues";
+      else if (d.clueMode === "type") { d.phase = "clues"; dropDeadline(session); }
       else enterDiscuss(session);
       return true;
     case "discuss":
+      // the discuss clock dies here, or the next timer tick
+      // would force-advance the vote before anyone taps
       d.phase = session.gameId === "maybe" ? "call" : "vote";
+      dropDeadline(session);
       return true;
     case "clues":
       if (session.gameId === "justone") {
         if (Object.keys(d.submissions || {}).length) openJustOneGuess(session);
         else endSkipped();
-      } else d.phase = session.gameId === "maybe" ? "call" : "vote";
+      } else {
+        d.phase = session.gameId === "maybe" ? "call" : "vote";
+        dropDeadline(session);
+      }
       return true;
     case "input": {
       const count = Object.keys(d.submissions || {}).length;
@@ -1493,6 +1561,9 @@ export function applyAction(session, action) {
       session.players.forEach((pl) => { pl.score = 0; });
       session.compat = { matches: 0, total: 0 };
       session.streak = 0;
+      session.wyrHistory = [];
+      session.tdTurns = {};
+      session.justScore = 0;
       session.stats = {};
       session.againVotes = {};
       session.paused = false;
@@ -1535,14 +1606,17 @@ export function applyAction(session, action) {
     case "faking": {
       if (action.type === "ready" && d.phase === "secret") {
         d.ready[pid] = true;
-        if (allIn(session, d.ready)) { if (d.clueMode === "type") d.phase = "clues"; else enterDiscuss(session); }
+        if (allIn(session, d.ready)) {
+          if (d.clueMode === "type") { d.phase = "clues"; dropDeadline(session); }
+          else enterDiscuss(session);
+        }
       } else if (action.type === "clue" && d.phase === "clues" && text(value, 80) && d.submissions[pid] === undefined) {
         d.submissions[pid] = text(value, 80);
         feed(session, "💬", nameOf(session, pid) + ": " + d.submissions[pid], nameOf(session, pid) + ": " + d.submissions[pid]);
-        if (allIn(session, d.submissions)) d.phase = "vote";
+        if (allIn(session, d.submissions)) { d.phase = "vote"; dropDeadline(session); }
       } else if (action.type === "toVote" && d.phase === "discuss" && isHost) {
         d.phase = "vote";
-        delete d.endsAt;
+        dropDeadline(session);
       } else if (action.type === "vote" && d.phase === "vote" && value !== pid && player(session, value) && d.votes[pid] === undefined) {
         d.votes[pid] = value;
         if (allIn(session, d.votes)) tallyFakingVotes(session);
@@ -1554,13 +1628,19 @@ export function applyAction(session, action) {
     case "maybe": {
       if (action.type === "ready" && d.phase === "secret") {
         d.ready[pid] = true;
-        if (allIn(session, d.ready)) { if (d.clueMode === "type") d.phase = "clues"; else enterDiscuss(session); }
+        if (allIn(session, d.ready)) {
+          if (d.clueMode === "type") { d.phase = "clues"; dropDeadline(session); }
+          else enterDiscuss(session);
+        }
       } else if (action.type === "clue" && d.phase === "clues" && text(value, 80) && d.submissions[pid] === undefined) {
         d.submissions[pid] = text(value, 80);
         feed(session, "💬", nameOf(session, pid) + ": " + d.submissions[pid], nameOf(session, pid) + ": " + d.submissions[pid]);
-        if (allIn(session, d.submissions)) d.phase = "call";
+        if (allIn(session, d.submissions)) { d.phase = "call"; dropDeadline(session); }
       } else if (action.type === "toVote" && d.phase === "discuss" && isHost) {
+        // same as faking: the discuss clock must not run
+        // invisibly into the call phase
         d.phase = "call";
+        dropDeadline(session);
       } else if (action.type === "call" && d.phase === "call" && (value === "faking" || value === "real") && d.votes[pid] === undefined) {
         d.votes[pid] = value;
         if (allIn(session, d.votes)) finishMaybe(session);
@@ -1580,7 +1660,8 @@ export function applyAction(session, action) {
         d.claims[value].caughtBy = pid;
         feed(session, "🚨", nameOf(session, pid) + " says caught!", nameOf(session, pid) + " বলছে ধরা পড়েছে!");
       } else if (action.type === "settle" && d.phase === "play" && value && value.targetId !== pid
-        && d.claims[value.targetId] && d.claims[value.targetId].status !== "settled") {
+        && d.claims[value.targetId] && d.claims[value.targetId].status !== "settled"
+        && (session.players.length <= 2 || d.claims[value.targetId].caughtBy !== pid)) {
         // anyone except the claimer can settle, so a host who
         // claims is not stuck waiting on themselves
         const claim = d.claims[value.targetId];
@@ -1683,9 +1764,10 @@ export function applyAction(session, action) {
       break;
     }
     case "justone": {
+      const clueWord = normalize(text(value, 30).split(/\s+/)[0]);
+      const answerWords = [...normalize((d.word || {}).en).split(" "), ...normalize((d.word || {}).bn).split(" ")];
       if (action.type === "clue" && d.phase === "clues" && pid !== d.guesserId && text(value, 30) && d.submissions[pid] === undefined
-        && normalize(text(value, 30).split(/\s+/)[0]) !== normalize(d.word.en)
-        && normalize(text(value, 30).split(/\s+/)[0]) !== normalize(d.word.bn)) {
+        && clueWord && !answerWords.includes(clueWord)) {
         // the clue cannot just be the word itself
         d.submissions[pid] = text(value, 30).split(/\s+/)[0];
         if (allIn(session, d.submissions, d.guesserId)) openJustOneGuess(session);
@@ -1693,10 +1775,7 @@ export function applyAction(session, action) {
         const right = guessMatches(value, [d.word.en, d.word.bn]);
         if (right) {
           session.justScore = num(session.justScore, 0) + 1;
-          scoreOnce(session, () => {
-            session.players.forEach((p) => score(session, p.id, 50));
-            bumpStat(session, pid, "sharp");
-          });
+          scoreOnce(session, () => bumpStat(session, pid, "sharp"));
         }
         endRound(session, {
           right, word: d.word, guess: text(value, 60),
@@ -1730,10 +1809,7 @@ export function applyAction(session, action) {
         if (allIn(session, d.submissions)) buildVoteOptions(session);
       } else if (action.type === "vote" && d.phase === "vote" && d.votes[pid] === undefined) {
         // guests vote by option number, so author ids stay private
-        const options = d.options || [];
-        let option = null;
-        if (Number.isInteger(value) || /^\d+$/.test(String(value))) option = options[Number(value)];
-        else option = options.find((o) => o.id === value);
+        const option = optionAt(d.options || [], value);
         if (!option || option.id === pid) return { error: "own" };
         if (option.hidden) return { error: "hidden" };
         d.votes[pid] = option.id;
@@ -1742,8 +1818,7 @@ export function applyAction(session, action) {
       } else if (action.type === "crownVote" && session.gameId === "caption"
         && (d.config || {}).captionAudience === "on" && d.phase === "vote") {
         d.crownVotes = d.crownVotes || {};
-        const options = d.options || [];
-        const option = options[Number(value)];
+        const option = optionAt(d.options || [], value);
         if (!option || option.id === pid || option.hidden) return { error: "own" };
         if (d.crownVotes[pid] !== undefined) return { error: "phase" };
         d.crownVotes[pid] = option.id;
@@ -1751,7 +1826,7 @@ export function applyAction(session, action) {
       } else if (action.type === "hideCaption" && session.gameId === "caption"
         && d.phase === "vote" && isHost) {
         // host moderation: hidden captions cannot be voted for
-        const option = (d.options || [])[Number(value)];
+        const option = optionAt(d.options || [], value);
         if (!option) return { error: "bad" };
         option.hidden = true;
         for (const [voter, target] of Object.entries(d.votes)) {
@@ -1767,13 +1842,12 @@ export function applyAction(session, action) {
       if (action.type === "countdownDone" && d.phase === "countdown" && isHost
         && Date.now() >= num(d.endsAt, 0) - 250) {
         d.phase = session.device === "one" ? "hostPick" : "vote";
-        delete d.endsAt;
         armAnswerTimer(session);
       } else if (action.type === "hostPick" && d.phase === "hostPick" && isHost && player(session, value)) {
         d.votes = { host: value };
         scoreOnce(session, () => score(session, value, 50));
         endRound(session, { winnerId: value, winnerIds: [value], tied: false, votes: d.votes, prompt: d.prompt });
-      } else if (action.type === "vote" && d.phase === "vote" && player(session, value) && d.votes[pid] === undefined) {
+      } else if (action.type === "vote" && d.phase === "vote" && value !== pid && player(session, value) && d.votes[pid] === undefined) {
         d.votes[pid] = value;
         if (allIn(session, d.votes)) finishMostLikely(session);
       } else return { error: "phase" };
@@ -1783,7 +1857,10 @@ export function applyAction(session, action) {
       if (action.type === "spin" && d.phase === "spin" && isHost && !d.bottle) {
         // bottle lands on a player: everyone animates to the
         // same angle from the same start time, then choose opens
-        const target = pick(session.players);
+        session.tdTurns = session.tdTurns || {};
+        const fewest = Math.min(...session.players.map((pl) => num(session.tdTurns[pl.id], 0)));
+        const target = pick(session.players.filter((pl) => num(session.tdTurns[pl.id], 0) === fewest));
+        session.tdTurns[target.id] = num(session.tdTurns[target.id], 0) + 1;
         const idx = session.players.indexOf(target);
         d.currentId = target.id;
         d.bottle = {
@@ -1834,7 +1911,6 @@ export function applyAction(session, action) {
         d.statements = value.texts.map((x) => text(x, 120));
         d.lieIndex = Number(value.lieIndex);
         d.phase = "vote";
-        delete d.endsAt;
         armAnswerTimer(session);
       } else if (action.type === "vote" && d.phase === "vote" && pid !== d.subjectId && d.votes[pid] === undefined
         && ((typeof value === "number" && [0, 1, 2].includes(value))
@@ -1883,6 +1959,7 @@ export function applyAction(session, action) {
         } else d.submissions[pid] = value && typeof value === "object" ? value.pick : value;
         if (session.players.length >= 2 && allIn(session, d.submissions)) finishWouldRather(session);
       } else if (action.type === "defendDone" && d.phase === "defend" && isHost) {
+        if (d.pendingResult) commitWouldRather(session, d.pendingResult);
         endRound(session, d.pendingResult || { skipped: true });
         delete d.pendingResult;
       } else return { error: "phase" };

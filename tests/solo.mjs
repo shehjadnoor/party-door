@@ -137,8 +137,8 @@ check("quiz pool and cycle", () => {
   }
   const days = quizCycleDays();
   assert.ok(days >= 80, "quiz cycle " + days);
-  assert.equal(QUIZ.filter((q) => q.scope === "bd").length, 243);
-  assert.equal(QUIZ.filter((q) => q.scope === "global").length, 564);
+  assert.equal(QUIZ.filter((q) => q.scope === "bd").length, 261);
+  assert.equal(QUIZ.filter((q) => q.scope === "global").length, 594);
   // no duplicate questions in either language
   assert.equal(new Set(QUIZ.map((q) => q.q.en.toLowerCase())).size, QUIZ.length);
   assert.equal(new Set(QUIZ.map((q) => q.q.bn)).size, QUIZ.length);

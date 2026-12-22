@@ -27,8 +27,8 @@ export const HELP = {
       bn: "রেডি চাপো, লাগলে ক্লু লেখো, তারপর নামে ট্যাপ করে ভোট দাও। ধরা পড়া ফাঁকিবাজ শেষ আন্দাজটা লিখবে।",
     },
     scoring: {
-      en: "Caught: everyone who voted for the faker gets 100 points, and the faker gets 100 if the last guess is right. Escaped: the faker gets 150 points.",
-      bn: "ধরা পড়লে: যারা ফাঁকিবাজকে ভোট দিয়েছে তারা ১০০ পয়েন্ট করে পাবে, আর শেষ আন্দাজ ঠিক হলে ফাঁকিবাজও ১০০ পাবে। পালিয়ে গেলে ফাঁকিবাজ পাবে ১৫০ পয়েন্ট।",
+      en: "Caught: everyone who voted for the faker gets 100 points, the faker gets 100 if the last guess is right (150 for Mr. White), and any other impostor nobody caught gets 100. Escaped: each impostor and Mr. White gets 150 points.",
+      bn: "ধরা পড়লে: যারা ফাঁকিবাজকে ভোট দিয়েছে তারা ১০০ পয়েন্ট করে পাবে, শেষ আন্দাজ ঠিক হলে ফাঁকিবাজ পাবে ১০০ (মিস্টার হোয়াইট হলে ১৫০), আর ধরা না পড়া অন্য ফাঁকিবাজ পাবে ১০০। পালিয়ে গেলে প্রত্যেক ফাঁকিবাজ আর মিস্টার হোয়াইট পাবে ১৫০ পয়েন্ট।",
     },
     example: {
       en: "The word is “cha”. Real players say “hot” and “adda”. The faker, who never saw it, says “cold” — and the room smells it.",
@@ -56,13 +56,13 @@ export const HELP = {
         "নিজের মিশনটা গোপনে পড়ো, তারপর রেডি চাপো। স্ক্রিনটা কাউকে দেখিও না।",
         "আড্ডার মাঝে যতটা স্বাভাবিকভাবে পারো মিশনটা করে ফেলো।",
         "হয়ে গেলে ক্লেইম চাপো, যাতে সবাই জানে তুমি দাবি করছো।",
-        "কেউ দেখে ফেললে, মীমাংসা হওয়ার আগে সে তোমার নামে “ধরা পড়েছে” চাপবে।",
-        "অন্য কেউ মীমাংসা করবে: হলে “হয়েছে”, ধরা পড়লে “ধরা পড়েছে”। সময় শেষ হলে হোস্ট রাউন্ড শেষ করবে।",
+        "কেউ দেখে ফেললে, ঠিক হওয়ার আগেই সে তোমার নামে “ধরা পড়েছে” চাপবে।",
+        "অন্য কেউ ঠিক করবে: হলে “হয়েছে”, ধরা পড়লে “ধরা পড়েছে”। সময় শেষ হলে হোস্ট রাউন্ড শেষ করবে।",
       ],
     },
     controls: {
       en: "Tap Ready, then Claim when done. Tap Caught on a claim you spotted, and Done or Caught to settle someone else's claim.",
-      bn: "রেডি চাপো, হয়ে গেলে ক্লেইম চাপো। কারো দাবি ধরে ফেললে “ধরা পড়েছে” চাপো, আর অন্যের দাবি মীমাংসা করতে “হয়েছে” বা “ধরা পড়েছে” চাপো।",
+      bn: "রেডি চাপো, হয়ে গেলে ক্লেইম চাপো। কারো দাবি ধরে ফেললে “ধরা পড়েছে” চাপো, আর অন্যের দাবি ঠিক করতে “হয়েছে” বা “ধরা পড়েছে” চাপো।",
     },
     scoring: {
       en: "A mission that counts is worth 100 points. If you are caught, the person who caught you gets 50 points instead.",
@@ -91,9 +91,9 @@ export const HELP = {
       ],
       bn: [
         "প্রশ্নটা পড়ে এমন ভুয়া উত্তর লেখো যেটা সত্যি হতেও পারে।",
-        "সব ভুয়া উত্তরের সাথে আসলটা মিশিয়ে নাম ছাড়া দেখানো হবে।",
+        "সব ভুয়া উত্তরের সাথে আসলটা মিশিয়ে নাম ছাড়াই আসবে।",
         "যেটা আসল মনে হয় সেটায় ভোট দাও। নিজেরটায় ভোট দেওয়া যাবে না।",
-        "শেষে আসল উত্তরটা আর কে কাকে ঠকিয়েছে সেটা দেখানো হবে।",
+        "শেষে আসল উত্তরটা আর কে কাকে ঠকিয়েছে সেটা খুলবে।",
       ],
     },
     controls: {
@@ -129,7 +129,7 @@ export const HELP = {
         "যার পালা, সে নিজের সম্পর্কে ৩টা কথা লিখবে।",
         "কোনটা মিথ্যা সেটা সে মার্ক করে রাখবে। বাকিরা সেটা দেখবে না।",
         "বাকি সবাই ভোট দেবে কোনটা মিথ্যা মনে হয়।",
-        "শেষে মিথ্যাটা দেখানো হবে, কে ধরেছে আর কে ঠকেছে সেটাও।",
+        "শেষে মিথ্যাটা খুলবে, কে ধরেছে আর কে ঠকেছে সেটাও।",
       ],
     },
     controls: {
@@ -152,7 +152,7 @@ export const HELP = {
   maybe: {
     goal: {
       en: "A two-player guessing game: is your partner really seeing the word, or faking it? Maybe you both are.",
-      bn: "দুইজনের আন্দাজের খেলা: তোমার সঙ্গী কি সত্যিই শব্দটা দেখছে, নাকি ফাঁকি দিচ্ছে? হয়তো দুইজনই ফাঁকি দিচ্ছো।",
+      bn: "দুইজনের আন্দাজের খেলা: তোমার মানুষটা কি সত্যিই শব্দটা দেখছে, নাকি ফাঁকি দিচ্ছে? হয়তো দুইজনই ফাঁকি দিচ্ছো।",
     },
     steps: {
       en: [
@@ -162,23 +162,23 @@ export const HELP = {
         "The truth comes out: both knew, one was faking, or both were faking.",
       ],
       bn: [
-        "শুধু নিজের স্ক্রিন দেখো। তুমি শব্দটা দেখতেও পারো, ফাঁকিও দিতে পারো — তোমার সঙ্গীর বেলায়ও একই কথা।",
+        "শুধু নিজের স্ক্রিন দেখো। তুমি শব্দটা দেখতেও পারো, ফাঁকিও দিতে পারো — তোমার মানুষটার বেলায়ও একই কথা।",
         "রেডি চাপো, তারপর মুখে ক্লু বদলাবদলি করো। টাইপ মোড থাকলে একটা করে ক্লু লেখো।",
-        "দুইজনই গোপনে বলো: তোমার সঙ্গী আসল, নাকি ফাঁকি দিচ্ছে?",
+        "দুইজনই গোপনে বলো: তোমার মানুষটা আসল, নাকি ফাঁকি দিচ্ছে?",
         "শেষে সত্যিটা বের হবে: দুইজনই জানতে, একজন ফাঁকি দিচ্ছিল, নাকি দুইজনই ফাঁকি দিচ্ছিলে।",
       ],
     },
     controls: {
       en: "Tap Ready, give your clue, then tap Real or Faking for your partner.",
-      bn: "রেডি চাপো, ক্লু দাও, তারপর সঙ্গীর জন্য “আসল” বা “ফাঁকি দিচ্ছে” চাপো।",
+      bn: "রেডি চাপো, ক্লু দাও, তারপর তোমার মানুষটার জন্য “আসল” বা “ফাঁকি দিচ্ছে” চাপো।",
     },
     scoring: {
       en: "Calling your partner correctly earns 100 points. Both of you can score in the same round.",
-      bn: "সঙ্গীকে ঠিকমতো ধরতে পারলে ১০০ পয়েন্ট। একই রাউন্ডে দুইজনই পয়েন্ট পেতে পারো।",
+      bn: "তোমার মানুষটাকে ঠিকমতো ধরতে পারলে ১০০ পয়েন্ট। একই রাউন্ডে দুইজনই পয়েন্ট পেতে পারো।",
     },
     example: {
       en: "Your partner's clue is oddly vague. Are they bluffing — or do you just not know the word yourself?",
-      bn: "তোমার সঙ্গীর ক্লুটা কেমন যেন ঝাপসা। সে কি ফাঁকি দিচ্ছে — নাকি তুমি নিজেই শব্দটা জানো না?",
+      bn: "তোমার মানুষটার ক্লুটা কেমন যেন ঝাপসা। সে কি ফাঁকি দিচ্ছে — নাকি তুমি নিজেই শব্দটা জানো না?",
     },
     hint: {
       en: "Never assume only one of you can be faking.",
@@ -201,7 +201,7 @@ export const HELP = {
         "প্রশ্নটা পড়ে তোমার সবচেয়ে মজার উত্তরটা লেখো।",
         "সব উত্তর নাম ছাড়া, এলোমেলো 순서ে আসবে।",
         "সবচেয়ে মজারটায় ভোট দাও। নিজেরটায় ভোট দেওয়া যাবে না।",
-        "জয়ীকে দেখানো হবে। ওপরে টাই হলে জয়টা ভাগ হয়ে যাবে।",
+        "জয়ীর নাম আসবে। ওপরে টাই হলে জয়টা ভাগ হয়ে যাবে।",
       ],
     },
     controls: {
@@ -209,8 +209,8 @@ export const HELP = {
       bn: "উত্তরটা লেখো, লক চাপো, তারপর যেটায় ভোট দিতে চাও সেটায় ট্যাপ করো।",
     },
     scoring: {
-      en: "The most-voted answer earns 100 points. If answers tie at the top, each tied writer gets 100.",
-      bn: "সবচেয়ে বেশি ভোট পাওয়া উত্তর পাবে ১০০ পয়েন্ট। ওপরে টাই হলে টাই হওয়া সবাই ১০০ করে পাবে।",
+      en: "The most-voted answer earns 100 points. If answers tie at the top, each tied writer gets 100. The audience crown, when on, adds 50 to its winner.",
+      bn: "সবচেয়ে বেশি ভোট পাওয়া উত্তর পাবে ১০০ পয়েন্ট। ওপরে টাই হলে টাই হওয়া সবাই ১০০ করে পাবে। সবার ভোটের মুকুট চালু থাকলে সেটার জয়ী বাড়তি ৫০ পাবে।",
     },
     example: {
       en: "Prompt: “The rickshaw puller said…” — short, sharp answers usually beat long stories.",
@@ -237,7 +237,7 @@ export const HELP = {
         "প্রশ্নটা পড়ো, যেমন “ক্লাসে ঘুমিয়ে পড়ার সম্ভাবনা কার বেশি”।",
         "আলাদা ফোনে সবাই গোপনে ভোট দেবে। নিজেকেও ভোট দেওয়া যায়।",
         "এক ফোনে খেললে সবাই একসাথে আঙুল দেখাবে, হোস্ট জয়ীকে ট্যাপ করবে।",
-        "সবচেয়ে বেশি ভোট পাওয়া জন মুকুট পাবে। টাই হলে মুকুট ভাগ হবে।",
+        "যে সবচেয়ে বেশি ভোট পাবে সে মুকুট পাবে। টাই হলে মুকুট ভাগ হবে।",
       ],
     },
     controls: {
@@ -246,7 +246,7 @@ export const HELP = {
     },
     scoring: {
       en: "The crowned person gets 50 points, and everyone who voted for them gets 25. On one phone, only the crowned person gets the 50.",
-      bn: "মুকুট পাওয়া জন পাবে ৫০ পয়েন্ট, আর যারা তাকে ভোট দিয়েছে তারা পাবে ২৫ করে। এক ফোনে খেললে শুধু মুকুট পাওয়া জনই ৫০ পাবে।",
+      bn: "যে মুকুট পাবে সে পাবে ৫০ পয়েন্ট, আর যারা তাকে ভোট দিয়েছে তারা পাবে ২৫ করে। এক ফোনে খেললে শুধু মুকুট পাওয়া মানুষটাই ৫০ পাবে।",
     },
     example: {
       en: "“Most likely to reply after 3 days” — if the whole room picks the same friend, that friend takes the crown.",
@@ -310,13 +310,13 @@ export const HELP = {
         "যার পালা সে ফোনটা কপালে ধরবে, স্ক্রিনটা বাকিদের দিকে। সে শব্দটা কখনোই দেখবে না।",
         "বাকিরা শব্দটা দেখে ক্লু চেঁচিয়ে বলবে — অভিনয় করো, বর্ণনা দাও, কিন্তু শব্দটাই বলে দিও না।",
         "টাইমার চলতে থাকবে, আর সে মুখে আন্দাজ করতেই থাকবে।",
-        "ধরে ফেললে বিচারক “ঠিক” চাপবে, নতুন শব্দ আসবে। আটকে গেলে “পাস” চাপো, নতুন শব্দ আসবে, কোনো শাস্তি নেই।",
+        "ধরে ফেললে যে দেখছে সে “ঠিক” চাপবে, নতুন শব্দ আসবে। আটকে গেলে “পাস” চাপো, নতুন শব্দ আসবে, কোনো শাস্তি নেই।",
         "সময় শেষ হলে রাউন্ড শেষ, পরের জন ফোনটা ধরবে।",
       ],
     },
     controls: {
       en: "The judge (or anyone, on one phone) taps Correct or Pass. The holder just talks and guesses.",
-      bn: "বিচারক (এক ফোনে যে কেউ) “ঠিক” বা “পাস” চাপবে। যার কপালে ফোন, সে শুধু কথা বলবে আর আন্দাজ করবে।",
+      bn: "যে দেখছে সে “ঠিক” বা “পাস” চাপবে। যার কপালে ফোন, সে শুধু কথা বলবে আর আন্দাজ করবে।",
     },
     scoring: {
       en: "The holder earns 20 points for every word guessed correctly before time runs out. Passing costs nothing.",
@@ -357,8 +357,8 @@ export const HELP = {
       bn: "পাস বাটনটা শুধু যার হাতে বোমা সেই দেখবে। আগে উত্তরটা বলো, তারপর পাস চাপো।",
     },
     scoring: {
-      en: "When the bomb explodes, everyone except the holder gets 50 points. The holder gets nothing.",
-      bn: "বোমা ফাটলে যার হাতে ছিল সে ছাড়া সবাই ৫০ পয়েন্ট করে পাবে। তার হাতে কিছুই জুটবে না।",
+      en: "When the bomb explodes, everyone except the holder gets 50 points. Hearts mode: the holder loses a heart and the last one alive gets 150. Teams mode: everyone on the other team gets 50.",
+      bn: "বোমা ফাটলে যার হাতে ছিল সে ছাড়া সবাই ৫০ পয়েন্ট করে পাবে। হার্ট মোডে যার হাতে ছিল সে একটা হার্ট হারাবে, শেষে যে টিকবে সে পাবে ১৫০। টিম মোডে অন্য টিমের সবাই পাবে ৫০ করে।",
     },
     example: {
       en: "Category: “things in a bazaar”. “Fish!” — pass. “Rice!” — pass. Someone freezes… boom.",
@@ -408,7 +408,7 @@ export const HELP = {
   justone: {
     goal: {
       en: "Everyone works together: give one-word clues so the guesser can find the secret word in a single guess.",
-      bn: "সবাই মিলে খেলা: এক শব্দের ক্লু দাও, যাতে আন্দাজ করা জন একবারেই গোপন শব্দটা ধরে ফেলতে পারে।",
+      bn: "সবাই মিলে খেলা: এক শব্দের ক্লু দাও, যাতে যে আন্দাজ করবে সে একবারেই গোপন শব্দটা ধরে ফেলতে পারে।",
     },
     steps: {
       en: [
@@ -422,17 +422,17 @@ export const HELP = {
         "একজন আন্দাজ করবে, সে শব্দটা দেখবে না। বাকি সবাই দেখবে।",
         "ক্লু দেওয়া প্রত্যেকে গোপনে ঠিক এক শব্দের ক্লু লিখবে। গোপন শব্দটাই লেখা যাবে না।",
         "একই ক্লু দুইজন লিখলে দুটোই বাতিল হয়ে যাবে।",
-        "আন্দাজ করা জন শুধু বেঁচে যাওয়া ক্লুগুলো দেখে একবার আন্দাজ করবে।",
+        "যে আন্দাজ করবে সে শুধু বেঁচে যাওয়া ক্লুগুলো দেখে একবার আন্দাজ করবে।",
         "ঠিক হোক বা ভুল, রাউন্ড ওখানেই শেষ।",
       ],
     },
     controls: {
       en: "Clue-givers type one word and lock it. The guesser types one guess.",
-      bn: "ক্লু দেওয়া জন একটা শব্দ লিখে লক করবে। আন্দাজ করা জন একটা আন্দাজ লিখবে।",
+      bn: "যে ক্লু দেবে সে একটা শব্দ লিখে লক করবে। যে আন্দাজ করবে সে একটা আন্দাজ লিখবে।",
     },
     scoring: {
-      en: "If the guess is right, everyone — guesser and clue-givers — gets 50 points. If wrong, nobody scores.",
-      bn: "আন্দাজ ঠিক হলে সবাই — আন্দাজ করা জন আর ক্লু দেওয়া সবাই — ৫০ পয়েন্ট করে পাবে। ভুল হলে কেউ পাবে না।",
+      en: "No individual points — this is a team game. A right guess adds 1 to the team score. Chase the team target together.",
+      bn: "এখানে কারো আলাদা পয়েন্ট নেই — এটা টিমের খেলা। আন্দাজ ঠিক হলে টিমের স্কোরে ১ যোগ হবে। সবাই মিলে টিমের টার্গেটটা ধরো।",
     },
     example: {
       en: "Word: “monsoon”. Clues “rain”, “rain”, “umbrella” — the two “rain” clues cancel, leaving only “umbrella”.",
@@ -446,7 +446,7 @@ export const HELP = {
   knowme: {
     goal: {
       en: "Answer a question about yourself, and guess your partner's answer. See how well you really know each other.",
-      bn: "নিজের সম্পর্কে একটা প্রশ্নের উত্তর দাও, আর সঙ্গীর উত্তরটা আন্দাজ করো। দেখো একে অপরকে আসলে কতটা চেনো।",
+      bn: "নিজের সম্পর্কে একটা প্রশ্নের উত্তর দাও, আর তোমার মানুষটার উত্তরটা আন্দাজ করো। দেখো একে অপরকে আসলে কতটা চেনো।",
     },
     steps: {
       en: [
@@ -458,8 +458,8 @@ export const HELP = {
       bn: [
         "দুইজনই একই প্রশ্ন দেখবে, যেমন প্রিয় খাবার বা স্বপ্নের ঘোরাঘুরি।",
         "নিজের সত্যি উত্তরটা লেখো।",
-        "সঙ্গী কী উত্তর দেবে সেটাও আন্দাজ করে লেখো।",
-        "দুইজন লক করলেই উত্তরগুলো একসাথে দেখানো হবে, মিলেছে কিনা যাচাই হবে।",
+        "তোমার মানুষটা কী উত্তর দেবে সেটাও আন্দাজ করে লেখো।",
+        "দুইজন লক করলেই উত্তরগুলো একসাথে খুলবে, মিলেছে কিনা দেখা যাবে।",
       ],
     },
     controls: {
@@ -468,7 +468,7 @@ export const HELP = {
     },
     scoring: {
       en: "Each correct guess of your partner's answer earns 100 points, and it counts toward your compatibility score.",
-      bn: "সঙ্গীর উত্তর ঠিকমতো আন্দাজ করলেই ১০০ পয়েন্ট, আর সেটা তোমাদের মিলের স্কোরেও যোগ হবে।",
+      bn: "তোমার মানুষটার উত্তর ঠিকমতো আন্দাজ করলেই ১০০ পয়েন্ট, আর সেটা তোমাদের মিলের স্কোরেও যোগ হবে।",
     },
     example: {
       en: "Question: “Your comfort food?” You write “khichuri” for you, and guess “biryani” for them.",
@@ -482,7 +482,7 @@ export const HELP = {
   wouldrather: {
     goal: {
       en: "Both of you secretly pick A or B. Match each other to build your streak and compatibility.",
-      bn: "দুইজনই গোপনে A বা B বেছে নেবে। মিলে গেলেই ধারা আর মিলের স্কোর বাড়বে।",
+      bn: "দুইজনই গোপনে A বা B বেছে নেবে। মিলে গেলেই স্ট্রিক আর মিলের স্কোর বাড়বে।",
     },
     steps: {
       en: [
@@ -494,8 +494,8 @@ export const HELP = {
       bn: [
         "দুটো অপশন পড়ো। ঠিক উত্তর বলে কিছু নেই, তোমারটাই তোমার।",
         "দুইজনই গোপনে A বা B চাপবে। কেউ কারো বাছাই দেখতে পাবে না।",
-        "দুইজন বেছে নিলেই বাছাইগুলো একসাথে দেখানো হবে।",
-        "একই বাছাই হলে ধারা বেঁচে থাকবে। আলাদা হলে ধারা আবার শূন্য থেকে শুরু।",
+        "দুইজন বেছে নিলেই বাছাইগুলো একসাথে খুলবে।",
+        "একই বাছাই হলে স্ট্রিক বেঁচে থাকবে। আলাদা হলে স্ট্রিক আবার শূন্য থেকে শুরু।",
       ],
     },
     controls: {
@@ -503,12 +503,12 @@ export const HELP = {
       bn: "A অপশন বা B অপশনে ট্যাপ করো। ব্যস, এটুকুই।",
     },
     scoring: {
-      en: "Matching picks earn both of you 50 points and grow your streak and compatibility. Different picks earn nothing.",
-      bn: "বাছাই মিলে গেলে দুইজনই ৫০ পয়েন্ট করে পাবে, ধারা আর মিলের স্কোরও বাড়বে। আলাদা হলে কিছুই পাওয়া যাবে না।",
+      en: "No points and no winner — there is no wrong pick. Matching picks grow your streak and compatibility %, different picks reset the streak. Every round stays listed on the reveal and results page, so you can see exactly where you matched and where you did not.",
+      bn: "এখানে পয়েন্টও নেই, জয়ীও নেই — ভুল বাছাই বলে কিছু নেই। বাছাই মিললে স্ট্রিক আর মিলের % বাড়বে, আলাদা হলে স্ট্রিক আবার শূন্য থেকে শুরু। সব রাউন্ড রিভিল আর রেজাল্ট পেজে লিস্ট হয়ে থাকবে, কোনটায় মিলেছে আর কোনটায় মেলেনি সব দেখতে পাবে।",
     },
     example: {
       en: "“Rainy-day cha at home, or midnight walk?” If you both tap the same one, the streak grows.",
-      bn: "“বৃষ্টির দিনে বাসায় চা, নাকি মাঝরাতে হাঁটা?” দুইজন একইটায় ট্যাপ করলেই ধারা বাড়বে।",
+      bn: "“বৃষ্টির দিনে বাসায় চা, নাকি মাঝরাতে হাঁটা?” দুইজন একইটায় ট্যাপ করলেই স্ট্রিক বাড়বে।",
     },
     hint: {
       en: "Pick honestly first, discuss after. The talk is the fun part.",
@@ -567,14 +567,14 @@ export const HELP = {
       ],
       bn: [
         "প্রশ্নটা পড়ো। দিনের প্রথম রাউন্ডটা আজকের প্রশ্ন, সবার জন্য একই।",
-        "সত্যি উত্তরটা লেখো। তোমার সঙ্গী এখনো সেটা দেখতে পাবে না।",
-        "দুইজনের উত্তর লক হলেই দুটো একসাথে দেখানো হবে।",
+        "সত্যি উত্তরটা লেখো। তোমার মানুষটা এখনো সেটা দেখতে পাবে না।",
+        "দুইজনের উত্তর লক হলেই দুটো একসাথে খুলবে।",
         "পড়ো, মন খুলে কথা বলো। তারপর পরের রাউন্ডে যাও।",
       ],
     },
     controls: {
       en: "Type your answer and tap Lock. Wait for your partner to lock theirs.",
-      bn: "উত্তরটা লিখে লক চাপো। সঙ্গীর লক করার অপেক্ষা করো।",
+      bn: "উত্তরটা লিখে লক চাপো। তোমার মানুষটার লক করার অপেক্ষা করো।",
     },
     scoring: {
       en: "No points here. This one is just for the conversation.",
@@ -616,7 +616,7 @@ export const HELP = {
     },
     scoring: {
       en: "No points — you win by finding all 4 groups with mistakes to spare. Finishing it counts toward your daily streak.",
-      bn: "পয়েন্ট নেই — ভুল বাকি থাকতেই ৪টা গ্রুপ পেলেই জয়। শেষ করলে সেটা তোমার প্রতিদিনের ধারায় যোগ হবে।",
+      bn: "পয়েন্ট নেই — ভুল বাকি থাকতেই ৪টা গ্রুপ পেলেই জয়। শেষ করলে সেটা তোমার প্রতিদিনের স্ট্রিকে যোগ হবে।",
     },
     example: {
       en: "“Mango, banana, litchi, jackfruit” could be one group: fruits. But some words fit two groups — that is the trap.",
@@ -630,7 +630,7 @@ export const HELP = {
   "daily-riddle": {
     goal: {
       en: "One riddle a day, with up to 3 clues. Guess it as early as you can for more points.",
-      bn: "প্রতিদিন একটা ধাঁধা, সর্বোচ্চ ৩টা ক্লু। যত আগে ধরতে পারবে, তত বেশি পয়েন্ট।",
+      bn: "প্রতিদিন একটা ধাঁধা, সবচেয়ে বেশি ৩টা ক্লু। যত আগে ধরতে পারবে, তত বেশি পয়েন্ট।",
     },
     steps: {
       en: [
@@ -642,7 +642,7 @@ export const HELP = {
       ],
       bn: [
         "প্রথম ক্লুটা পড়ে আন্দাজটা লেখো।",
-        "আটকে গেলে পরের ক্লু খোলো, মোট সর্বোচ্চ ৩টা ক্লু। নতুন ক্লু খুললেই পয়েন্ট কমবে।",
+        "আটকে গেলে পরের ক্লু খোলো, মোট সবচেয়ে বেশি ৩টা ক্লু। নতুন ক্লু খুললেই পয়েন্ট কমবে।",
         "অথবা অপশন দেখাও চেপে লেখার বদলে ৪টা উত্তর থেকে বেছে নাও।",
         "ভুল আন্দাজেও পয়েন্ট একটু কমবে, কিন্তু চেষ্টা চালিয়ে যেতে পারবে।",
         "যেকোনো সময় ছেড়ে দিয়ে উত্তরটা দেখে নিতে পারো। কাল নতুন ধাঁধা আসবে।",
@@ -692,7 +692,7 @@ export const HELP = {
     },
     scoring: {
       en: "One point per correct answer, so your score is out of 10. Finishing counts toward your daily streak.",
-      bn: "প্রতিটা ঠিক উত্তরে এক পয়েন্ট, তাই স্কোর হবে ১০-এর মধ্যে। শেষ করলে প্রতিদিনের ধারায় যোগ হবে।",
+      bn: "প্রতিটা ঠিক উত্তরে এক পয়েন্ট, তাই স্কোর হবে ১০-এর মধ্যে। শেষ করলে প্রতিদিনের স্ট্রিকে যোগ হবে।",
     },
     example: {
       en: "A Bangladesh question, then a world one, then a sports one — no two days feel the same.",
@@ -742,7 +742,7 @@ export const HELP = {
   "higher-lower": {
     goal: {
       en: "One number is shown, the next is hidden. Guess if it is higher or lower and keep your run alive.",
-      bn: "একটা সংখ্যা দেখানো হবে, পরেরটা লুকানো। সেটা বেশি নাকি কম আন্দাজ করো, ধারাটা বাঁচিয়ে রাখো।",
+      bn: "একটা সংখ্যা আসবে, পরেরটা লুকানো। সেটা বেশি নাকি কম আন্দাজ করো, স্ট্রিকটা বাঁচিয়ে রাখো।",
     },
     steps: {
       en: [
@@ -757,7 +757,7 @@ export const HELP = {
         "দ্বিতীয় কার্ডটা একই ধরনের জিনিস, কিন্তু ওটার সংখ্যা লুকানো।",
         "লুকানো সংখ্যাটার জন্য বেশি বা কম চাপো।",
         "ঠিক হলে লুকানো কার্ডটাই নতুন শুরুর কার্ড হবে, নতুন একজন প্রতিদ্বন্দ্বী আসবে।",
-        "ভুল হলে ধারা শেষ। দেখো কত লম্বা ধারা বানাতে পারো।",
+        "ভুল হলে স্ট্রিক শেষ। দেখো কত লম্বা স্ট্রিক বানাতে পারো।",
       ],
     },
     controls: {
@@ -766,7 +766,7 @@ export const HELP = {
     },
     scoring: {
       en: "Each correct guess adds 1 to your run. One wrong guess ends it, and your best run is saved.",
-      bn: "প্রতিটা ঠিক আন্দাজে ধারায় ১ যোগ হবে। একটা ভুলেই শেষ, আর তোমার সেরা ধারাটা সেভ থাকবে।",
+      bn: "প্রতিটা ঠিক আন্দাজে স্ট্রিকে ১ যোগ হবে। একটা ভুলেই শেষ, আর তোমার সেরা স্ট্রিকটা সেভ থাকবে।",
     },
     example: {
       en: "First card shows a river's length. Is the hidden river longer or shorter? Trust your gut.",
@@ -1074,7 +1074,7 @@ HELP.pair = {
   },
   example: {
     en: "Morning: you lock your answer before class. Evening: your person locks theirs after work. Both phones open the reveal — nobody had to be online together.",
-    bn: "সকালে ক্লাসের আগে তুমি উত্তর লক করলা। সন্ধ্যায় কাজ শেষে তোমার মানুষটা লক করল। দুই ফোনেই রিভিল খুলল — একসাথে অনলাইন থাকাই লাগল না।",
+    bn: "সকালে ক্লাসের আগে তুমি উত্তর লক করলে। সন্ধ্যায় কাজ শেষে তোমার মানুষটা লক করল। দুই ফোনেই রিভিল খুলল — একসাথে অনলাইন থাকাই লাগল না।",
   },
   hint: {
     en: "Only give the pair code to your person. The code is the ticket, like a room code.",
@@ -1095,7 +1095,7 @@ HELP.pack = {
     ],
     bn: [
       "একটা গেমের সেটআপে তোমার কাস্টম প্রম্পটগুলো লেখো, এক লাইনে একটা।",
-      "প্যাক হিসেবে শেয়ার চাপো। ৬ ডিজিটের প্যাক কোড পাবা, লিংক নাই।",
+      "প্যাক হিসেবে শেয়ার চাপো। ৬ ডিজিটের প্যাক কোড পাবে, লিংক নেই।",
       "বন্ধুরা হোম স্ক্রিনে বা ওই গেমের সেটআপে কোডটা লিখবে।",
       "প্রম্পটগুলো ওদের সেটআপে লোড হয়ে যাবে, খেলার জন্য রেডি। প্যাক ৩০ দিন থাকে।",
     ],
@@ -1110,7 +1110,7 @@ HELP.pack = {
   },
   example: {
     en: "You write 20 cousin-inside-joke prompts for Caption Clash, share the code in the family group, and everyone plays your pack at the next adda.",
-    bn: "Caption Clash-এর জন্য কাজিনদের ভেতরের মজা নিয়ে ২০টা প্রম্পট লিখলা, ফ্যামিলি গ্রুপে কোডটা দিলা, পরের আড্ডায় সবাই তোমার প্যাকটাই খেলল।",
+    bn: "Caption Clash-এর জন্য কাজিনদের ভেতরের মজা নিয়ে ২০টা প্রম্পট লিখলে, ফ্যামিলি গ্রুপে কোডটা দিলে, পরের আড্ডায় সবাই তোমার প্যাকটাই খেলল।",
   },
   hint: {
     en: "Anyone with the code can read the pack, so keep personal details out of the prompts.",
@@ -1123,9 +1123,9 @@ const EXTRA = {
   faking: { en: "New options: category is shown to everyone, speaking order is random and an impostor never speaks first. Host can add 2-3 impostors, give impostors a close word, turn on a hint, or add Mr. White (no word at all, guesses at the end if caught). Your own prompts work too, one word per line.", bn: "নতুন অপশন: ক্যাটাগরি সবাই দেখতে পায়, বলার পালা র‍্যান্ডম আর ফাঁকিবাজ কখনো প্রথমে বলে না। হোস্ট ২-৩ জন ফাঁকিবাজ, কাছাকাছি শব্দ, হিন্ট, কিংবা মিস্টার হোয়াইট (কোনো শব্দই নাই, ধরা পড়লে শেষে আন্দাজ) চালু করতে পারে। নিজের শব্দও দেওয়া যায়, এক লাইনে একটা।" },
   secret: { en: "New options: split missions into do-it-now and secretly-later, and a 3-2-1 countdown before all missions are revealed. Your own missions work too — write {name} and it becomes a player's name.", bn: "নতুন অপশন: মিশন ভাগ করা যায় এখনই আর গোপনে পরে, আর সব মিশন দেখানোর আগে ৩-২-১ কাউন্টডাউন। নিজের মিশনও দেওয়া যায় — {name} লিখলে সেটা একজনের নাম হয়ে যাবে।" },
   lie: { en: "New deck: About Us questions about your own group. Your own prompts work too, one per line like: question | real answer.", bn: "নতুন ডেক: তোমাদের নিজের গ্রুপ নিয়ে About Us প্রশ্ন। নিজের প্রম্পটও দেওয়া যায়, এক লাইনে এভাবে: প্রশ্ন | আসল উত্তর।" },
-  twotruths: { en: "A starter idea helps the storyteller begin. Voters can place a confidence bet (25 or 50): right earns bonus, wrong loses the bet. With story reveal on, the subject tells the story before the lie is shown. Your own starters work too.", bn: "একটা শুরুর আইডিয়া গল্প বলতে সাহায্য করে। ভোটাররা আত্মবিশ্বাসের বাজি (২৫ বা ৫০) ধরতে পারে: ঠিক হলে বোনাস, ভুল হলে বাজিটা যাবে। গল্প রিভিল চালু থাকলে মিথ্যা দেখানোর আগে গল্পটা বলতে হয়। নিজের স্টার্টারও দেওয়া যায়।" },
+  twotruths: { en: "A starter idea helps the storyteller begin. Voters can place a confidence bet (25 or 50): right earns bonus, wrong loses the bet. With story reveal on, the subject tells the story before the lie is shown. Your own starters work too.", bn: "একটা শুরুর আইডিয়া গল্প বলতে সাহায্য করে। ভোটাররা নিশ্চিত হয়ে বাজি (২৫ বা ৫০) ধরতে পারে: ঠিক হলে বোনাস, ভুল হলে বাজিটা যাবে। গল্প রিভিল চালু থাকলে মিথ্যা দেখানোর আগে গল্পটা বলতে হয়। নিজের স্টার্টারও দেওয়া যায়।" },
   maybe: { en: "New options: different-question rounds where you secretly get different words, and best-of-7 series where first to 4 wins takes it. Your own words work too.", bn: "নতুন অপশন: আলাদা প্রশ্নের রাউন্ড যেখানে দুইজন গোপনে দুইটা আলাদা শব্দ পাও, আর বেস্ট অব ৭ সিরিজ যেখানে আগে ৪ জয় পেলেই শেষ। নিজের শব্দও দেওয়া যায়।" },
-  caption: { en: "New options: audience crown gives everyone a second extra vote for the crowd favourite (+50). The host can hide a caption during voting. Your own prompts work too.", bn: "নতুন অপশন: দর্শকের মুকুটে সবাই সবার প্রিয়টার জন্য বাড়তি একটা ভোট পায় (+৫০)। ভোটের সময় হোস্ট একটা ক্যাপশন লুকিয়ে দিতে পারে। নিজের প্রম্পটও দেওয়া যায়।" },
+  caption: { en: "New options: audience crown gives everyone a second extra vote for the crowd favourite (+50). The host can hide a caption during voting. Your own prompts work too.", bn: "নতুন অপশন: সবার ভোটের মুকুটে সবাই সবার প্রিয়টার জন্য বাড়তি একটা ভোট পায় (+৫০)। ভোটের সময় হোস্ট একটা ক্যাপশন লুকিয়ে দিতে পারে। নিজের প্রম্পটও দেওয়া যায়।" },
   mostlikely: { en: "New option: 3-2-1 countdown, everyone points on zero. An answer timer can be set too. Your own prompts work too.", bn: "নতুন অপশন: ৩-২-১ কাউন্টডাউন, শূন্যে সবাই আঙুল দেখাও। উত্তর দেওয়ার টাইমারও সেট করা যায়। নিজের প্রম্পটও দেওয়া যায়।" },
   truthdare: { en: "Some cards name a real player. Doable-right-here filter drops cards needing calls, props or going outside. Your own cards work too, and {name} becomes a player's name.", bn: "কিছু কার্ডে আসল খেলোয়াড়ের নাম আসে। এখানেই করা যাবে ফিল্টার কল, জিনিসপত্র বা বাইরে যাওয়া লাগে এমন কার্ড বাদ দেয়। নিজের কার্ডও দেওয়া যায়, {name} লিখলে সেটা একজনের নাম হবে।" },
   forehead: { en: "New: tilt play. Tap Tilt, hold the phone on the forehead, tilt down for correct and up to pass. Buttons always still work. Your own words work too.", bn: "নতুন: টিল্ট করে খেলা। টিল্ট চাপো, ফোনটা কপালে ধরো, ঠিক হলে নিচে আর পাস হলে ওপরে টিল্ট করো। বাটন সবসময়ই চলবে। নিজের শব্দও দেওয়া যায়।" },
@@ -1133,15 +1133,18 @@ const EXTRA = {
   emoji: { en: "Pick a category: food, anime, BD or film. An answer timer can be set. Your own puzzles work too, like: 🍵🚲 | cha stall.", bn: "ক্যাটাগরি বেছে নাও: খাবার, অ্যানিমে, বিডি বা সিনেমা। উত্তর দেওয়ার টাইমারও সেট করা যায়। নিজের ধাঁধাও দেওয়া যায়, যেমন: 🍵🚲 | চায়ের দোকান।" },
   justone: { en: "Near-duplicate clues cancel too (cat/cats, hot/hotter), not only exact twins. Set a team target score and chase it together. Your own words work too.", bn: "কাছাকাছি ক্লুও বাতিল হয় (cat/cats, hot/hotter), শুধু হুবহু একই না। টিমের টার্গেট স্কোর সেট করে একসাথে সেটা ধরো। নিজের শব্দও দেওয়া যায়।" },
   knowme: { en: "Pick your stage: new, dating or long-term questions. Your own questions work too.", bn: "তোমাদের ধাপ বেছে নাও: নতুন, ডেটিং চলছে বা অনেকদিনের প্রশ্ন। নিজের প্রশ্নও দেওয়া যায়।" },
-  wouldrather: { en: "New BD-life deck. Predict mode: also guess your partner's pick for +50. Defend mode gives 10 seconds to defend your pick. Your own pairs work too, like: cha date | rickshaw ride.", bn: "নতুন বিডি লাইফ ডেক। আন্দাজ মোডে পার্টনার কী বাছবে সেটাও ধরো, +৫০ পাবে। ডিফেন্ড মোডে নিজের পছন্দ বোঝাতে ১০ সেকেন্ড পাবে। নিজের জোড়াও দেওয়া যায়, যেমন: চা ডেট | রিকশা ভ্রমণ।" },
+  wouldrather: { en: "New BD-life deck. Predict mode: also guess your partner's pick — the history shows if you called it, still no points. Defend mode gives 10 seconds to defend your pick. Your own pairs work too, like: cha date | rickshaw ride.", bn: "নতুন বিডি লাইফ ডেক। আন্দাজ মোডে পার্টনার কী বাছবে সেটাও ধরো — আন্দাজ মিলল কিনা লিস্টে দেখা যাবে, তবু পয়েন্ট নেই। ডিফেন্ড মোডে নিজের পছন্দ বোঝাতে ১০ সেকেন্ড পাবে। নিজের জোড়াও দেওয়া যায়, যেমন: চা ডেট | রিকশা ভ্রমণ।" },
   whoami: { en: "Tap a question chip to ask fast, or type your own. Your own cards work too, like: Luffy | anime captain.", bn: "দ্রুত প্রশ্ন করতে চিপে ট্যাপ করো, বা নিজে লেখো। নিজের কার্ডও দেওয়া যায়, যেমন: লুফি | অ্যানিমে ক্যাপ্টেন।" },
   deeptalk: { en: "Decks: Light to Deep ladder (starts easy, gets deeper each round), Light only, Deep only, or About Us relationship questions. Your own questions work too.", bn: "ডেক: হালকা থেকে গভীর সিঁড়ি (সহজে শুরু, প্রতি রাউন্ডে গভীর), শুধু হালকা, শুধু গভীর, বা আমাদের নিয়ে সম্পর্কের প্রশ্ন। নিজের প্রশ্নও দেওয়া যায়।" },
 };
 for (const [id, extra] of Object.entries(EXTRA)) {
   if (HELP[id]) HELP[id].extra = extra;
 }
-// comeback note on every party game, announced not hidden
-for (const h of Object.values(HELP)) {
+// comeback note only on games where last place can
+// actually score in the final round, announced not hidden
+const COMEBACK_GAMES = ["faking", "secret", "lie", "twotruths", "caption", "mostlikely", "bomb", "emoji"];
+for (const [id, h] of Object.entries(HELP)) {
+  if (!COMEBACK_GAMES.includes(id)) continue;
   const note = {
     en: " Comeback: last place gets double points in the final round (host can turn it off).",
     bn: " কামব্যাক: শেষ রাউন্ডে সবার পেছনের জন ডাবল পয়েন্ট পাবে (হোস্ট বন্ধ করতে পারে)।",

@@ -1,21 +1,21 @@
 // partydoor ui. one phone runs locally, separate phones sync via transport.
-import { CONTENT } from "./content.js?v=17";
+import { CONTENT } from "./content.js?v=20";
 import {
-  AVATARS, COMING_SOON, CUSTOM_GAMES, GAMES, POSTER_AVATARS, REACTIONS, applyAction, computeAwards, deckInfo,
-  gameById, minPlayers, newPlayer, newSession,
-} from "./games.js?v=17";
-import { STRINGS, pickText, t } from "./i18n.js?v=17";
+  COMING_SOON, CUSTOM_GAMES, GAMES, POSTER_AVATARS, REACTIONS, applyAction, computeAwards, deckInfo,
+  NO_POINT_GAMES, gameById, minPlayers, newPlayer, newSession, pointsMatter,
+} from "./games.js?v=20";
+import { STRINGS, pickText, t } from "./i18n.js?v=20";
 import {
-  PHOTO_AVATAR_MAX, QUICK_PHRASES, buildShareText, checkActionSender, cleanAvatar, cleanName,
+  PHOTO_AVATAR_MAX, QUICK_PHRASES, buildShareText, chatUnread, checkActionSender, cleanAvatar, cleanName,
   cleanPack, cleanPairDoc, cleanPairText, cleanReveal, compatibility, dayKey, escapeHtml,
   formatCode, formatCount, guessMatches, isPhotoAvatar, isValidCode, makeRoomCode,
   normalize, num, pairCommitment, pairQuestionIndex, pairStreakNext, parseCustomWords,
   parseSavedSession, pendingPlayers, pickSplit, posterAvatar, roomExpired,
   sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName, verifyReveal,
-} from "./logic.js?v=17";
-import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=17";
-import { createSolo } from "./solo.js?v=17";
-import { helpFor } from "./help.js?v=17";
+} from "./logic.js?v=20";
+import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=20";
+import { createSolo } from "./solo.js?v=20";
+import { helpFor } from "./help.js?v=20";
 
 const $ = (sel) => document.querySelector(sel);
 const transport = makeTransport();
@@ -41,9 +41,14 @@ const ui = {
   avatar: POSTER_AVATARS[0].id,
   avatarTarget: null,
   crop: null,
-  chatOpen: false,
+  chatOpen: true,
   chatSeenId: "",
-  chatScrollCount: -1,
+  chatDividerId: "",
+  chatNewCount: 0,
+  chatAnchor: null,
+  chatJustOpened: false,
+  chatInView: false,
+  chatRoomKey: "",
   lastChatAt: 0,
   showChangeGame: false,
   passKey: "",
@@ -222,11 +227,58 @@ function buzz(pattern = 40) {
   if (navigator.vibrate) navigator.vibrate(pattern);
 }
 
+let toastTimer = 0;
 function toast(msg) {
   ui.toast = msg;
   render();
-  setTimeout(() => { ui.toast = ""; render(); }, 2600);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { ui.toast = ""; render(); }, 2600);
 }
+
+// sync failures surface, never vanish: the reconnect
+// banner stays up (ui.online false) and a throttled toast
+// says so. retryPending runs on reconnect + interval
+// below, never inside onError, so a dead network cannot
+// spin a retry loop
+let lastSyncToastAt = 0;
+let publishInFlight = 0;
+function surfaceSyncError() {
+  if (!ui.session || ui.session.device !== "separate") return;
+  ui.online = false;
+  if (Date.now() - lastSyncToastAt > 10000) {
+    lastSyncToastAt = Date.now();
+    toast(L("reconnecting"));
+  } else render();
+}
+transport.onError = surfaceSyncError;
+demoTransport.onError = surfaceSyncError;
+
+// publish/send results checked, not just fired: a failed
+// write surfaces even if onError was throttled. the
+// in-flight count keeps retryPending from queueing a
+// stale snapshot behind a newer publish still landing
+function publishRoom(session) {
+  publishInFlight += 1;
+  return Promise.resolve(transport.publish(session))
+    .then((res) => { if (res && res.ok === false) surfaceSyncError(); return res; })
+    .catch(() => { surfaceSyncError(); return { ok: false, status: 0 }; })
+    .finally(() => { publishInFlight -= 1; });
+}
+function sendRoomAction(action) {
+  return Promise.resolve(transport.sendAction(action))
+    .then((res) => { if (res && res.ok === false) surfaceSyncError(); return res; })
+    .catch(() => { surfaceSyncError(); return { ok: false, status: 0 }; });
+}
+function retrySync() {
+  if (!ui.session || ui.session.device !== "separate" || !transport.syncFailed) return;
+  if (publishInFlight > 0 || navigator.onLine === false) return;
+  publishInFlight += 1;
+  Promise.resolve(transport.retryPending())
+    .then((res) => { if (res && res.ok === false) surfaceSyncError(); })
+    .catch(() => surfaceSyncError())
+    .finally(() => { publishInFlight -= 1; });
+}
+setInterval(retrySync, 6000);
 
 // solo shelf lives in its own module, wired in here
 async function shareSoloText(text) {
@@ -248,6 +300,7 @@ const solo = createSolo({
   siteUrl: () => location.origin + location.pathname,
   voteWyr: (itemId, side) => (transport.voteWyr ? transport.voteWyr(itemId, side) : null),
   openSolo: (id) => {
+    if (!id) solo.unmount();
     ui.soloId = id || "";
     ui.screen = id ? "soloGame" : "solo";
     render();
@@ -433,14 +486,14 @@ function act(action) {
   if (session.device === "one" || ui.isHost) {
     applyAction(session, action);
     if (session.device === "separate") {
-      transport.publish(session);
+      publishRoom(session);
       saveHostSession();
     }
     saveSeat();
     maybeCueReveal(session);
     render();
   } else {
-    transport.sendAction(action);
+    sendRoomAction(action);
   }
 }
 
@@ -451,7 +504,7 @@ function hostOnAction(action) {
   if (!ui.session || !action) return;
   if (IS_LIVE && !checkActionSender(action, ui.session.players)) return;
   applyAction(ui.session, action);
-  transport.publish(ui.session);
+  publishRoom(ui.session);
   saveHostSession();
   saveSeat();
   render();
@@ -586,64 +639,79 @@ function shell(inner) {
   const paused = ui.session && ui.session.paused
     ? `<div class="conn-banner paused-banner" role="status">${esc(L("pausedByHost"))}</div>` : "";
   return header() + banner + paused + update + `<main class="wrap">${inner}</main>` + footer() + confirm + helpModal() +
-    chatLayer() + avatarModal() +
+    chatFab() + avatarModal() +
     (ui.toast ? `<div class="toast">${esc(ui.toast)}</div>` : "");
 }
 
-// room chat: bottom sheet on phones, side panel on desktop.
+// room chat lives in the page, not over it: desktop puts
+// it in the side column under score + feed and stretches
+// it to fill the dead space, phones stack it full-width
+// below the game and feed. the fab only jumps to it.
 // one phone gets reactions only, talking beats typing
-function chatUnread(session) {
-  const chat = session.chat || [];
-  if (ui.chatOpen) return 0;
-  let count = 0;
-  let seen = !ui.chatSeenId;
-  for (const msg of chat) {
-    if (seen && msg.pid !== ui.myId) count += 1;
-    if (msg.id === ui.chatSeenId) seen = true;
-  }
-  return count;
+// unread badge + divider come from logic.js chatUnread:
+// if the last seen message fell off the 60-message cap,
+// everything left counts instead of hiding both forever
+function unreadChat(session) {
+  return chatUnread(session ? session.chat : [], ui.chatSeenId, ui.myId);
+}
+
+function chatFab() {
+  const s = ui.session;
+  if (!s || s.device === "one") return "";
+  const unread = unreadChat(s).count;
+  return `<button class="chat-fab" data-act="chatOpen" aria-label="${esc(L("chat"))}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg>
+    <span class="chat-fab-label">${esc(L("chat"))}</span>
+    <span class="chat-badge" ${unread ? "" : 'style="display:none"'}>${unread > 9 ? "9+" : unread}</span>
+  </button>`;
 }
 
 const SECRET_HINT_PHASES = ["secret", "clues", "input", "vote", "call", "pick", "subjectInput", "choose", "lastGuess", "guess"];
-function chatLayer() {
-  const s = ui.session;
-  // one phone: everyone is in the same room, reactions in
-  // the live feed are enough. no dead chat panel, no fab
+function chatCard(session) {
+  const s = session;
   if (!s || s.device === "one") return "";
-  const unread = chatUnread(s);
-  const fab = `<button class="chat-fab${ui.chatOpen ? " fab-hidden" : ""}" data-act="chatOpen" aria-label="${esc(L("chat"))}">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg>
-    <span class="chat-fab-label">${esc(L("chat"))}</span>
-    ${unread ? `<span class="chat-badge">${unread > 9 ? "9+" : unread}</span>` : ""}
-  </button>`;
-  if (!ui.chatOpen) return fab;
-  const one = s.device === "one";
   const chatOff = s.chatOn === false;
-  const canChat = !one && (!chatOff || ui.isHost);
+  const canChat = !chatOff || ui.isHost;
   const secretPhase = s.phase === "play" && SECRET_HINT_PHASES.includes((s.data || {}).phase);
-  const msgs = (s.chat || []).map((msg) => {
-    const mine = msg.pid === ui.myId && !one;
+  const unread = unreadChat(s).count;
+  const chat = s.chat || [];
+  const msgs = chat.map((msg, i) => {
+    const mine = msg.pid === ui.myId;
+    const prev = chat[i - 1];
+    const next = chat[i + 1];
+    // same sender in a row = one group: name + avatar once,
+    // time only under the last bubble of the group
+    const grouped = prev && prev.pid === msg.pid && num(msg.at) - num(prev.at) < 120000;
+    const lastOfGroup = !next || next.pid !== msg.pid || num(next.at) - num(msg.at) >= 120000;
     const sender = s.players.find((x) => x.id === msg.pid);
     const when = msg.at ? new Date(num(msg.at)).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
-    return `<div class="chat-msg ${mine ? "mine" : ""}">
-      <span class="avatar">${avatarHtml(sender ? sender.avatar : POSTER_AVATARS[0].id)}</span>
-      <span class="chat-bubble"><b>${esc(msg.name)}</b><span>${esc(msg.phrase ? L(msg.phrase) : msg.text)}</span>
-      <small>${esc(when)}</small></span>
+    const divider = msg.id === ui.chatDividerId
+      ? `<div class="chat-divider" id="chatDivider"><span>${esc(L("chatNew"))}</span></div>` : "";
+    return divider + `<div class="chat-msg ${mine ? "mine" : ""}${grouped ? " grouped" : ""}" data-mid="${esc(msg.id)}">
+      ${mine ? "" : `<span class="avatar${grouped ? " ghost-av" : ""}">${grouped ? "" : avatarHtml(sender ? sender.avatar : POSTER_AVATARS[0].id)}</span>`}
+      <span class="chat-bubble">${mine || grouped ? "" : `<b>${esc(msg.name)}</b>`}<span>${esc(msg.phrase ? L(msg.phrase) : msg.text)}</span>
+      ${lastOfGroup ? `<small>${esc(when)}</small>` : ""}</span>
     </div>`;
   }).join("");
-  return fab + `
-  <div class="chat-back" data-act="chatClose"></div>
-  <section class="chat-panel" role="dialog" aria-label="${esc(L("chat"))}">
-    <div class="chat-grab" aria-hidden="true"></div>
+  const last = chat[chat.length - 1];
+  const preview = !ui.chatOpen && last
+    ? `<p class="chat-preview">${esc(last.name)}: ${esc(last.phrase ? L(last.phrase) : last.text)}</p>` : "";
+  return `
+  <section class="card chat-card${ui.chatOpen ? "" : " collapsed"}" id="chatCard" aria-label="${esc(L("chat"))}">
     <div class="chat-head">
-      <h3>${esc(L("chat"))}</h3>
-      ${!one && ui.isHost ? `<button class="pill ${chatOff ? "" : "solid"}" data-act="chatToggle">${esc(L("chatToggle"))}: ${chatOff ? esc(L("chatOff")) : "✓"}</button>` : ""}
-      <button class="pill" data-act="chatClose" aria-label="${esc(L("back"))}">✕</button>
+      <h3>${esc(L("chat"))}${unread && !ui.chatOpen ? ` <span class="chat-badge inline">${unread > 9 ? "9+" : unread}</span>` : ""}</h3>
+      ${ui.isHost ? `<button class="pill ${chatOff ? "" : "solid"}" data-act="chatToggle" aria-label="${esc(L("chatToggle"))}">${chatOff ? esc(L("chatOff")) : "✓ " + esc(L("chatOn"))}</button>` : ""}
+      <button class="pill chat-collapse" data-act="${ui.chatOpen ? "chatClose" : "chatOpen"}"
+        aria-expanded="${ui.chatOpen}" aria-label="${esc(L(ui.chatOpen ? "chatCollapse" : "chatExpand"))}">${ui.chatOpen ? "▾" : "▴"}</button>
     </div>
+    ${preview}
+    ${ui.chatOpen ? `
     ${secretPhase ? `<p class="chat-note">${esc(L("noHints"))}</p>` : ""}
-    ${one ? `<p class="chat-note">${esc(L("chatOnePhone"))}</p>` : ""}
-    ${chatOff && !one ? `<p class="chat-note">${esc(L("chatOffNote"))}</p>` : ""}
-    <div class="chat-msgs" id="chatMsgs">${msgs || `<p class="muted center">${esc(L("chatEmpty"))}</p>`}</div>
+    ${chatOff ? `<p class="chat-note">${esc(L("chatOffNote"))}</p>` : ""}
+    <div class="chat-msgs-wrap">
+      <div class="chat-msgs" id="chatMsgs">${msgs || `<p class="muted center">${esc(L("chatEmpty"))}</p>`}</div>
+      ${ui.chatNewCount ? `<button class="chat-new-pill" data-act="chatJumpNew">↓ ${esc(L("chatNewCount", { n: ui.chatNewCount }))}</button>` : ""}
+    </div>
     <div class="chat-reacts" aria-label="${esc(L("reactionsLabel"))}">
       ${REACTIONS.map((e) => `<button data-act="react" data-v="${e}">${e}</button>`).join("")}
     </div>
@@ -655,7 +723,7 @@ function chatLayer() {
       <input class="input" id="chatInput" maxlength="240" value="${esc(ui.form.chatInput || "")}"
         placeholder="${esc(L("chatPlaceholder"))}" autocomplete="off" enterkeyhint="send">
       <button class="btn marigold" data-act="chatSend">${esc(L("send"))}</button>
-    </div>` : ""}
+    </div>` : ""}` : ""}
   </section>`;
 }
 
@@ -1036,6 +1104,7 @@ function feedBox(session) {
 
 function scoreBox(session) {
   const sorted = sortedPlayers(session.players);
+  const showPts = pointsMatter(session);
   return `
     <div class="card">
       <h3 style="margin-top:0">${esc(L("scoreboard"))}</h3>
@@ -1043,19 +1112,22 @@ function scoreBox(session) {
         ${sorted.map((p) => `
           <div class="player-row"><span class="avatar">${avatarHtml(p.avatar)}</span>
           <span class="name">${esc(p.name)}${session.data && session.data.comeback && session.data.comeback.pid === p.id
-            ? ` <span class="tag coral">${esc(L("comebackTag"))}</span>` : ""}</span><span class="score">${num(p.score)}</span>
+            ? ` <span class="tag coral">${esc(L("comebackTag"))}</span>` : ""}</span>${showPts ? `<span class="score">${num(p.score)}</span>` : ""}
           ${session.device === "separate" && ui.isHost && session.phase === "play" && !p.host && session.path !== "partner"
             ? `<button class="kick" data-act="makeHost" data-v="${esc(p.id)}">${esc(L("makeHost"))}</button>
                <button class="kick" data-act="kick" data-v="${esc(p.id)}">${esc(L("kick"))}</button>` : ""}</div>`).join("")}
       </div>
+      ${session.gameId === "justone" ? `
+        <p class="center muted" style="margin-bottom:0">${esc(L("teamScore"))}: <b style="color:var(--marigold)">${num(session.justScore)}</b>${session.data && session.data.teamTarget ? " / " + num(session.data.teamTarget) : ""}</p>` : ""}
       ${session.path === "partner" && session.compat.total ? `
         <p class="center muted" style="margin-bottom:0">${esc(L("compatibility"))}: <b style="color:var(--marigold)">${compatibility(session.compat.matches, session.compat.total)}%</b>
         · ${esc(L("streak"))}: ${num(session.streak)}</p>` : ""}
+      ${!showPts && session.gameId !== "justone" ? `<p class="center muted" style="margin-bottom:0">${esc(L(NO_POINT_GAMES.includes(session.gameId) ? "noPointsGame" : "pointsOffNote"))}</p>` : ""}
     </div>`;
 }
 
 function sideColumn(session) {
-  return `<div style="display:flex;flex-direction:column;gap:16px">${scoreBox(session)}${feedBox(session)}</div>`;
+  return `<div class="side-col">${scoreBox(session)}${feedBox(session)}${chatCard(session)}</div>`;
 }
 
 function renderLobby() {
@@ -1155,10 +1227,11 @@ function renderConfig() {
     if (prev.foreheadSecs) bits.push(esc(L("timerForehead")) + ": " + esc(L("seconds", { n: num(prev.foreheadSecs) })));
     if (prev.bombFuse) bits.push(esc(L("timerBomb")) + ": " + esc(L("fuse" + prev.bombFuse[0].toUpperCase() + prev.bombFuse.slice(1))));
     if (prev.preset) bits.push(esc(L("preset" + prev.preset[0].toUpperCase() + prev.preset.slice(1))));
-    if (prev.difficulty) bits.push(esc(L("diff" + prev.difficulty[0].toUpperCase() + prev.difficulty.slice(1))));
-    if (prev.scoring) bits.push(esc(L(prev.scoring === "off" ? "scoringOff" : "scoringOn")));
+    if (prev.difficulty && !NO_POINT_GAMES.includes(s.gameId)) bits.push(esc(L("diff" + prev.difficulty[0].toUpperCase() + prev.difficulty.slice(1))));
+    if (prev.scoring && !NO_POINT_GAMES.includes(s.gameId)) bits.push(esc(L(prev.scoring === "off" ? "scoringOff" : "scoringOn")));
     if (prev.useCustom === "yes") bits.push(esc(L("useCustom")));
-    if (prev.comeback !== "off" && s.path !== "partner") bits.push(esc(L("comeback")));
+    if (prev.comeback !== "off" && s.path !== "partner"
+      && !["justone", "forehead", "whoami", "truthdare"].includes(s.gameId)) bits.push(esc(L("comeback")));
     if (prev.impostors > 1) bits.push(esc(L("impostors")) + ": " + num(prev.impostors));
     for (const key of ["closeWord", "mrWhite", "hint", "maybeDiff", "maybeSeries", "storyReveal",
       "tdHere", "captionAudience", "countdown", "wyrPredict", "wyrDefend", "secretSplit", "secretReveal"]) {
@@ -1288,11 +1361,15 @@ function renderConfig() {
   const promptGames = CUSTOM_GAMES;
   let tweak = `<h3 style="margin:18px 0 4px">${esc(L("customize"))}</h3>
     <div class="field"><label>${esc(L("preset"))}</label>
-      ${seg("preset", [["quick", L("presetQuick")], ["classic", L("presetClassic")], ["chaos", L("presetChaos")], ["custom", L("presetCustom")]], cfg.preset || "classic")}</div>
-    <div class="field"><label>${esc(L("difficulty"))}</label>
+      ${seg("preset", [["quick", L("presetQuick")], ["classic", L("presetClassic")], ["chaos", L("presetChaos")], ["custom", L("presetCustom")]], cfg.preset || "classic")}</div>`;
+  if (NO_POINT_GAMES.includes(s.gameId)) {
+    tweak += `<p class="muted">${esc(L("noPointsGame"))}</p>`;
+  } else {
+    tweak += `<div class="field"><label>${esc(L("difficulty"))}</label>
       ${seg("difficulty", [["easy", L("diffEasy")], ["normal", L("diffNormal")], ["chaos", L("diffChaos")]], cfg.difficulty || "normal")}</div>
     <div class="field"><label>${esc(L("scoring"))}</label>
       ${seg("scoring", [["on", L("scoringOn")], ["off", L("scoringOff")]], cfg.scoring || "on")}</div>`;
+  }
   if (s.gameId === "forehead") {
     tweak += `<div class="field"><label>${esc(L("passLimit"))}</label>
       ${seg("passLimit", [[-1, L("passUnlimited")], [5, "5"], [3, "3"], [0, L("passNone")]], cfg.passLimit === undefined ? -1 : cfg.passLimit)}</div>`;
@@ -1309,7 +1386,7 @@ function renderConfig() {
         placeholder="${esc(L("customPromptsHint"))}">${esc(cfg.customPrompts || "")}</textarea>
       <p class="muted">${esc(L("customPromptsHint"))} ${esc(L("customHintSplit"))}</p></div>`;
   }
-  if (s.path !== "partner") {
+  if (s.path !== "partner" && !["justone", "forehead", "whoami", "truthdare"].includes(s.gameId)) {
     tweak += `<div class="field"><label>${esc(L("comeback"))}</label>
       ${seg("comeback", [["on", L("optOn")], ["off", L("optOff")]], cfg.comeback || "on")}
       <p class="muted">${esc(L("comebackHint"))}</p></div>`;
@@ -1410,7 +1487,11 @@ function secretReminder(session) {
 function roundHeader(session) {
   const game = gameById(session.gameId);
   const d = session.data || {};
-  const showClock = d.endsAt && ["input", "clues", "vote", "pick", "guess", "subjectInput", "card", "defend", "countdown", "revealCountdown"].includes(d.phase);
+  // play only for secret/whoami: forehead has its own big
+  // timer and bomb hides its fuse on purpose. endsAt is
+  // armed fresh entering each of these phases
+  const showClock = d.endsAt && (["input", "clues", "vote", "pick", "guess", "subjectInput", "card", "defend", "countdown", "revealCountdown", "hostPick"].includes(d.phase)
+    || (d.phase === "play" && ["secret", "whoami"].includes(session.gameId)));
   const h = helpFor(session.gameId);
   const firstTime = h && !localStorage.getItem("pd_seen_" + session.gameId);
   const cb = d.comeback && session.players.find((p) => p.id === d.comeback.pid);
@@ -1474,13 +1555,52 @@ function fmtClock(endsAt) {
 function syncClocks() {
   const s = ui.session;
   if (!s || s.phase !== "play" || !s.data || !s.data.endsAt) return;
-  if (!["play", "discuss", "input", "clues", "vote", "pick", "guess", "subjectInput", "card", "defend", "countdown", "revealCountdown"].includes(s.data.phase)) return;
+  if (!["play", "discuss", "hostPick", "input", "clues", "vote", "pick", "guess", "subjectInput", "card", "defend", "countdown", "revealCountdown"].includes(s.data.phase)) return;
   const left = clockLeft(s.data.endsAt);
   for (const id of ["#gameTimer", "#discussTimer", "#answerTimer"]) {
     const el = $(id);
     if (el && el.textContent !== clockGuard.text) el.textContent = clockGuard.text;
     if (el) el.classList.toggle("low", left <= 10);
   }
+}
+
+// every round of would-you-rather on one page: the pair,
+// who picked what, matched or not, running match %
+function wyrHistoryHtml(session, history) {
+  const rows = Array.isArray(history) && history.length ? history : (session.wyrHistory || []);
+  if (!rows.length) return "";
+  const pickText = (entry, pid) => {
+    const side = entry.picks && entry.picks[pid];
+    const opt = entry.prompt && (side === "a" ? entry.prompt.a : side === "b" ? entry.prompt.b : null);
+    return (side ? side.toUpperCase() + " · " : "") + (opt ? X(opt) : "—");
+  };
+  return `<h3>${esc(L("roundHistory"))}</h3><div class="wyr-history">` + rows.map((entry) => `
+    <div class="wyr-row ${entry.same ? "same" : "diff"}">
+      <div class="wyr-row-head"><span>${esc(L("round"))} ${formatCount(num(entry.round), ui.lang)}</span>
+        <span class="tag ${entry.same ? "solid" : "coral"}">${entry.same ? "✓ " + esc(L("matchedTag")) : "✕ " + esc(L("differentTag"))}</span>
+        <span class="muted">${formatCount(compatibility(entry.matches, entry.total), ui.lang)}%</span></div>
+      ${session.players.map((pl) => `<div class="wyr-pick"><span>${playerAvatar(pl.id)} <b>${esc(pl.name)}</b> ${esc(L("yourPick"))}:</span>
+        <span>${pickText(entry, pl.id)}${entry.predicts && entry.predicts[pl.id]
+          ? ` <span class="muted">(${esc(L("wyrPredict"))}: ${esc(String(entry.predicts[pl.id]).toUpperCase())} · ${entry.predictRight && entry.predictRight[pl.id] ? "✓ " + esc(L("calledIt")) : "✕ " + esc(L("missedCall"))})</span>` : ""}</span></div>`).join("")}
+    </div>`).join("") + `</div>`;
+}
+
+// what each player actually gained this round, so the
+// judging is never a mystery number on the scoreboard
+function earnedHtml(session) {
+  if (NO_POINT_GAMES.includes(session.gameId)) {
+    return session.gameId === "justone"
+      ? `<p class="center muted">${esc(L("teamScore"))}: <b style="color:var(--marigold)">${num(session.justScore)}</b></p>`
+      : `<p class="center muted">${esc(L("noPointsGame"))}</p>`;
+  }
+  if (!pointsMatter(session)) return `<p class="center muted">${esc(L("pointsOffNote"))}</p>`;
+  const earned = (session.data && session.data.earned) || {};
+  const rows = session.players.filter((pl) => num(earned[pl.id], 0) !== 0);
+  if (!rows.length) return `<p class="center muted">${esc(L("noPointsRound"))}</p>`;
+  return `<h3>${esc(L("pointsThisRound"))}</h3><div class="locked-list">` + rows.map((pl) => {
+    const n = num(earned[pl.id], 0);
+    return `<span class="tag ${n > 0 ? "solid" : "coral"}">${playerAvatar(pl.id)} ${esc(pl.name)} ${n > 0 ? "+" : ""}${n}</span>`;
+  }).join("") + `</div>`;
 }
 
 function resultHtml(session) {
@@ -1504,7 +1624,9 @@ function resultHtml(session) {
         <p class="center">${esc(L("wordWas"))}: <b style="color:var(--marigold)">${X(r.word)}</b>
         ${r.wordB ? " · <b style='color:var(--marigold)'>" + X(r.wordB) + "</b><br><span class='muted'>" + esc(L("diffQuestionsNote")) + "</span>" : ""}
         ${r.fakerId ? "<br>" + esc(L("fakerWas")) + ": <b>" + name(r.fakerId, r.fakerName) + "</b>" : ""}
-        ${r.series ? "<br>" + esc(L("seriesScore")) + ": " + session.players.map((pl) => esc(pl.name) + " " + num(r.series[pl.id])).join(" · ") : ""}</p>`;
+        ${r.series ? "<br>" + esc(L("seriesScore")) + ": " + session.players.map((pl) => esc(pl.name) + " " + num(r.series[pl.id])).join(" · ") : ""}</p>
+        ${r.right ? `<div class="locked-list">` + session.players.map((pl) =>
+          `<span class="tag ${r.right[pl.id] ? "solid" : "coral"}">${playerAvatar(pl.id)} ${esc(pl.name)} ${r.right[pl.id] ? "✓" : "✕"}</span>`).join("") + `</div>` : ""}`;
     }
     case "secret":
       return `<div class="prompt">${esc(L("results"))}</div>` + session.players.map((p) => {
@@ -1526,7 +1648,7 @@ function resultHtml(session) {
       return `<div class="prompt">${r.right ? esc(L("correct")) : esc(L("miss"))}</div>
         <p class="center">${esc(L("wordWas"))}: <b style="color:var(--marigold)">${X(r.word)}</b><br>
         <span class="muted">${esc(L("yourGuess"))}: ${esc(r.guess || "")}</span>
-        ${r.teamTarget ? "<br>" + esc(L("teamScore")) + ": " + num(r.teamScore) + " / " + num(r.teamTarget) : ""}</p>`;
+        <br>${esc(L("teamScore"))}: <b style="color:var(--marigold)">${num(r.teamScore)}</b>${r.teamTarget ? " / " + num(r.teamTarget) : ""}</p>`;
     case "emoji":
       return `<div class="emoji-big">${esc((r.item && r.item.e) || "😀")}</div>
         <p class="center">${r.winnerId ? "<b>" + name(r.winnerId) + "</b> · " + esc(L("firstCorrect")) : esc(L("nobody"))}<br>
@@ -1588,7 +1710,9 @@ function resultHtml(session) {
         </div>
         <p class="center muted">${session.players.map((p) => esc(p.name) + ": " + String(picks[p.id] || "").toUpperCase()).join(" · ")}
         ${r.predicts && Object.keys(r.predicts).length ? "<br>" + esc(L("wyrPredict")) + ": " + session.players.map((pl) => esc(pl.name) + " → " + String(r.predicts[pl.id] || "—").toUpperCase()).join(" · ") : ""}
-        <br>${esc(L("streak"))}: ${num(session.streak)} · ${esc(L("compatibility"))}: ${compatibility(session.compat.matches, session.compat.total)}%</p>`;
+        <br>${esc(L("matchScore", { m: formatCount(num(r.matches, session.compat.matches), ui.lang), n: formatCount(num(r.total, session.compat.total), ui.lang) }))}
+        · ${esc(L("streak"))}: ${num(r.streak, session.streak)} · ${esc(L("compatibility"))}: ${compatibility(session.compat.matches, session.compat.total)}%</p>
+        ${wyrHistoryHtml(session, r.history)}`;
     }
     case "whoami":
       return `<div class="prompt">${r.right ? esc(L("correct")) : esc(L("wrongGuess"))}</div>
@@ -1622,7 +1746,7 @@ function renderGameBody(session) {
   const submitted = (map) => map && map[actor] !== undefined;
 
   if (d.phase === "roundEnd") {
-    return `<div class="card">${roundHeader(session)}${resultHtml(session)}${nextButton(session)}</div>`;
+    return `<div class="card">${roundHeader(session)}${resultHtml(session)}${earnedHtml(session)}${nextButton(session)}</div>`;
   }
 
   switch (session.gameId) {
@@ -2107,9 +2231,20 @@ function renderResults() {
   const topScore = rows.length ? rows[0].score : 0;
   const winners = rows.filter((r) => r.score === topScore);
   const short = s.players.length < minPlayers(s);
+  const showPts = pointsMatter(s);
   const compat = s.path === "partner" && s.compat.total
     ? `<div class="compat-big">${compatibility(s.compat.matches, s.compat.total)}%</div>
-       <p class="center muted">${esc(L("compatibility"))}</p>` : "";
+       <p class="center muted">${esc(L("compatibility"))}${s.gameId === "wouldrather"
+         ? " · " + esc(L("matchScore", { m: formatCount(num(s.compat.matches), ui.lang), n: formatCount(num(s.compat.total), ui.lang) }))
+           + " · " + esc(L("streak")) + ": " + num(s.streak) : ""}</p>` : "";
+  const headline = showPts
+    ? `<p class="muted">${esc(L("winner"))}${winners.length > 1 ? " · " + esc(L("tie")) : ""}: <b style="color:var(--marigold)">${winners.map((r) => esc(r.name)).join(" · ")}</b></p>`
+    : s.gameId === "justone"
+      ? `<p class="muted">${esc(L("teamScore"))}: <b style="color:var(--marigold)">${num(s.justScore)}</b></p>`
+      : s.gameId === "deeptalk"
+        ? `<p class="muted">${esc(L("talkResult"))}</p>`
+        : s.gameId === "wouldrather" ? ""
+        : `<p class="muted">${esc(L("pointsOffNote"))}</p>`;
   const votes = Object.values(s.againVotes || {});
   const daily = solo.dailyStatus();
   let funnelDismissed = false;
@@ -2135,15 +2270,16 @@ function renderResults() {
       <div class="card reveal">
         <div class="center">
         <h2 style="margin:6px 0">${esc(L("results"))}</h2>
-        <p class="muted">${esc(L("winner"))}${winners.length > 1 ? " · " + esc(L("tie")) : ""}: <b style="color:var(--marigold)">${winners.map((r) => esc(r.name)).join(" · ")}</b></p></div>
+        ${headline}</div>
         ${compat}
+        ${s.gameId === "wouldrather" ? wyrHistoryHtml(s, s.wyrHistory) : ""}
         <h3>${esc(L("recap"))}</h3>
         <div class="podium">
-          ${rows.map((r, i) => `<div class="player-row ${r.score === topScore ? "winner" : ""}">
-            <span class="medal">${medals[i] || (i + 1)}</span>
+          ${rows.map((r, i) => `<div class="player-row ${showPts && r.score === topScore ? "winner" : ""}">
+            ${showPts ? `<span class="medal">${medals[i] || (i + 1)}</span>` : ""}
             <span class="avatar">${avatarHtml(r.avatar)}</span>
             <span class="name">${esc(r.name)}<span class="sub" style="display:block;font-size:13px;font-weight:700;opacity:.85">${esc(L(r.titleKey))}</span></span>
-            <span class="score">${r.score} ${esc(L("points"))}</span></div>`).join("")}
+            ${showPts ? `<span class="score">${r.score} <span class="points-word">${esc(L("points"))}</span></span>` : ""}</div>`).join("")}
         </div>
         ${s.device === "separate" ? `
         <h3>${esc(L("playAgainQ"))}</h3>
@@ -2177,6 +2313,8 @@ let lastAnimKey = "";
 function render() {
   const root = $("#app");
   if (ui.session) sanitizeSessionNumbers(ui.session);
+  syncChatRoom();
+  captureChatScroll();
   document.documentElement.lang = ui.lang;
   let html = "";
   if (ui.session) {
@@ -2268,60 +2406,65 @@ function floatNewReactions() {
   }
 }
 
-// the chat button floats over the page, so when the
-// footer (star button) scrolls into view it lifts above
-// it instead of covering it. same for a sticky cta row
-function positionChatFab() {
+// the fab is a jump-to-chat button now: it hides while
+// the inline chat card is on screen, lifts above the
+// footer / sticky cta otherwise, and carries the unread
+// badge. seeing the card at its bottom marks chat read
+function updateChatFab() {
   const fab = document.querySelector(".chat-fab");
-  if (!fab) return;
-  let bottom = 16;
-  // lift above the footer and above the sticky action
-  // row, whichever is in the bottom zone right now
-  const obstacles = [document.querySelector(".footer"),
-    ...document.querySelectorAll(".wrap .btnrow.sticky-actions, .wrap .btn")];
-  for (const el of obstacles) {
-    if (!el) continue;
-    const rect = el.getBoundingClientRect();
-    if (rect.top < window.innerHeight && rect.bottom > window.innerHeight - 300) {
-      // only buttons the fab would actually sit on
-      const fabWidth = 150;
-      if (rect.right > window.innerWidth - fabWidth) {
-        bottom = Math.max(bottom, window.innerHeight - rect.top + 12);
-      }
+  const card = document.getElementById("chatCard");
+  if (!fab || !card || !ui.session) { ui.chatInView = false; return; }
+  const rect = card.getBoundingClientRect();
+  const inView = rect.top < window.innerHeight - 70 && rect.bottom > 90;
+  ui.chatInView = inView;
+  fab.classList.toggle("fab-hidden", inView);
+  const badge = fab.querySelector(".chat-badge");
+  if (badge) {
+    const unread = unreadChat(ui.session).count;
+    badge.textContent = unread > 9 ? "9+" : String(unread);
+    badge.style.display = unread ? "" : "none";
+  }
+  if (inView && ui.chatOpen) {
+    const box = $("#chatMsgs");
+    if (box && !ui.chatDividerId && box.scrollHeight - box.scrollTop - box.clientHeight < 90
+        && unreadChat(ui.session).count) {
+      markChatSeen();
+      document.querySelector(".chat-new-pill")?.remove();
+      document.querySelector(".chat-divider")?.remove();
+      if (badge) badge.style.display = "none";
     }
-  bottom = Math.min(bottom, Math.round(window.innerHeight * 0.58));
+  }
+  if (inView) return;
+  // lift above anything the fab would cover, not just
+  // primary buttons: kick, seg rows and vote buttons
+  // were getting their centres eaten at rest
+  const fabW = fab.offsetWidth || 120;
+  const fabH = fab.offsetHeight || 58;
+  const fabRight = window.innerWidth - 14;
+  const fabLeft = fabRight - fabW;
+  const cap = Math.round(window.innerHeight * 0.58);
+  const obstacles = [document.querySelector(".footer"),
+    ...document.querySelectorAll(
+      ".wrap button, .wrap a, .wrap input, .wrap select, .wrap textarea, .footer a, .footer button")];
+  let bottom = 16;
+  for (let pass = 0; pass < 16; pass++) {
+    const fabTop = window.innerHeight - bottom - fabH;
+    const fabBottom = window.innerHeight - bottom;
+    let lift = bottom;
+    for (const el of obstacles) {
+      if (!el || el.disabled || el.closest(".chat-card")) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      if (r.right <= fabLeft - 8 || r.left >= fabRight + 8) continue;
+      if (r.bottom <= fabTop - 4 || r.top >= fabBottom + 4) continue;
+      lift = Math.max(lift, window.innerHeight - r.top + 12);
+    }
+    if (lift === bottom || lift > cap) { bottom = Math.min(lift, cap); break; }
+    bottom = lift;
   }
   fab.style.bottom = `calc(${Math.round(bottom)}px + env(safe-area-inset-bottom))`;
 }
-// swipe the sheet down to close it, thumb style
-function bindChatSwipe() {
-  const panel = document.querySelector(".chat-panel");
-  if (!panel || panel.dataset.swipeBound) return;
-  panel.dataset.swipeBound = "1";
-  let startY = null;
-  panel.addEventListener("pointerdown", (e) => {
-    // only from the grab zone, never while typing/scrolling msgs
-    if (e.target.closest(".chat-msgs, .chat-compose, button, input")) return;
-    startY = e.clientY;
-  });
-  panel.addEventListener("pointermove", (e) => {
-    if (startY === null) return;
-    const dy = e.clientY - startY;
-    if (dy > 0) panel.style.transform = `translateY(${dy}px)`;
-  });
-  const end = (e) => {
-    if (startY === null) return;
-    const dy = e.clientY - startY;
-    startY = null;
-    panel.style.transform = "";
-    if (dy > 90) {
-      const close = panel.querySelector('[data-act="chatClose"]');
-      if (close) close.click();
-    }
-  };
-  panel.addEventListener("pointerup", end);
-  panel.addEventListener("pointercancel", end);
-}
+function positionChatFab() { updateChatFab(); }
 let fabWired = false;
 function wireChatFab() {
   if (fabWired) return;
@@ -2346,6 +2489,112 @@ function wireChatFab() {
   }
 }
 
+
+// a fresh room starts read-up: history is context, the
+// view lands on the latest message, and only messages
+// after this point count as unread
+function syncChatRoom() {
+  const s = ui.session;
+  const key = s && s.device === "separate" ? s.code + "|" + ui.myId : "";
+  if (key === ui.chatRoomKey) return;
+  ui.chatRoomKey = key;
+  ui.chatOpen = true;
+  ui.chatDividerId = "";
+  ui.chatNewCount = 0;
+  ui.chatAnchor = null;
+  ui.chatJustOpened = !!key;
+  const chat = (s && s.chat) || [];
+  ui.chatSeenId = chat.length ? chat[chat.length - 1].id : "";
+}
+
+// remember where the reader was before a rebuild. the old
+// code only scrolled when the message count changed, so
+// close + reopen rebuilt at the top: beginning of chat
+function captureChatScroll() {
+  const box = $("#chatMsgs");
+  if (!box || !ui.session) return;
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 90;
+  let firstId = "";
+  let firstOffset = 0;
+  for (const el of box.querySelectorAll(".chat-msg")) {
+    if (el.offsetTop + el.offsetHeight > box.scrollTop) {
+      firstId = el.dataset.mid || "";
+      firstOffset = el.offsetTop - box.scrollTop;
+      break;
+    }
+  }
+  const chat = ui.session.chat || [];
+  ui.chatAnchor = {
+    atBottom, firstId, firstOffset,
+    lastId: chat.length ? chat[chat.length - 1].id : "",
+    count: chat.length,
+  };
+  // new messages while reading history: count them for the
+  // pill instead of yanking the view to the bottom
+  if (!atBottom && ui.chatOpen) {
+    ui.chatNewCount = unreadChat(ui.session).count;
+  }
+}
+
+function markChatSeen() {
+  const chat = (ui.session && ui.session.chat) || [];
+  if (chat.length) ui.chatSeenId = chat[chat.length - 1].id;
+  ui.chatNewCount = 0;
+  ui.chatDividerId = "";
+}
+
+function restoreChatScroll() {
+  const box = $("#chatMsgs");
+  const s = ui.session;
+  if (!box || !s || !ui.chatOpen) return;
+  const chat = s.chat || [];
+  const toBottom = () => { box.scrollTop = box.scrollHeight; };
+  if (ui.chatJustOpened) {
+    ui.chatJustOpened = false;
+    const divider = $("#chatDivider");
+    if (divider) {
+      // land on the first unread, pill shows how many.
+      // few unread = divider near the bottom, so the
+      // scroll event must not instantly mark them read
+      ui.chatSuppressScroll = true;
+      box.scrollTop = Math.max(0, divider.offsetTop - 10);
+      ui.chatNewCount = unreadChat(s).count;
+    } else {
+      toBottom();
+      if (ui.chatInView) markChatSeen();
+    }
+  } else if (ui.chatAnchor) {
+    const last = chat[chat.length - 1];
+    const grew = chat.length > ui.chatAnchor.count;
+    if (ui.chatAnchor.atBottom || (grew && last && last.pid === ui.myId)) {
+      toBottom();
+      ui.chatNewCount = 0;
+      if (ui.chatInView || (last && last.pid === ui.myId)) markChatSeen();
+    } else {
+      // reading history: stay anchored on the same message
+      // even if old ones fell off the 60-message cap
+      const el = ui.chatAnchor.firstId
+        ? box.querySelector(`[data-mid="${CSS.escape(ui.chatAnchor.firstId)}"]`) : null;
+      if (el) box.scrollTop = el.offsetTop - ui.chatAnchor.firstOffset;
+      if (grew) ui.chatNewCount = unreadChat(s).count;
+    }
+  } else {
+    toBottom();
+  }
+  // scrolling to the bottom by hand reads everything:
+  // pill and divider clear without a rebuild
+  box.onpointerdown = box.onwheel = box.ontouchstart = () => { ui.chatSuppressScroll = false; };
+  box.onscroll = () => {
+    if (ui.chatSuppressScroll) return;
+    if (box.scrollHeight - box.scrollTop - box.clientHeight < 90) {
+      markChatSeen();
+      document.querySelector(".chat-new-pill")?.remove();
+      document.querySelector(".chat-divider")?.remove();
+      updateChatFab();
+    }
+  };
+}
+
 function afterRender() {
   syncClocks();
   wireChatFab();
@@ -2356,25 +2605,17 @@ function afterRender() {
   rows.forEach((r) => r.classList.remove("sticky-actions"));
   const primaryRow = rows.find((r) => r.querySelector(".btn:not(.ghost), .solo-btn:not(.solo-btn-ghost)"));
   if (primaryRow && (ui.session || ui.screen === "soloGame") &&
-      !primaryRow.closest(".modal, .chat-panel, .solo-result, .solo-overlay")) {
+      !primaryRow.closest(".modal, .chat-card, .solo-result, .solo-overlay")) {
     primaryRow.classList.add("sticky-actions");
   }
   positionChatFab();
   setTimeout(positionChatFab, 320);
-  bindChatSwipe();
   if (ui.screen === "soloGame" && ui.soloId) solo.mount(ui.soloId);
+  else solo.unmount();
   bindCrop();
   floatNewReactions();
-  const s = ui.session;
-  if (s && ui.chatOpen) {
-    const chat = s.chat || [];
-    if (chat.length) ui.chatSeenId = chat[chat.length - 1].id;
-    if (chat.length !== ui.chatScrollCount) {
-      ui.chatScrollCount = chat.length;
-      const box = $("#chatMsgs");
-      if (box) box.scrollTop = box.scrollHeight;
-    }
-  }
+  restoreChatScroll();
+  updateChatFab();
 }
 
 function bindSecretBox() {
@@ -2404,9 +2645,13 @@ function resetToHome() {
   ui.error = "";
   ui.passKey = "";
   ui.confirmLeave = false;
-  ui.chatOpen = false;
+  ui.online = navigator.onLine !== false;
+  ui.chatOpen = true;
   ui.chatSeenId = "";
-  ui.chatScrollCount = -1;
+  ui.chatDividerId = "";
+  ui.chatNewCount = 0;
+  ui.chatAnchor = null;
+  ui.chatRoomKey = "";
   ui.avatarTarget = null;
   ui.crop = null;
   ui.showChangeGame = false;
@@ -2417,9 +2662,12 @@ function resetToHome() {
 
 function onSyncStatus(ok) {
   const was = ui.online;
-  ui.online = !!ok && navigator.onLine !== false;
+  // a failed write keeps the banner up even while reads
+  // work, until retryPending lands it
+  ui.online = !!ok && navigator.onLine !== false && !transport.syncFailed;
   if (ui.online && !was && ui.session) toast(L("backOnline"));
-  if (was !== ui.online) render();
+  else if (was !== ui.online) render();
+  if (ok) retrySync();
 }
 
 function attachHost(code) {
@@ -2468,7 +2716,7 @@ function guestOnState(state) {
     } else {
       const full = JSON.parse(localStorage.getItem("pd_room_" + code) || "null");
       if (full && full.hostId === ui.myId) ui.session = full;
-      transport.publish(ui.session);
+      publishRoom(ui.session);
       saveHostSession();
     }
   }
@@ -2497,7 +2745,7 @@ function sitInRoom(room, playerId) {
     ui.session = snapshot && snapshot.hostId === player.id &&
       snapshot.players.some((x) => x.id === player.id) ? snapshot : room;
     attachHost(room.code);
-    transport.publish(ui.session);
+    publishRoom(ui.session);
     saveHostSession();
     transport.heartbeat(ui.session.players.length);
   } else {
@@ -2639,8 +2887,19 @@ async function joinRoom() {
     saveSeat();
     armBackGuard();
     requestWakeLock();
-    // host applies the join and publishes back
-    setTimeout(() => transport.sendAction({ type: "join", playerId: player.id, player }), 60);
+    // host applies the join and publishes back. a lost
+    // join leaves this phone waiting forever, so resend
+    // a few times while the seat is still not in the room
+    // (the engine rejects a duplicate seat anyway)
+    const sendJoin = (tries) => {
+      sendRoomAction({ type: "join", playerId: player.id, player }).then((res) => {
+        if (res && res.ok !== false) return;
+        const stillOut = ui.session && ui.session.code === code && ui.myId === player.id
+          && !ui.session.players.some((x) => x.id === player.id);
+        if (stillOut && tries < 5) setTimeout(() => sendJoin(tries + 1), 4000);
+      });
+    };
+    setTimeout(() => sendJoin(0), 60);
     toast(L("waitingHost"));
   }
   ui.busy = "";
@@ -2760,6 +3019,7 @@ function releaseWakeLock() {
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && ui.session) {
     requestWakeLock();
+    retrySync();
     // coming back from another app: poll right away instead
     // of waiting for the next tick, timers catch up too
     if (ui.session.device === "separate" && !ui.isHost) {
@@ -2828,10 +3088,39 @@ function startOne() {
 
 async function makeCardCanvas() {
   const s = ui.session;
-  const rows = computeAwards(s);
+  const allRows = computeAwards(s);
+  // partner compat block eats the top, so a big partner
+  // room shows the top 7 plus a count instead of 9px titles
+  const compatShown = s.path === "partner" && s.compat.total;
+  const rows = compatShown && allRows.length > 7 ? allRows.slice(0, 7) : allRows;
+  const moreCount = allRows.length - rows.length;
+  // never draw with fallback fonts if the real ones are
+  // still loading, the poster would come out off-brand
+  try {
+    await Promise.all([
+      document.fonts.load("190px Anton"),
+      document.fonts.load("700 46px 'Hind Siliguri'"),
+      document.fonts.load("800 54px 'Hind Siliguri'"),
+    ]);
+  } catch {}
   const canvas = document.createElement("canvas");
   canvas.width = 1080; canvas.height = 1350;
   const ctx = canvas.getContext("2d");
+  // shrink a line until it fits its lane, ellipsis only
+  // as a last resort so wide names never hit the score
+  const fitText = (text, weight, size, maxWidth) => {
+    let px = size;
+    ctx.font = weight + " " + px + "px 'Hind Siliguri', system-ui, sans-serif";
+    while (px > 12 && ctx.measureText(text).width > maxWidth) {
+      px -= 2;
+      ctx.font = weight + " " + px + "px 'Hind Siliguri', system-ui, sans-serif";
+    }
+    let out = text;
+    while (out.length > 1 && ctx.measureText(out).width > maxWidth) {
+      out = out.slice(0, -1);
+    }
+    return out === text ? out : out.trimEnd() + "…";
+  };
   // flat poster: cobalt field, marigold door slab, coral wedge
   ctx.fillStyle = "#1d3fe0"; ctx.fillRect(0, 0, 1080, 1350);
   ctx.fillStyle = "#ffc531"; ctx.fillRect(756, 72, 252, 252);
@@ -2846,22 +3135,20 @@ async function makeCardCanvas() {
   ctx.fillStyle = "#ffc531"; ctx.fillText("DOOR", 64, 428);
   const doorW = ctx.measureText("DOOR").width;
   ctx.fillStyle = "#ff5a4e"; ctx.fillText(".", 64 + doorW, 428);
-  ctx.font = "700 46px 'Hind Siliguri', system-ui, sans-serif";
   ctx.fillStyle = "#c9d2ff";
-  ctx.fillText(pickText(ui.lang, gameById(s.gameId).name) + " · " + L("recap"), 68, 516);
+  ctx.fillText(fitText(pickText(ui.lang, gameById(s.gameId).name) + " · " + L("recap"), 700, 46, 944), 68, 498);
   let y = 600;
-  if (s.path === "partner" && s.compat.total) {
+  if (compatShown) {
     ctx.font = "150px Anton, 'Archivo Black', Arial, sans-serif";
     ctx.fillStyle = "#ffc531";
     ctx.fillText(compatibility(s.compat.matches, s.compat.total) + "%", 64, y + 90);
-    ctx.font = "700 42px 'Hind Siliguri', system-ui, sans-serif";
     ctx.fillStyle = "#fff7e8";
-    ctx.fillText(L("compatibility"), 68, y + 152);
+    ctx.fillText(fitText(L("compatibility"), 700, 42, 944), 68, y + 132);
     y += 230;
   }
-  const step = Math.min(118, Math.floor((1180 - y) / Math.max(1, rows.length)));
+  const step = Math.min(118, Math.floor((1180 - y) / Math.max(1, rows.length + (moreCount ? 1 : 0))));
   for (const [i, row] of rows.entries()) {
-    const tiedTop = rows.length && row.score === rows[0].score;
+    const tiedTop = pointsMatter(s) && rows.length && row.score === rows[0].score;
     if (tiedTop) { ctx.fillStyle = "#ffc531"; ctx.fillRect(48, y - step * 0.72, 984, step * 0.94); }
     // avatar tile: photo when we have one, poster colour
     // plus initial otherwise, legacy emoji as itself
@@ -2895,18 +3182,29 @@ async function makeCardCanvas() {
         tx + tile / 2, ty + tile * 0.72);
       ctx.textAlign = "left";
     }
-    ctx.font = "800 " + Math.min(54, Math.floor(step * 0.5)) + "px 'Hind Siliguri', system-ui, sans-serif";
+    // score first so name and title know their lane.
+    // baselines sit inside the winner band, title included
+    const scoreText = pointsMatter(s) ? String(row.score) : "";
+    ctx.font = "800 " + Math.min(58, Math.floor(step * 0.55)) + "px 'Hind Siliguri', system-ui, sans-serif";
+    const scoreStart = 1004 - ctx.measureText(scoreText).width;
+    const lane = Math.max(120, scoreStart - 24 - (tx + tile + 24));
     ctx.fillStyle = tiedTop ? "#101e6e" : "#fff7e8";
-    ctx.fillText(`${i + 1}  ${row.name}`, tx + tile + 24, y - step * 0.12);
-    ctx.font = "700 " + Math.min(36, Math.floor(step * 0.34)) + "px 'Hind Siliguri', system-ui, sans-serif";
+    ctx.fillText(fitText(pointsMatter(s) ? `${i + 1}  ${row.name}` : row.name, 800, Math.min(50, Math.floor(step * 0.46)), lane),
+      tx + tile + 24, y - step * 0.22);
     ctx.fillStyle = tiedTop ? "#45509e" : "#ffc531";
-    ctx.fillText(L(row.titleKey), tx + tile + 24, y + step * 0.3);
+    ctx.fillText(fitText(L(row.titleKey), 700, Math.min(32, Math.floor(step * 0.3)), lane),
+      tx + tile + 24, y + step * 0.1);
     ctx.font = "800 " + Math.min(58, Math.floor(step * 0.55)) + "px 'Hind Siliguri', system-ui, sans-serif";
     ctx.fillStyle = tiedTop ? "#101e6e" : "#fff7e8";
     ctx.textAlign = "right";
-    ctx.fillText(String(row.score), 1004, y);
+    ctx.fillText(scoreText, 1004, y - step * 0.1);
     ctx.textAlign = "left";
     y += step;
+  }
+  if (moreCount) {
+    ctx.fillStyle = "#c9d2ff";
+    ctx.fillText(fitText("+" + moreCount + (ui.lang === "bn" ? " আরো খেলোয়াড়" : " more players"), 700,
+      Math.min(32, Math.floor(step * 0.3)), 944), 68, y - step * 0.1);
   }
   ctx.font = "700 40px 'Hind Siliguri', system-ui, sans-serif";
   ctx.fillStyle = "#c9d2ff";
@@ -2930,7 +3228,7 @@ function shareText() {
   }));
   return buildShareText(ui.lang, {
     game: pickText(ui.lang, gameById(s.gameId).name),
-    rows,
+    rows, showScore: pointsMatter(s),
     compat: s.path === "partner" && s.compat.total
       ? compatibility(s.compat.matches, s.compat.total) : null,
     url: location.origin + location.pathname,
@@ -3270,7 +3568,10 @@ async function lockPairAnswer() {
   // private copy first, then the public lock flag. if the
   // flag landed first and this phone died, the answer
   // would be locked with nothing behind it
-  await pairTransport().pairPrivatePut(ui.pair.code, ui.pair.side, JSON.stringify(mine));
+  const priv = await pairTransport().pairPrivatePut(ui.pair.code, ui.pair.side, JSON.stringify(mine));
+  if (!priv || !priv.ok) {
+    ui.pairBusy = ""; ui.pairError = L("syncError"); render(); return;
+  }
   const side = ui.pair.side;
   const res = await pairTransport().pairUpdate(ui.pair.code, {
     [side + "Done"]: true, [side + "Hash"]: hash,
@@ -3770,25 +4071,45 @@ const ACTIONS = {
     act({ type: "react", playerId: pid, value: el.dataset.v });
   },
   chatOpen() {
+    // expand in place and bring the card to the thumb.
+    // unread waits at the divider, otherwise latest first
+    const unread = unreadChat(ui.session);
+    ui.chatDividerId = unread.firstId;
+    ui.chatNewCount = unread.count;
     ui.chatOpen = true;
-    const chat = (ui.session && ui.session.chat) || [];
-    if (chat.length) ui.chatSeenId = chat[chat.length - 1].id;
+    ui.chatJustOpened = true;
     render();
+    const card = document.getElementById("chatCard");
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
     const input = $("#chatInput");
     if (input && window.innerWidth > 860) input.focus();
   },
-  chatClose() { ui.chatOpen = false; render(); },
+  chatClose() {
+    const box = $("#chatMsgs");
+    if (box && box.scrollHeight - box.scrollTop - box.clientHeight < 90) markChatSeen();
+    ui.chatOpen = false;
+    ui.chatDividerId = "";
+    render();
+  },
+  chatJumpNew() {
+    const box = $("#chatMsgs");
+    if (box) box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
+    markChatSeen();
+    document.querySelector(".chat-new-pill")?.remove();
+    document.querySelector(".chat-divider")?.remove();
+    updateChatFab();
+  },
   chatSend() {
     const value = ($("#chatInput")?.value || ui.form.chatInput || "").trim();
     if (!value) return;
-    if (Date.now() - ui.lastChatAt < 1500) return;
+    if (Date.now() - ui.lastChatAt < 1500) { toast(L("qpWait")); return; }
     ui.lastChatAt = Date.now();
     ui.form.chatInput = "";
     myAction("chat", { text: value });
     render();
   },
   quickPhrase(el) {
-    if (Date.now() - ui.lastChatAt < 1500) return;
+    if (Date.now() - ui.lastChatAt < 1500) { toast(L("qpWait")); return; }
     ui.lastChatAt = Date.now();
     myAction("chat", { phrase: el.dataset.v });
   },
