@@ -6,7 +6,8 @@ One code. Every party game.
 
 **Play live: https://shehjadnoor.github.io/party-door/**
 
-16 party games for friends, cousins and couples. Host makes a room,
+16 party games for friends, cousins and couples, plus a solo shelf
+for when you are alone. Host makes a room,
 everyone joins with a 6-digit code. No invite links, no signup,
 no install. Bangla first, English one tap away.
 
@@ -39,6 +40,35 @@ Who Am I? Duel, Secret Missions, Deep Talk, Two Truths & a Lie, Emoji Decode.
 
 Coming soon: Code Duo, Draw Chain, Werewolf Night.
 
+Solo (একা খেলো, no room needed): Daily Groups, Daily Riddle and
+Daily Quiz 10 — same puzzle for everyone each day, streak with a
+free weekly freeze, share card — plus Would You Rather, Higher-Lower,
+Block Yard, Snake, Merge and Memory Match. Global + Bangladesh
+content, EN + চলিত বাংলা.
+
+## Room extras
+
+- Room chat (separate phones) with quick phrases, host can switch it off.
+  One phone gets reactions only — just talk.
+- 6 quick reactions that float up on everyone's screen.
+- Poster-face avatars, or your own photo (camera/gallery, cropped on
+  your phone, tiny thumbnail, room-only, gone with the room).
+- Host controls: kick, lock room, pause, skip round, transfer host.
+- Timer controls per game (discuss / answer / forehead / bomb fuse).
+- Results recap with a title for everyone, share text + PNG card,
+  one-tap rematch, vote again or change game in the same room.
+- No repeats: used prompts stay used across rematches and across
+  sessions on the host phone, until a pool is fully played.
+- A ? help button on every game (shelf, setup and in-game) with
+  goal, steps, controls, points and an example, in Bangla + English.
+  Opening it pauses the clock for the host / one phone.
+- Make it yours: Quick / Classic / Chaos presets, difficulty,
+  points on/off, pass limits, max players and your own prompts,
+  saved per game. Solo games have their own tweaks too.
+- Truth or Dare picks the player with a spinning bottle, synced
+  on every phone. Skip is always free.
+- Family / Friends / Partner decks are hard-separated by path.
+
 ## Tech
 
 No build step. Vanilla HTML/CSS/JS, installable PWA.
@@ -53,4 +83,4 @@ can read). Setup for your own copy: `SETUP_FIREBASE.md`.
 - `js/transport.js` — demo sync + Firestore REST adapter
 - `js/firebase-config.js` — Firebase web config
 
-Tests: `node tests/run.mjs`
+Tests: `node tests/run.mjs` and `node tests/solo.mjs`

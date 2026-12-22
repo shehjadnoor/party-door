@@ -1,6 +1,6 @@
 // room sync. demo = tabs on one device. firebase = real separate phones.
-import { FIREBASE_CONFIG } from "./firebase-config.js?v=10";
-import { freshPresenceCount, sanitizeSessionNumbers } from "./logic.js?v=10";
+import { FIREBASE_CONFIG } from "./firebase-config.js?v=12";
+import { REACTIONS, cleanAvatar, cleanChatList, freshPresenceCount, num, sanitizeSessionNumbers } from "./logic.js?v=12";
 
 export const IS_LIVE = !!FIREBASE_CONFIG;
 
@@ -9,7 +9,25 @@ export const IS_LIVE = !!FIREBASE_CONFIG;
 export function publicSession(session) {
   const copy = sanitizeSessionNumbers(JSON.parse(JSON.stringify(session)));
   delete copy.hostUid;
-  for (const p of copy.players || []) delete p.uid;
+  // rate-limit clocks and the no-repeat pools stay host-side.
+  // chat is room-public by design, never in private docs
+  delete copy.chatAt;
+  delete copy.reactAt;
+  delete copy.used;
+  copy.chat = cleanChatList(copy.chat);
+  copy.reactions = (Array.isArray(copy.reactions) ? copy.reactions : [])
+    .filter((r) => r && REACTIONS.includes(r.icon))
+    .map((r) => ({
+      id: String(r.id || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40),
+      pid: String(r.pid || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40),
+      icon: r.icon, at: num(r.at, 0),
+    })).slice(-24);
+  if (copy.configPreview) { delete copy.configPreview.customWords; delete copy.configPreview.customPrompts; }
+  for (const p of copy.players || []) {
+    delete p.uid;
+    // a crafted avatar never reaches another phone raw
+    p.avatar = cleanAvatar(p.avatar);
+  }
   const d = copy.data;
   if (!d) return copy;
   delete d.secrets;
@@ -26,7 +44,7 @@ export function publicSession(session) {
   delete d.cards;
   delete d.lieIndex;
   delete d.cancelled;
-  if (d.config) delete d.config.customWords;
+  if (d.config) { delete d.config.customWords; delete d.config.customPrompts; }
   // lie & vote: the question is public, the real answer is not
   if (d.prompt && d.prompt.q && d.prompt.a) d.prompt = { q: d.prompt.q };
   // locked answers: show that someone locked, never what they wrote.

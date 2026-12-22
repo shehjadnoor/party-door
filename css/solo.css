@@ -1,0 +1,452 @@
+/* solo games, same poster party look as styles.css */
+.solo-root {
+  --solo-cobalt: var(--cobalt, #1d3fe0);
+  --solo-deep: var(--cobalt-deep, #16299e);
+  --solo-ink: var(--ink, #101e6e);
+  --solo-marigold: var(--marigold, #ffc531);
+  --solo-coral: var(--coral, #ff5a4e);
+  --solo-paper: var(--paper, #fff7e8);
+  --solo-muted: var(--muted, #c9d2ff);
+  max-width: 660px;
+  margin-inline: auto;
+  width: 100%;
+  min-width: 0;
+  color: var(--solo-paper);
+}
+.solo-root *, .solo-root *::before, .solo-root *::after { box-sizing: border-box; }
+.solo-root button { font-family: inherit; cursor: pointer; }
+.solo-root button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* shelf */
+.solo-hero { padding: 6px 0 2px; }
+.solo-hero-title {
+  font-family: var(--display, "Anton", "Baloo Da 2", sans-serif);
+  font-weight: 400;
+  font-size: clamp(52px, 14vw, 84px);
+  line-height: 1.05;
+  margin: 0;
+  text-transform: uppercase;
+}
+.solo-dot { color: var(--solo-coral); }
+.solo-hero p { font-size: 16.5px; font-weight: 700; margin: 8px 0 0; max-width: 42ch; line-height: 1.6; }
+.solo-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+.solo-chip {
+  border: 2px solid rgba(255, 247, 232, 0.4);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-weight: 800;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.solo-chip-solid { background: var(--solo-marigold); border-color: var(--solo-ink); color: var(--solo-ink); }
+.solo-section {
+  font-family: var(--bangla-display, "Baloo Da 2", "Hind Siliguri", sans-serif);
+  font-size: clamp(24px, 5.4vw, 32px);
+  font-weight: 800;
+  margin: 30px 0 6px;
+  padding-bottom: 8px;
+  border-bottom: 3px solid var(--solo-paper);
+  line-height: 1.35;
+}
+.solo-note { color: var(--solo-muted); font-weight: 600; line-height: 1.65; margin: 8px 0 14px; font-size: 15px; }
+.solo-scope {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 1px 9px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 247, 232, 0.4);
+  vertical-align: middle;
+  line-height: 1.6;
+}
+.solo-rows { display: flex; flex-direction: column; }
+.solo-row {
+  display: flex; align-items: center; gap: 14px; width: 100%;
+  text-align: left; background: transparent; border: 0;
+  border-bottom: 3px solid var(--solo-ink);
+  color: var(--solo-paper); padding: 16px 4px; min-height: 82px;
+}
+.solo-row:first-child { border-top: 3px solid var(--solo-ink); }
+.solo-row:hover { background: var(--solo-deep); }
+.solo-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.solo-row-main strong {
+  font-family: var(--bangla-display, "Baloo Da 2", "Hind Siliguri", sans-serif);
+  font-size: clamp(20px, 5vw, 26px); line-height: 1.35; overflow-wrap: anywhere;
+}
+.solo-row-main small { color: var(--solo-muted); font-size: 14px; line-height: 1.55; font-weight: 600; }
+.solo-row-side { font-weight: 800; white-space: nowrap; color: var(--solo-marigold); }
+.solo-done { color: var(--solo-paper); background: #1e7a46; border: 2px solid var(--solo-ink); border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+.solo-mark {
+  flex: 0 0 54px; width: 54px; height: 54px; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-family: var(--display, "Anton", sans-serif);
+  font-size: 17px; letter-spacing: 0.02em;
+  background: var(--solo-marigold); color: var(--solo-ink);
+  border: 3px solid var(--solo-ink);
+}
+.solo-mark-coral { background: var(--solo-coral); color: #141b4d; }
+.solo-mark-paper { background: var(--solo-paper); color: var(--solo-cobalt); }
+.solo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.solo-card {
+  text-align: left; color: var(--solo-paper);
+  background: var(--solo-deep);
+  border: 3px solid var(--solo-ink);
+  border-radius: 10px;
+  box-shadow: 6px 6px 0 var(--solo-ink);
+  padding: 16px;
+  min-height: 150px;
+  display: flex; flex-direction: column; gap: 6px;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+.solo-card:hover { transform: translate(-2px, -2px); box-shadow: 9px 9px 0 var(--solo-ink); }
+.solo-card:active { transform: translate(3px, 3px); box-shadow: 2px 2px 0 var(--solo-ink); }
+.solo-card strong {
+  font-family: var(--bangla-display, "Baloo Da 2", "Hind Siliguri", sans-serif);
+  font-size: 20px; line-height: 1.35; overflow-wrap: anywhere;
+}
+.solo-card small { color: var(--solo-muted); font-size: 13.5px; line-height: 1.6; font-weight: 600; }
+.solo-best { font-weight: 800; font-size: 13px; color: var(--solo-marigold); }
+
+/* game screens */
+.solo-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.solo-pill {
+  border: 2px solid var(--solo-paper); background: transparent; color: var(--solo-paper);
+  border-radius: 999px; padding: 8px 16px; font-weight: 800; font-size: 14px;
+  min-height: 48px; display: inline-flex; align-items: center;
+}
+.solo-pill:hover { background: var(--solo-paper); color: var(--solo-cobalt); }
+.solo-pill-on { background: var(--solo-marigold); border-color: var(--solo-ink); color: var(--solo-ink); }
+.solo-tag {
+  font-size: 12.5px; font-weight: 800; padding: 5px 12px; border-radius: 999px;
+  border: 2px solid rgba(255, 247, 232, 0.4);
+}
+.solo-tag-solid { background: var(--solo-marigold); color: var(--solo-ink); border-color: var(--solo-ink); }
+.solo-title {
+  font-family: var(--bangla-display, "Baloo Da 2", "Hind Siliguri", sans-serif);
+  font-size: clamp(32px, 8vw, 46px); font-weight: 800; line-height: 1.3;
+  margin: 14px 0 2px; overflow-wrap: anywhere;
+}
+.solo-sub { color: var(--solo-muted); font-weight: 700; margin: 0 0 16px; line-height: 1.6; }
+.solo-meta-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; flex-wrap: wrap; font-weight: 700; margin: 10px 0;
+}
+.solo-msg {
+  background: var(--solo-paper); color: var(--solo-ink);
+  border: 3px solid var(--solo-ink); border-radius: 10px;
+  box-shadow: 5px 5px 0 var(--solo-ink);
+  padding: 12px 16px; font-weight: 800; line-height: 1.6;
+}
+.solo-btnrow { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+.solo-btn {
+  flex: 1 1 140px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  border: 3px solid var(--solo-ink); border-radius: 999px;
+  padding: 13px 20px; font-size: 16.5px; font-weight: 800; min-height: 56px;
+  background: var(--solo-coral); color: #141b4d;
+  box-shadow: 5px 5px 0 var(--solo-ink);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  line-height: 1.45;
+}
+.solo-btn:hover { transform: translate(-2px, -2px); box-shadow: 8px 8px 0 var(--solo-ink); }
+.solo-btn:active { transform: translate(3px, 3px); box-shadow: 1px 1px 0 var(--solo-ink); }
+.solo-btn-marigold { background: var(--solo-marigold); color: var(--solo-ink); }
+.solo-btn-paper { background: var(--solo-paper); color: var(--solo-cobalt); }
+.solo-btn-ghost { background: transparent; color: var(--solo-paper); border-color: var(--solo-paper); box-shadow: none; }
+.solo-btn-ghost:hover { background: var(--solo-paper); color: var(--solo-cobalt); }
+.solo-result {
+  background: var(--solo-deep);
+  border: 3px solid var(--solo-ink);
+  border-radius: 10px;
+  box-shadow: 7px 7px 0 var(--solo-ink);
+  padding: 20px;
+  margin-top: 16px;
+  text-align: center;
+}
+.solo-result-big {
+  font-family: var(--bangla-display, "Baloo Da 2", "Hind Siliguri", sans-serif);
+  font-size: clamp(23px, 6vw, 30px); font-weight: 800; line-height: 1.4; margin: 0 0 8px;
+}
+.solo-score-big {
+  font-family: var(--display, "Anton", sans-serif);
+  font-size: clamp(56px, 15vw, 84px); line-height: 1.05;
+  color: var(--solo-marigold); margin: 0;
+}
+.solo-score-big small { font-size: 0.45em; color: var(--solo-muted); }
+.solo-sharegrid { font-size: 22px; line-height: 1.5; margin: 10px 0; font-family: inherit; }
+.solo-answer {
+  font-family: var(--bangla-display, "Baloo Da 2", "Hind Siliguri", sans-serif);
+  font-size: clamp(28px, 7vw, 38px); font-weight: 800; color: var(--solo-marigold);
+  margin: 6px 0; overflow-wrap: anywhere; line-height: 1.4;
+}
+@keyframes solo-slam {
+  0% { transform: scale(0.97) rotate(-0.8deg); opacity: 0; }
+  100% { transform: scale(1) rotate(0); opacity: 1; }
+}
+.solo-reveal { animation: solo-slam 0.4s ease both; }
+
+/* daily groups */
+.solo-lives { color: var(--solo-marigold); letter-spacing: 3px; font-size: 15px; }
+.solo-wordgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.solo-word {
+  min-height: 64px; padding: 8px 4px;
+  background: var(--solo-paper); color: var(--solo-ink);
+  border: 3px solid var(--solo-ink); border-radius: 10px;
+  box-shadow: 4px 4px 0 var(--solo-ink);
+  font-weight: 800; font-size: clamp(11.5px, 3.4vw, 15px); line-height: 1.4;
+  overflow-wrap: anywhere; word-break: break-word;
+  transition: transform 0.1s ease, background 0.12s ease;
+}
+.solo-word:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--solo-ink); }
+.solo-word-sel { background: var(--solo-ink); color: var(--solo-paper); }
+.solo-groups-solved { display: flex; flex-direction: column; gap: 8px; }
+.solo-group {
+  border: 3px solid var(--solo-ink); border-radius: 10px;
+  padding: 12px 16px; text-align: center; color: var(--solo-ink);
+  display: flex; flex-direction: column; gap: 2px; line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.solo-group strong { font-size: 17px; }
+.solo-group .solo-scope { border-color: rgba(16, 30, 110, 0.45); }
+.solo-group-yellow { background: #ffd23f; }
+.solo-group-green { background: #7ac74f; }
+.solo-group-blue { background: #6db3f2; }
+.solo-group-purple { background: #b388eb; }
+
+/* riddle and quiz */
+.solo-clues { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.solo-clues li {
+  display: flex; gap: 12px; align-items: flex-start;
+  background: var(--solo-deep); border: 3px solid var(--solo-ink);
+  border-radius: 10px; box-shadow: 5px 5px 0 var(--solo-ink);
+  padding: 14px 16px; font-size: 17px; font-weight: 700; line-height: 1.65;
+}
+.solo-clues li span {
+  flex: 0 0 32px; width: 32px; height: 32px; border-radius: 8px;
+  background: var(--solo-marigold); color: var(--solo-ink);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-family: var(--display, "Anton", sans-serif); font-size: 15px;
+}
+.solo-field { margin-top: 16px; }
+.solo-field label { display: block; font-weight: 800; margin-bottom: 8px; }
+.solo-input {
+  width: 100%; padding: 15px 17px; border-radius: 10px;
+  border: 3px solid var(--solo-ink); background: var(--solo-paper);
+  color: var(--solo-ink); font-size: 17px; font-weight: 600; min-height: 58px;
+  font-family: inherit; line-height: 1.6;
+}
+.solo-input:focus { outline: 3px solid var(--solo-marigold); outline-offset: 1px; }
+.solo-prompt {
+  font-family: var(--bangla-display, "Baloo Da 2", "Hind Siliguri", sans-serif);
+  font-size: clamp(23px, 5.6vw, 32px); font-weight: 800; line-height: 1.5;
+  text-align: center; padding: 14px 4px; margin: 0; overflow-wrap: anywhere;
+}
+.solo-options { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.solo-option {
+  display: flex; align-items: center; gap: 12px;
+  text-align: left; width: 100%; padding: 15px 16px; min-height: 62px;
+  background: var(--solo-deep); border: 3px solid var(--solo-ink);
+  border-radius: 10px; box-shadow: 5px 5px 0 var(--solo-ink);
+  color: var(--solo-paper); font-size: 16.5px; font-weight: 700; line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.solo-option:hover { transform: translate(-1px, -1px); }
+.solo-option-key {
+  flex: 0 0 34px; width: 34px; height: 34px; border-radius: 8px;
+  background: var(--solo-marigold); color: var(--solo-ink);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-family: var(--display, "Anton", sans-serif); font-size: 15px;
+}
+.solo-option-sel { background: var(--solo-paper); color: var(--solo-cobalt); }
+.solo-root .solo-option:disabled { opacity: 0.85; }
+.solo-root .solo-option-sel:disabled,
+.solo-root .solo-option-right:disabled,
+.solo-root .solo-option-wrong:disabled { opacity: 1; }
+.solo-option-right { background: #1e7a46; color: #fff; }
+.solo-option-wrong { background: var(--solo-coral); color: #141b4d; }
+.solo-progress {
+  height: 14px; border: 2px solid var(--solo-ink); border-radius: 4px;
+  background: var(--solo-deep); overflow: hidden;
+}
+.solo-progress span { display: block; height: 100%; background: var(--solo-marigold); transition: width 0.4s ease; }
+.solo-qtime {
+  font-family: var(--display, "Anton", sans-serif);
+  font-size: 30px; color: var(--solo-marigold); line-height: 1;
+}
+.solo-review { list-style: none; margin: 18px 0 0; padding: 0; display: flex; flex-direction: column; }
+.solo-review li {
+  display: flex; gap: 12px; padding: 11px 2px;
+  border-bottom: 2px solid rgba(255, 247, 232, 0.3);
+  font-weight: 700; line-height: 1.6; overflow-wrap: anywhere;
+}
+.solo-review li > span:first-child { flex: 0 0 26px; text-align: center; font-weight: 900; }
+.solo-review-right > span:first-child { color: #7ac74f; }
+.solo-review-wrong > span:first-child { color: var(--solo-coral); }
+.solo-review small { display: block; color: var(--solo-muted); font-weight: 600; }
+
+/* would you rather and higher lower */
+.solo-split { margin-top: 18px; }
+.solo-bar-row {
+  display: flex; justify-content: space-between; gap: 12px;
+  font-weight: 800; margin: 12px 0 6px; line-height: 1.55; overflow-wrap: anywhere;
+}
+.solo-bar {
+  height: 16px; border-radius: 4px; background: var(--solo-deep);
+  border: 2px solid var(--solo-ink); overflow: hidden;
+}
+.solo-bar span { display: block; height: 100%; background: var(--solo-marigold); transition: width 0.6s ease; }
+.solo-bar-b span { background: var(--solo-coral); }
+.solo-result .solo-bar { background: rgba(16, 30, 110, 0.45); }
+.solo-hl-card {
+  background: var(--solo-paper); color: var(--solo-ink);
+  border: 3px solid var(--solo-ink); border-radius: 10px;
+  box-shadow: 6px 6px 0 var(--solo-ink);
+  padding: 18px; text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+}
+.solo-hl-card strong {
+  font-family: var(--bangla-display, "Baloo Da 2", "Hind Siliguri", sans-serif);
+  font-size: clamp(22px, 6vw, 30px); line-height: 1.4; overflow-wrap: anywhere;
+}
+.solo-hl-card .solo-scope { border-color: rgba(16, 30, 110, 0.45); }
+.solo-hl-value {
+  font-family: var(--display, "Anton", sans-serif);
+  font-size: clamp(34px, 9vw, 50px); line-height: 1.15; color: var(--solo-cobalt);
+}
+.solo-hl-value small { font-size: 15px; font-family: inherit; font-weight: 800; color: var(--solo-ink); }
+.solo-hl-hidden { color: var(--solo-coral); }
+.solo-vs { text-align: center; font-weight: 900; font-size: 17px; margin: 14px 0; }
+
+/* block yard */
+.solo-block-wrap, .solo-canvas-wrap, .solo-merge-wrap {
+  position: relative; max-width: 400px; margin: 12px auto 0;
+}
+.solo-block-board {
+  display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px;
+  background: var(--solo-deep); border: 3px solid var(--solo-ink);
+  border-radius: 10px; box-shadow: 7px 7px 0 var(--solo-ink); padding: 8px;
+}
+.solo-cell {
+  aspect-ratio: 1; border: 2px solid rgba(16, 30, 110, 0.55);
+  border-radius: 6px; background: rgba(255, 247, 232, 0.1); padding: 0;
+  min-height: 0;
+}
+.solo-cell-1, .solo-mini.solo-cell-1 { background: var(--solo-marigold); }
+.solo-cell-2, .solo-mini.solo-cell-2 { background: var(--solo-coral); }
+.solo-cell-3, .solo-mini.solo-cell-3 { background: var(--solo-paper); }
+.solo-cell-4, .solo-mini.solo-cell-4 { background: #7ac74f; }
+.solo-cell-cursor { outline: 3px solid var(--solo-paper); outline-offset: -3px; }
+.solo-tray { display: flex; gap: 12px; justify-content: center; margin-top: 16px; }
+.solo-tray-piece {
+  flex: 1 1 0; max-width: 124px; min-height: 92px;
+  background: var(--solo-deep); border: 3px solid var(--solo-ink);
+  border-radius: 10px; box-shadow: 5px 5px 0 var(--solo-ink);
+  display: flex; align-items: center; justify-content: center; padding: 10px;
+}
+.solo-tray-sel { background: var(--solo-paper); }
+.solo-tray-used { color: var(--solo-muted); font-size: 24px; font-weight: 900; }
+.solo-piece-grid { display: grid; gap: 3px; }
+.solo-mini { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(16, 30, 110, 0.6); }
+.solo-mini-empty { background: transparent; border-color: transparent; }
+.solo-overlay {
+  position: absolute; inset: 0; z-index: 2;
+  background: rgba(16, 30, 110, 0.74);
+  border-radius: 10px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; text-align: center; padding: 20px;
+  font-weight: 800; font-size: 17px; line-height: 1.6;
+}
+.solo-overlay .solo-btn { flex: none; }
+
+/* snake and merge */
+.solo-canvas {
+  display: block; width: 100%; height: auto; aspect-ratio: 1;
+  border: 3px solid var(--solo-ink); border-radius: 10px;
+  box-shadow: 7px 7px 0 var(--solo-ink);
+  background: var(--solo-deep);
+  touch-action: none;
+}
+.solo-dpad {
+  display: grid; grid-template-columns: repeat(3, 64px);
+  gap: 8px; justify-content: center; margin-top: 16px;
+}
+.solo-dpad button {
+  height: 56px; border-radius: 10px;
+  background: var(--solo-deep); color: var(--solo-paper);
+  border: 3px solid var(--solo-ink); box-shadow: 4px 4px 0 var(--solo-ink);
+  font-size: 22px; font-weight: 900;
+}
+.solo-dpad button:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--solo-ink); }
+.solo-merge-board {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
+  background: var(--solo-deep); border: 3px solid var(--solo-ink);
+  border-radius: 10px; box-shadow: 7px 7px 0 var(--solo-ink); padding: 10px;
+  touch-action: none;
+}
+.solo-merge-tile {
+  aspect-ratio: 1; border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--display, "Anton", sans-serif);
+  font-size: clamp(20px, 6.4vw, 30px); line-height: 1;
+  background: var(--solo-paper); color: var(--solo-ink);
+  border: 2px solid var(--solo-ink);
+  overflow: hidden;
+}
+.solo-merge-empty { background: rgba(255, 247, 232, 0.12); border-color: transparent; }
+.solo-merge-2 { background: #fff7e8; }
+.solo-merge-4 { background: #ffe9b8; }
+.solo-merge-8 { background: #ffc531; }
+.solo-merge-16 { background: #ffab4e; }
+.solo-merge-32 { background: #ff8a4e; color: #141b4d; }
+.solo-merge-64 { background: #ff5a4e; color: #141b4d; }
+.solo-merge-128 { background: #e84e8a; color: #fff; }
+.solo-merge-256 { background: #b388eb; color: #141b4d; }
+.solo-merge-512 { background: #6db3f2; color: #141b4d; }
+.solo-merge-1024 { background: #7ac74f; color: #141b4d; font-size: clamp(16px, 5vw, 24px); }
+.solo-merge-2048 { background: var(--solo-ink); color: var(--solo-marigold); font-size: clamp(16px, 5vw, 24px); }
+
+/* memory */
+.solo-memory-board {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+  max-width: 400px; margin: 14px auto 0;
+}
+.solo-memory-card {
+  aspect-ratio: 1; border-radius: 10px;
+  background: var(--solo-deep); color: var(--solo-marigold);
+  border: 3px solid var(--solo-ink); box-shadow: 5px 5px 0 var(--solo-ink);
+  font-family: var(--display, "Anton", sans-serif);
+  font-size: clamp(24px, 7vw, 34px); line-height: 1;
+}
+.solo-memory-card:active { transform: translate(2px, 2px); box-shadow: 2px 2px 0 var(--solo-ink); }
+.solo-memory-open { color: var(--solo-ink); }
+.solo-memory-c0 { background: var(--solo-marigold); }
+.solo-memory-c1 { background: var(--solo-coral); }
+.solo-memory-c2 { background: var(--solo-paper); }
+.solo-memory-c3 { background: #7ac74f; }
+.solo-memory-matched { opacity: 0.72; box-shadow: none; }
+
+@media (max-width: 380px) {
+  .solo-grid { gap: 9px; }
+  .solo-card { padding: 13px; min-height: 138px; box-shadow: 4px 4px 0 var(--solo-ink); }
+  .solo-mark { flex-basis: 46px; width: 46px; height: 46px; font-size: 15px; }
+  .solo-word { min-height: 58px; }
+  .solo-btn { font-size: 15.5px; padding: 12px 14px; }
+  .solo-dpad { grid-template-columns: repeat(3, 58px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .solo-root *, .solo-root *::before, .solo-root *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* tweak panel + shelf help */
+.solo-tweak {
+  border: 3px solid var(--solo-ink); border-radius: 12px; padding: 12px 14px;
+  margin: 12px 0; display: grid; gap: 8px; background: var(--solo-deep, transparent);
+}
+.solo-card-wrap { position: relative; display: flex; }
+.solo-card-wrap .solo-card { flex: 1; min-width: 0; }
+.solo-card-help { position: absolute; top: 8px; right: 8px; width: 36px; height: 36px; min-width: 36px; font-size: 16px; }
+.solo-head { flex-wrap: wrap; }

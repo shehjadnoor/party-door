@@ -233,3 +233,13 @@ service cloud.firestore {
   }
 }
 ```
+
+## v11 note (chat, photo avatars, host controls)
+
+No rules change needed. Room chat, reactions and photo-avatar
+thumbnails travel inside the existing room `stateJson` and action
+docs. The app caps them to fit the rules above: chat keeps the
+last 60 messages (240 chars each, rate-limited on the host),
+photo avatars are max ~10k chars each (12 players worst case
+stays well under the 200k `stateJson` cap), and only
+`data:image/jpeg;base64` thumbnails are accepted.

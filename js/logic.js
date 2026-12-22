@@ -237,7 +237,7 @@ export function parseSavedSession(raw) {
     code,
     playerId: saved.playerId.slice(0, 64),
     name: cleanName(saved.name),
-    avatar: typeof saved.avatar === "string" ? saved.avatar.slice(0, 8) : "",
+    avatar: typeof saved.avatar === "string" ? saved.avatar.slice(0, 10000) : "",
     isHost: !!saved.isHost,
     uid: typeof saved.uid === "string" ? saved.uid.slice(0, 128) : "",
     savedAt: num(saved.savedAt, 0),
@@ -258,4 +258,122 @@ export function pickSplit(submissions) {
   if (!total) return { a: 0, b: 0, aPct: 0, bPct: 0 };
   const aPct = Math.round((a / total) * 100);
   return { a, b, aPct, bPct: 100 - aPct };
+}
+
+// ---- v11: avatars, chat, reactions, share text ----
+
+// old emoji avatars keep working forever, saved seats and
+// old rooms still carry them
+export const LEGACY_AVATARS = ["🦊", "🐼", "🦁", "🐸", "🦉", "🐯", "🐰", "🦄", "🐙", "🦋", "🐢", "🦩"];
+
+// poster faces, one flat style. the ui draws these as svg,
+// the id is all that ever travels in room state
+// bg / skin / hair / acc / expr are small codes the ui maps
+export const POSTER_AVATARS = [
+  { id: "av:arif", bg: "marigold", skin: "#b5713f", hair: "cap", hairColor: "#101e6e", acc: "none", expr: "grin" },
+  { id: "av:mim", bg: "coral", skin: "#c98a54", hair: "bun", hairColor: "#2b1608", acc: "earring", expr: "smile" },
+  { id: "av:rakib", bg: "paper", skin: "#8a5527", hair: "spikes", hairColor: "#141414", acc: "glasses", expr: "wink" },
+  { id: "av:sadia", bg: "teal", skin: "#d99e63", hair: "long", hairColor: "#3a1d0a", acc: "none", expr: "smile" },
+  { id: "av:tanvir", bg: "plum", skin: "#a5662f", hair: "mohawk", hairColor: "#ff5a4e", acc: "none", expr: "wow" },
+  { id: "av:nusrat", bg: "marigold", skin: "#e0aa6e", hair: "hijab", hairColor: "#1d3fe0", acc: "none", expr: "grin" },
+  { id: "av:shakib", bg: "coral", skin: "#7c4a21", hair: "flat", hairColor: "#101010", acc: "sunglasses", expr: "smirk" },
+  { id: "av:priya", bg: "paper", skin: "#c98a54", hair: "ponytail", hairColor: "#141414", acc: "earring", expr: "wink" },
+  { id: "av:farhan", bg: "teal", skin: "#b5713f", hair: "curly", hairColor: "#241105", acc: "headphones", expr: "grin" },
+  { id: "av:ruma", bg: "plum", skin: "#d99e63", hair: "bob", hairColor: "#5b2a12", acc: "glasses", expr: "smile" },
+  { id: "av:imran", bg: "marigold", skin: "#96602f", hair: "bald", hairColor: "#141414", acc: "beard", expr: "smile" },
+  { id: "av:tania", bg: "coral", skin: "#e8b57c", hair: "long", hairColor: "#141414", acc: "star", expr: "wow" },
+  { id: "av:hero", bg: "cobalt", skin: "#c98a54", hair: "mask", hairColor: "#ff5a4e", acc: "none", expr: "grin" },
+  { id: "av:cat", bg: "paper", skin: "#f2c184", hair: "catears", hairColor: "#101e6e", acc: "none", expr: "wink" },
+  { id: "av:bunny", bg: "marigold", skin: "#e0aa6e", hair: "bunnyears", hairColor: "#fff7e8", acc: "none", expr: "smile" },
+  { id: "av:panda", bg: "teal", skin: "#fff7e8", hair: "pandaears", hairColor: "#141414", acc: "none", expr: "grin" },
+  { id: "av:pirate", bg: "coral", skin: "#a5662f", hair: "bandana", hairColor: "#101e6e", acc: "eyepatch", expr: "smirk" },
+  { id: "av:robot", bg: "plum", skin: "#c9d2ff", hair: "antenna", hairColor: "#ffc531", acc: "none", expr: "smile" },
+  { id: "av:alien", bg: "teal", skin: "#8fe3b0", hair: "antenna", hairColor: "#101e6e", acc: "none", expr: "wow" },
+  { id: "av:grandpa", bg: "coral", skin: "#c98a54", hair: "bald", hairColor: "#e8e8e8", acc: "beardGrey", expr: "smile" },
+  { id: "av:grandma", bg: "marigold", skin: "#d99e63", hair: "bun", hairColor: "#e8e8e8", acc: "glasses", expr: "grin" },
+  { id: "av:cricketer", bg: "teal", skin: "#8a5527", hair: "cap", hairColor: "#0a7a42", acc: "none", expr: "grin" },
+  { id: "av:chef", bg: "paper", skin: "#b5713f", hair: "chefhat", hairColor: "#fff7e8", acc: "none", expr: "smile" },
+  { id: "av:rockstar", bg: "coral", skin: "#96602f", hair: "spikes", hairColor: "#ffc531", acc: "sunglasses", expr: "wow" },
+  { id: "av:bookworm", bg: "cobalt", skin: "#e8b57c", hair: "bob", hairColor: "#2b1608", acc: "glasses", expr: "wink" },
+  { id: "av:cha", bg: "marigold", skin: "#c98a54", hair: "flat", hairColor: "#141414", acc: "cha", expr: "smile" },
+];
+
+export function posterAvatar(id) {
+  return POSTER_AVATARS.find((a) => a.id === id) || null;
+}
+
+// own photo: a tiny jpeg data url only. the cap keeps a
+// 12 player room well under the 200k state limit the
+// firestore rules enforce (12 x 10k = 120k worst case)
+export const PHOTO_AVATAR_MAX = 10000;
+const PHOTO_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
+export function isPhotoAvatar(value) {
+  return typeof value === "string" && value.length <= PHOTO_AVATAR_MAX && PHOTO_RE.test(value);
+}
+
+export function isAvatarValue(value) {
+  return !!posterAvatar(value) || LEGACY_AVATARS.includes(value) || isPhotoAvatar(value);
+}
+
+// anything else (crafted markup, huge blobs, other image
+// types) falls back to a safe poster face
+export function cleanAvatar(value, fallback = "av:arif") {
+  return isAvatarValue(value) ? value : fallback;
+}
+
+// six quick reactions, positive only
+export const REACTIONS = ["🔥", "😂", "❤️", "👏", "😱", "🎉"];
+
+// room chat limits, enforced on the host
+export const CHAT_MAX_MSGS = 60;
+export const CHAT_MAX_CHARS = 240;
+export const CHAT_RATE_MS = 1500;
+export const QUICK_PHRASES = ["qpHurry", "qpNice", "qpLiar", "qpHaha", "qpWait", "qpAgain", "qpLove", "qpOops"];
+
+export function cleanChatText(value) {
+  return String(value ?? "")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .trim()
+    .replace(/\s+/g, " ")
+    .slice(0, CHAT_MAX_CHARS);
+}
+
+// one chat message, rebuilt from known fields only so a
+// crafted room state cannot smuggle markup into the panel
+export function cleanChatMsg(msg) {
+  if (!msg || typeof msg !== "object") return null;
+  const text = cleanChatText(msg.text);
+  const phrase = QUICK_PHRASES.includes(msg.phrase) ? msg.phrase : "";
+  if (!text && !phrase) return null;
+  return {
+    id: String(msg.id || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40),
+    pid: String(msg.pid || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40),
+    name: cleanName(msg.name) || "?",
+    text, phrase,
+    at: num(msg.at, 0),
+  };
+}
+
+export function cleanChatList(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map(cleanChatMsg).filter(Boolean).slice(-CHAT_MAX_MSGS);
+}
+
+// share text for results. plain words, messenger friendly,
+// a title for everyone, not just the winner
+export function buildShareText(lang, { game = "", rows = [], compat = null, url = "" } = {}) {
+  const bn = lang === "bn";
+  const lines = [];
+  lines.push(bn ? "🚪 PartyDoor — " + game + " রেজাল্ট" : "🚪 PartyDoor — " + game + " results");
+  rows.forEach((row, i) => {
+    const medal = ["🥇", "🥈", "🥉"][i] || (i + 1) + ".";
+    lines.push(medal + " " + row.name + " — " + num(row.score) + (bn ? " পয়েন্ট" : " pts") +
+      (row.title ? " · " + row.title : ""));
+  });
+  if (compat !== null && compat !== undefined) {
+    lines.push((bn ? "💞 মিল কতটা: " : "💞 Compatibility: ") + num(compat) + "%");
+  }
+  lines.push(bn ? "এক কোডেই সব পার্টি গেম, কোনো সাইনআপ না।" : "One code. Every party game. No signup.");
+  if (url) lines.push(url);
+  return lines.join("\n");
 }

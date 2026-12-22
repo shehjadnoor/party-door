@@ -1,13 +1,19 @@
 // partydoor ui. one phone runs locally, separate phones sync via transport.
-import { CONTENT } from "./content.js?v=10";
-import { AVATARS, COMING_SOON, GAMES, applyAction, gameById, minPlayers, newPlayer, newSession } from "./games.js?v=10";
-import { STRINGS, pickText, t } from "./i18n.js?v=10";
+import { CONTENT } from "./content.js?v=12";
 import {
-  checkActionSender, cleanName, compatibility, escapeHtml, formatCode, formatCount, isValidCode, makeRoomCode,
-  normalize, num, parseCustomWords, parseSavedSession, pendingPlayers, pickSplit, roomExpired,
-  sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName,
-} from "./logic.js?v=10";
-import { IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=10";
+  AVATARS, COMING_SOON, GAMES, POSTER_AVATARS, REACTIONS, applyAction, computeAwards,
+  gameById, minPlayers, newPlayer, newSession,
+} from "./games.js?v=12";
+import { STRINGS, pickText, t } from "./i18n.js?v=12";
+import {
+  PHOTO_AVATAR_MAX, QUICK_PHRASES, buildShareText, checkActionSender, cleanAvatar, cleanName,
+  compatibility, escapeHtml, formatCode, formatCount, isPhotoAvatar, isValidCode, makeRoomCode,
+  normalize, num, parseCustomWords, parseSavedSession, pendingPlayers, pickSplit, posterAvatar,
+  roomExpired, sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName,
+} from "./logic.js?v=12";
+import { IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=12";
+import { createSolo } from "./solo.js?v=12";
+import { helpFor } from "./help.js?v=12";
 
 const $ = (sel) => document.querySelector(sel);
 const transport = makeTransport();
@@ -23,8 +29,19 @@ const ui = {
   myId: "",
   isHost: false,
   form: {},
-  names: [{ name: "", avatar: AVATARS[0] }, { name: "", avatar: AVATARS[1] }, { name: "", avatar: AVATARS[2] }],
-  avatar: AVATARS[0],
+  names: [
+    { name: "", avatar: POSTER_AVATARS[0].id },
+    { name: "", avatar: POSTER_AVATARS[1].id },
+    { name: "", avatar: POSTER_AVATARS[2].id },
+  ],
+  avatar: POSTER_AVATARS[0].id,
+  avatarTarget: null,
+  crop: null,
+  chatOpen: false,
+  chatSeenId: "",
+  chatScrollCount: -1,
+  lastChatAt: 0,
+  showChangeGame: false,
   passKey: "",
   error: "",
   toast: "",
@@ -38,6 +55,8 @@ const ui = {
   updateReady: false,
   restoring: false,
   lastTurnKey: "",
+  helpId: "",
+  helpPaused: false,
 };
 
 const L = (key, vars) => t(ui.lang, key, vars);
@@ -136,6 +155,30 @@ function toast(msg) {
   setTimeout(() => { ui.toast = ""; render(); }, 2600);
 }
 
+// solo shelf lives in its own module, wired in here
+async function shareSoloText(text) {
+  try {
+    if (navigator.share) { await navigator.share({ text }); return; }
+    throw new Error("no share");
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+    try { await navigator.clipboard.writeText(text); toast(L("shareCopied")); }
+    catch { toast(text); }
+  }
+}
+const solo = createSolo({
+  lang: () => ui.lang, esc, cue, toast,
+  rerender: () => render(),
+  goHome: () => { solo.unmount(); ui.soloId = ""; ui.screen = "home"; render(); },
+  invite: () => { solo.unmount(); ui.soloId = ""; ui.screen = "home"; render(); toast(L("soloInvite")); },
+  shareText: shareSoloText,
+  openSolo: (id) => {
+    ui.soloId = id || "";
+    ui.screen = id ? "soloGame" : "solo";
+    render();
+  },
+});
+
 function me() {
   return ui.session && ui.session.players.find((p) => p.id === ui.myId);
 }
@@ -147,7 +190,124 @@ function playerName(id) {
 
 function playerAvatar(id) {
   const p = ui.session && ui.session.players.find((x) => x.id === id);
-  return esc(p ? p.avatar : "🙂");
+  return avatarHtml(p ? p.avatar : POSTER_AVATARS[0].id, "av-inline");
+}
+
+// poster faces: one flat style, drawn from small codes so
+// room state only ever carries the id
+const AV_BG = {
+  marigold: "#ffc531", coral: "#ff5a4e", paper: "#fff7e8",
+  teal: "#19b8a6", plum: "#7b4bd6", cobalt: "#1d3fe0",
+};
+function posterSvg(a) {
+  const bg = AV_BG[a.bg] || AV_BG.marigold;
+  const hc = a.hairColor;
+  const skin = a.skin;
+  let back = "";
+  let hair = "";
+  const cap = `<path d="M15 34a17 16 0 0 1 34 0z" fill="${hc}"/>`;
+  switch (a.hair) {
+    case "flat": hair = cap; break;
+    case "spikes":
+      hair = `<path d="M16 32l3-12 5 8 4-13 5 11 5-10 4 11 6-6-1 11z" fill="${hc}"/>`; break;
+    case "cap":
+      hair = cap + `<rect x="13" y="29" width="38" height="5" rx="2.5" fill="${hc}"/>`; break;
+    case "bun":
+      hair = `<circle cx="32" cy="14" r="7" fill="${hc}"/>` + cap; break;
+    case "long":
+      back = `<rect x="12" y="20" width="40" height="38" rx="14" fill="${hc}"/>`;
+      hair = cap; break;
+    case "bob":
+      back = `<circle cx="32" cy="34" r="21" fill="${hc}"/>`;
+      hair = cap; break;
+    case "ponytail":
+      back = `<ellipse cx="50" cy="36" rx="6" ry="16" fill="${hc}"/>`;
+      hair = cap; break;
+    case "curly":
+      hair = [22, 32, 42].map((x) => `<circle cx="${x}" cy="21" r="8" fill="${hc}"/>`).join(""); break;
+    case "mohawk":
+      hair = `<rect x="27" y="6" width="10" height="24" rx="5" fill="${hc}"/>`; break;
+    case "hijab":
+      back = `<circle cx="32" cy="35" r="23" fill="${hc}"/>`;
+      break;
+    case "bald":
+      hair = `<path d="M22 24a12 10 0 0 1 8-5" stroke="rgba(255,255,255,.55)" stroke-width="3" fill="none" stroke-linecap="round"/>`; break;
+    case "mask":
+      hair = cap; break;
+    case "catears":
+      hair = `<path d="M18 24l-3-13 13 6zM46 24l3-13-13 6z" fill="${hc}"/>` + cap; break;
+    case "bunnyears":
+      hair = `<ellipse cx="22" cy="12" rx="5" ry="13" fill="${hc}" stroke="#101e6e" stroke-width="2"/>
+        <ellipse cx="42" cy="12" rx="5" ry="13" fill="${hc}" stroke="#101e6e" stroke-width="2"/>`; break;
+    case "pandaears":
+      hair = `<circle cx="17" cy="20" r="8" fill="${hc}"/><circle cx="47" cy="20" r="8" fill="${hc}"/>`; break;
+    case "bandana":
+      hair = cap + `<circle cx="49" cy="30" r="4" fill="${hc}"/>`; break;
+    case "antenna":
+      hair = `<path d="M32 20V9" stroke="#101e6e" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="32" cy="7" r="4.5" fill="${hc}" stroke="#101e6e" stroke-width="2"/>`; break;
+    case "chefhat":
+      hair = `<circle cx="22" cy="19" r="8" fill="${hc}"/><circle cx="32" cy="15" r="9" fill="${hc}"/>
+        <circle cx="42" cy="19" r="8" fill="${hc}"/><rect x="17" y="20" width="30" height="7" fill="${hc}"/>`; break;
+    default: hair = cap;
+  }
+  const eyeY = 37;
+  let eyes = "";
+  if (a.hair === "mask") {
+    eyes = `<rect x="14" y="31" width="36" height="11" rx="5.5" fill="#ff5a4e"/>
+      <circle cx="25" cy="36.5" r="2.6" fill="#fff7e8"/><circle cx="39" cy="36.5" r="2.6" fill="#fff7e8"/>`;
+  } else if (a.expr === "wink") {
+    eyes = `<circle cx="25" cy="${eyeY}" r="2.4" fill="#141414"/>
+      <path d="M36 ${eyeY}h7" stroke="#141414" stroke-width="2.6" stroke-linecap="round"/>`;
+  } else {
+    eyes = `<circle cx="25" cy="${eyeY}" r="2.4" fill="#141414"/><circle cx="39" cy="${eyeY}" r="2.4" fill="#141414"/>`;
+  }
+  let mouth = "";
+  if (a.expr === "grin") mouth = `<path d="M24 44a8 7 0 0 0 16 0z" fill="#7a2d12"/>`;
+  else if (a.expr === "wow") mouth = `<circle cx="32" cy="47" r="3.6" fill="#7a2d12"/>`;
+  else if (a.expr === "smirk") mouth = `<path d="M26 46q7 4 12-1" stroke="#141414" stroke-width="2.6" fill="none" stroke-linecap="round"/>`;
+  else mouth = `<path d="M25 45q7 6 14 0" stroke="#141414" stroke-width="2.6" fill="none" stroke-linecap="round"/>`;
+  let acc = "";
+  if (a.acc === "glasses") {
+    acc = `<g fill="none" stroke="#101e6e" stroke-width="2.4">
+      <circle cx="25" cy="${eyeY}" r="6.5"/><circle cx="39" cy="${eyeY}" r="6.5"/>
+      <path d="M31.5 ${eyeY}h1M18.5 ${eyeY}l-4-2M45.5 ${eyeY}l4-2"/></g>`;
+  } else if (a.acc === "sunglasses") {
+    acc = `<rect x="17" y="32" width="13" height="9" rx="3" fill="#141414"/>
+      <rect x="34" y="32" width="13" height="9" rx="3" fill="#141414"/>
+      <rect x="29" y="35" width="6" height="3" fill="#141414"/>`;
+    eyes = "";
+  } else if (a.acc === "earring") {
+    acc = `<circle cx="48" cy="44" r="3" fill="#ffc531" stroke="#101e6e" stroke-width="1.6"/>`;
+  } else if (a.acc === "beard" || a.acc === "beardGrey") {
+    acc = `<path d="M18 42a15 14 0 0 0 28 0l-3 10a13 10 0 0 1-22 0z" fill="${a.acc === "beard" ? "#241105" : "#e8e8e8"}"/>`;
+    mouth = `<path d="M27 45q5 4 10 0" stroke="#fff7e8" stroke-width="2.4" fill="none" stroke-linecap="round"/>`;
+  } else if (a.acc === "eyepatch") {
+    acc = `<path d="M15 30l34 12" stroke="#141414" stroke-width="3"/>
+      <circle cx="39" cy="${eyeY}" r="6" fill="#141414"/>`;
+    eyes = `<circle cx="25" cy="${eyeY}" r="2.4" fill="#141414"/>`;
+  } else if (a.acc === "headphones") {
+    acc = `<path d="M14 38a18 18 0 0 1 36 0" fill="none" stroke="#101e6e" stroke-width="4"/>
+      <rect x="10" y="35" width="8" height="14" rx="3" fill="#ff5a4e"/>
+      <rect x="46" y="35" width="8" height="14" rx="3" fill="#ff5a4e"/>`;
+  } else if (a.acc === "star") {
+    acc = `<path d="M47 42l1.8 3.8 4.2.5-3 2.9.8 4.1-3.8-2-3.8 2 .8-4.1-3-2.9 4.2-.5z" fill="#ffc531" stroke="#101e6e" stroke-width="1.4"/>`;
+  } else if (a.acc === "cha") {
+    acc = `<path d="M44 50h13l-2 10H46z" fill="#fff7e8" stroke="#101e6e" stroke-width="2"/>
+      <path d="M47 46q2-3 0-6M52 46q2-3 0-6" stroke="#101e6e" stroke-width="2" fill="none" stroke-linecap="round"/>`;
+  }
+  const cheeks = `<circle cx="20" cy="44" r="3.4" fill="rgba(255,90,78,.45)"/>
+    <circle cx="44" cy="44" r="3.4" fill="rgba(255,90,78,.45)"/>`;
+  return `<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" fill="${bg}"/>
+    ${back}<circle cx="32" cy="37" r="17" fill="${skin}"/>${hair}${cheeks}${eyes}${mouth}${acc}</svg>`;
+}
+
+function avatarHtml(value, cls = "") {
+  const v = cleanAvatar(value);
+  if (isPhotoAvatar(v)) return `<img class="av-img ${cls}" src="${esc(v)}" alt="">`;
+  const poster = posterAvatar(v);
+  if (poster) return `<span class="av-poster ${cls}">${posterSvg(poster)}</span>`;
+  return `<span class="av-emoji ${cls}">${esc(v)}</span>`;
 }
 
 // the host phone keeps a full copy, so reopening it mid-game
@@ -297,6 +457,37 @@ function footer() {
   </footer>`;
 }
 
+function helpBtn(id) {
+  return `<button class="help-btn" data-act="helpOpen" data-v="${esc(id)}" aria-label="${esc(L("helpBtn"))}" title="${esc(L("helpBtn"))}">?</button>`;
+}
+function helpModal() {
+  if (!ui.helpId) return "";
+  const h = helpFor(ui.helpId);
+  if (!h) return "";
+  const game = gameById(ui.helpId);
+  const title = game ? X(game.name) : esc(ui.helpId);
+  const pick = (v) => esc(ui.lang === "bn" ? v.bn : v.en);
+  const steps = (ui.lang === "bn" ? h.steps.bn : h.steps.en)
+    .map((x, i) => `<li><b>${i + 1}.</b> ${esc(x)}</li>`).join("");
+  const timed = ui.session && ui.session.phase === "play" && ui.session.data && ui.session.data.endsAt;
+  const note = timed
+    ? `<p class="chat-note">${esc(L(ui.helpPaused ? "helpPaused" : "helpClockRuns"))}</p>` : "";
+  return `
+  <div class="modal-back" data-act="helpClose">
+    <div class="modal help-modal" role="dialog" aria-modal="true" aria-label="${esc(L("helpBtn"))}">
+      <div class="help-head"><h3>${title}</h3>
+      <button class="pill" data-act="helpClose" aria-label="${esc(L("helpClose"))}">✕</button></div>
+      ${note}
+      <h4>${esc(L("helpGoal"))}</h4><p>${pick(h.goal)}</p>
+      <h4>${esc(L("helpSteps"))}</h4><ol class="help-steps">${steps}</ol>
+      <h4>${esc(L("helpControls"))}</h4><p>${pick(h.controls)}</p>
+      <h4>${esc(L("helpScoring"))}</h4><p>${pick(h.scoring)}</p>
+      <h4>${esc(L("helpExample"))}</h4><p>${pick(h.example)}</p>
+      <button class="btn block" data-act="helpClose">${esc(L("helpClose"))}</button>
+    </div>
+  </div>`;
+}
+
 function shell(inner) {
   const offline = ui.session && ui.session.device === "separate" && !ui.online;
   const banner = offline
@@ -316,8 +507,93 @@ function shell(inner) {
         </div>
       </div>
     </div>` : "";
-  return header() + banner + update + `<main class="wrap">${inner}</main>` + footer() + confirm +
+  const paused = ui.session && ui.session.paused
+    ? `<div class="conn-banner paused-banner" role="status">${esc(L("pausedByHost"))}</div>` : "";
+  return header() + banner + paused + update + `<main class="wrap">${inner}</main>` + footer() + confirm + helpModal() +
+    chatLayer() + avatarModal() +
     (ui.toast ? `<div class="toast">${esc(ui.toast)}</div>` : "");
+}
+
+// room chat: bottom sheet on phones, side panel on desktop.
+// one phone gets reactions only, talking beats typing
+function chatUnread(session) {
+  const chat = session.chat || [];
+  if (ui.chatOpen) return 0;
+  let count = 0;
+  let seen = !ui.chatSeenId;
+  for (const msg of chat) {
+    if (seen && msg.pid !== ui.myId) count += 1;
+    if (msg.id === ui.chatSeenId) seen = true;
+  }
+  return count;
+}
+
+const SECRET_HINT_PHASES = ["secret", "clues", "input", "vote", "call", "pick", "subjectInput", "choose", "lastGuess", "guess"];
+function chatLayer() {
+  const s = ui.session;
+  if (!s) return "";
+  const unread = chatUnread(s);
+  const fab = `<button class="chat-fab" data-act="chatOpen" aria-label="${esc(L("chat"))}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg>
+    ${unread ? `<span class="chat-badge">${unread > 9 ? "9+" : unread}</span>` : ""}
+  </button>`;
+  if (!ui.chatOpen) return fab;
+  const one = s.device === "one";
+  const chatOff = s.chatOn === false;
+  const canChat = !one && (!chatOff || ui.isHost);
+  const secretPhase = s.phase === "play" && SECRET_HINT_PHASES.includes((s.data || {}).phase);
+  const msgs = (s.chat || []).map((msg) => {
+    const mine = msg.pid === ui.myId && !one;
+    const sender = s.players.find((x) => x.id === msg.pid);
+    const when = msg.at ? new Date(num(msg.at)).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+    return `<div class="chat-msg ${mine ? "mine" : ""}">
+      <span class="avatar">${avatarHtml(sender ? sender.avatar : POSTER_AVATARS[0].id)}</span>
+      <span class="chat-bubble"><b>${esc(msg.name)}</b><span>${esc(msg.phrase ? L(msg.phrase) : msg.text)}</span>
+      <small>${esc(when)}</small></span>
+    </div>`;
+  }).join("");
+  return fab + `
+  <div class="chat-back" data-act="chatClose"></div>
+  <section class="chat-panel" role="dialog" aria-label="${esc(L("chat"))}">
+    <div class="chat-head">
+      <h3>${esc(L("chat"))}</h3>
+      ${!one && ui.isHost ? `<button class="pill ${chatOff ? "" : "solid"}" data-act="chatToggle">${esc(L("chatToggle"))}: ${chatOff ? esc(L("chatOff")) : "✓"}</button>` : ""}
+      <button class="pill" data-act="chatClose" aria-label="${esc(L("back"))}">✕</button>
+    </div>
+    ${secretPhase ? `<p class="chat-note">${esc(L("noHints"))}</p>` : ""}
+    ${one ? `<p class="chat-note">${esc(L("chatOnePhone"))}</p>` : ""}
+    ${chatOff && !one ? `<p class="chat-note">${esc(L("chatOffNote"))}</p>` : ""}
+    <div class="chat-msgs" id="chatMsgs">${msgs || `<p class="muted center">${esc(L("chatEmpty"))}</p>`}</div>
+    <div class="chat-reacts" aria-label="${esc(L("reactionsLabel"))}">
+      ${REACTIONS.map((e) => `<button data-act="react" data-v="${e}">${e}</button>`).join("")}
+    </div>
+    ${canChat ? `
+    <div class="chat-quick">
+      ${QUICK_PHRASES.map((key) => `<button data-act="quickPhrase" data-v="${key}">${esc(L(key))}</button>`).join("")}
+    </div>
+    <div class="chat-compose">
+      <input class="input" id="chatInput" maxlength="240" value="${esc(ui.form.chatInput || "")}"
+        placeholder="${esc(L("chatPlaceholder"))}" autocomplete="off" enterkeyhint="send">
+      <button class="btn marigold" data-act="chatSend">${esc(L("send"))}</button>
+    </div>` : ""}
+  </section>`;
+}
+
+// host bar: pause, skip, lock, chat — reachable mid-game,
+// not buried under the scoreboard on phones
+function hostBar(session) {
+  const canHost = session.device === "one" || ui.isHost;
+  if (!canHost) return "";
+  const bits = [];
+  if (session.phase === "play") {
+    bits.push(`<button class="pill" data-act="pauseToggle">${esc(L(session.paused ? "resumeGame" : "pauseGame"))}</button>`);
+    bits.push(`<button class="pill" data-act="skipRound">${esc(L("skipRound"))}</button>`);
+  }
+  if (session.device === "separate" && session.phase !== "play") {
+    bits.push(`<button class="pill" data-act="lockRoom">${esc(L(session.joinLock ? "unlockRoom" : "lockRoom"))}</button>`);
+  }
+  if (!bits.length) return "";
+  return `<div class="host-bar"><span>${esc(L("hostControls"))}</span>${bits.join("")}</div>`;
 }
 
 // visited / games started / now playing, words not icons
@@ -351,6 +627,13 @@ function renderHome() {
       <p class="games-line">${GAMES.length} ${ui.lang === "bn" ? "টা গেম, একটা কোডেই সবাই ঢুকে যাবে" : "games, everyone in with one code"}</p>
     </section>
     ${statsStrip()}
+    <h2 class="section">${esc(L("playSolo"))}</h2>
+    <button class="card join-card" data-act="goSolo">
+      <span class="mark paper">${MARK.door}</span><h3>${esc(L("playSolo"))}</h3>
+      <p>${esc(L("playSoloSub"))}</p>
+      <div class="meta"><span class="tag">${esc(L("soloDaily", { n: ui.lang === "bn" ? solo.dailyStatus().count.toLocaleString("bn-BD") : solo.dailyStatus().count }))}</span>
+      <span class="tag coral">${esc(L("soloStreak", { n: ui.lang === "bn" ? solo.dailyStatus().streak.toLocaleString("bn-BD") : solo.dailyStatus().streak }))}</span></div>
+    </button>
     <h2 class="section">${esc(L("whoPlaying"))}</h2>
     <div class="seg-home" role="tablist">
       <button class="${path === "friends" ? "sel" : ""}" data-act="homePath" data-v="friends">${esc(L("friends"))}</button>
@@ -395,11 +678,12 @@ function gameCard(game, i = 0) {
     ? L("partnerOnly")
     : L("anyPlayers", { min: game.min, max: game.max });
   return `
+    <div class="game-row-wrap">
     <button class="game-row" data-act="game" data-v="${game.id}">
       ${gameMark(game, i)}
       <span class="grow"><h3>${X(game.name)}</h3><p>${esc(L(game.how))}</p></span>
       <span class="row-meta"><span class="mins">${esc(L("minutes", { n: game.mins }))}</span><span class="players">${esc(players)}</span></span>
-    </button>`;
+    </button>${helpBtn(game.id)}</div>`;
 }
 
 function renderShelf() {
@@ -422,10 +706,144 @@ function renderShelf() {
   return shell(inner);
 }
 
-function avatarPicker(selected, actName, index = "") {
-  return `<div class="avatars">` + AVATARS.map((a) =>
-    `<button type="button" class="${a === selected ? "sel" : ""}" data-act="${actName}" data-v="${a}" data-i="${index}">${a}</button>`
-  ).join("") + `</div>`;
+function avatarPicker(selected, kind, index = "") {
+  return `<button type="button" class="avatar-current" data-act="avatarOpen" data-kind="${kind}" data-i="${index}">
+    <span class="avatar big">${avatarHtml(selected)}</span>
+    <span>${esc(L("changeAvatar"))}</span>
+  </button>`;
+}
+
+function avatarTargetValue() {
+  const target = ui.avatarTarget;
+  if (!target) return ui.avatar;
+  if (target.kind === "name") return (ui.names[target.i] || {}).avatar || ui.avatar;
+  if (target.kind === "self") return (me() || {}).avatar || ui.avatar;
+  return ui.avatar;
+}
+
+function applyAvatarValue(value) {
+  const target = ui.avatarTarget || { kind: "form" };
+  if (target.kind === "name" && ui.names[target.i]) ui.names[target.i].avatar = value;
+  else if (target.kind === "self") myAction("avatar", value);
+  else ui.avatar = value;
+  ui.avatarTarget = null;
+  ui.crop = null;
+  render();
+}
+
+function avatarModal() {
+  if (!ui.avatarTarget && !ui.crop) return "";
+  if (ui.crop) {
+    return `<div class="modal-back" data-act="cropCancel">
+      <div class="modal avatar-modal" role="dialog" aria-modal="true" aria-label="${esc(L("cropTitle"))}">
+        <h3>${esc(L("cropTitle"))}</h3>
+        <div class="crop-wrap"><canvas id="cropCanvas" width="520" height="520"></canvas></div>
+        <div class="field"><label>${esc(L("zoom"))}</label>
+          <input type="range" id="cropZoom" min="1" max="3" step="0.01" value="${num(ui.crop.zoom, 1)}">
+        </div>
+        <p class="muted">${esc(L("photoPrivacy"))}</p>
+        <div class="btnrow">
+          <button class="btn marigold" data-act="cropUse">${esc(L("usePhoto"))}</button>
+          <button class="btn ghost" data-act="cropCancel">${esc(L("back"))}</button>
+        </div>
+      </div>
+    </div>`;
+  }
+  const selected = avatarTargetValue();
+  return `<div class="modal-back" data-act="avatarClose">
+    <div class="modal avatar-modal" role="dialog" aria-modal="true" aria-label="${esc(L("avatar"))}">
+      <h3>${esc(L("avatar"))}</h3>
+      <p class="muted" style="margin-bottom:10px">${esc(L("posterFaces"))}</p>
+      <div class="avatars">` + POSTER_AVATARS.map((a) =>
+        `<button type="button" class="${a.id === selected ? "sel" : ""}" data-act="avatarPick" data-v="${a.id}" aria-label="${esc(a.id.slice(3))}">${avatarHtml(a.id)}</button>`
+      ).join("") + `</div>
+      <div class="btnrow">
+        <label class="btn paper photo-btn">${esc(L("takePhoto"))}
+          <input type="file" id="photoCam" accept="image/*" capture="user" hidden>
+        </label>
+        <label class="btn ghost photo-btn">${esc(L("gallery"))}
+          <input type="file" id="photoGal" accept="image/*" hidden>
+        </label>
+      </div>
+      <p class="muted">${esc(L("photoPrivacy"))}</p>
+      <div class="btnrow"><button class="btn ghost" data-act="avatarClose">${esc(L("back"))}</button></div>
+    </div>
+  </div>`;
+}
+
+// photo -> tiny jpeg. canvas redraw strips exif, the loop
+// shrinks until the data url fits the room budget
+function drawCrop(ctx, size) {
+  const crop = ui.crop;
+  if (!crop || !crop.img) return;
+  const img = crop.img;
+  const side = Math.min(img.width, img.height) / crop.zoom;
+  const maxOffX = Math.max(0, (img.width - side) / 2);
+  const maxOffY = Math.max(0, (img.height - side) / 2);
+  const ox = Math.max(-maxOffX, Math.min(maxOffX, crop.ox));
+  const oy = Math.max(-maxOffY, Math.min(maxOffY, crop.oy));
+  const sx = (img.width - side) / 2 + ox;
+  const sy = (img.height - side) / 2 + oy;
+  ctx.clearRect(0, 0, size, size);
+  ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+}
+
+function bindCrop() {
+  const canvas = $("#cropCanvas");
+  if (!canvas || !ui.crop) return;
+  drawCrop(canvas.getContext("2d"), canvas.width);
+  let drag = null;
+  canvas.addEventListener("pointerdown", (e) => {
+    drag = { x: e.clientX, y: e.clientY, ox: ui.crop.ox, oy: ui.crop.oy };
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const img = ui.crop.img;
+    const scale = (Math.min(img.width, img.height) / ui.crop.zoom) / canvas.clientWidth;
+    ui.crop.ox = drag.ox - (e.clientX - drag.x) * scale;
+    ui.crop.oy = drag.oy - (e.clientY - drag.y) * scale;
+    drawCrop(canvas.getContext("2d"), canvas.width);
+  });
+  const stop = () => { drag = null; };
+  canvas.addEventListener("pointerup", stop);
+  canvas.addEventListener("pointercancel", stop);
+}
+
+async function loadPhotoFile(file) {
+  if (!file) return;
+  try {
+    let img;
+    if (window.createImageBitmap) {
+      try { img = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+      catch { img = await createImageBitmap(file); }
+    } else {
+      img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = URL.createObjectURL(file);
+      });
+    }
+    ui.crop = { img, zoom: 1, ox: 0, oy: 0 };
+    render();
+  } catch {
+    toast(L("photoError"));
+  }
+}
+
+function cropToDataUrl() {
+  for (const size of [96, 80, 64]) {
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    drawCrop(canvas.getContext("2d"), size);
+    for (const quality of [0.82, 0.7, 0.58, 0.46, 0.36]) {
+      const url = canvas.toDataURL("image/jpeg", quality);
+      if (url.length <= PHOTO_AVATAR_MAX) return url;
+    }
+  }
+  return "";
 }
 
 function renderOneSetup() {
@@ -437,7 +855,7 @@ function renderOneSetup() {
         <label>${esc(L("yourName"))} ${i + 1}</label>
         <input class="input" data-name-input="${i}" maxlength="18" value="${esc(row.name)}" placeholder="${esc(L("yourName"))}">
       </div>
-      ${avatarPicker(row.avatar, "nameAvatar", i)}
+      ${avatarPicker(row.avatar, "name", i)}
       ${ui.names.length > need ? `<div class="btnrow"><button class="btn ghost" data-act="removeName" data-i="${i}">✕</button></div>` : ""}
     </div>`).join("");
   return shell(`
@@ -467,7 +885,7 @@ function renderCreate() {
         <label>${esc(L("yourName"))}</label>
         <input class="input" id="createName" maxlength="18" value="${esc(ui.form.createName || "")}" placeholder="${esc(L("yourName"))}">
       </div>
-      <div class="field"><label>${esc(L("avatar"))}</label>${avatarPicker(ui.avatar, "avatar")}</div>
+      <div class="field"><label>${esc(L("avatar"))}</label>${avatarPicker(ui.avatar, "form")}</div>
       ${ui.path === "partner" ? "" : `
       <div class="field">
         <label>${esc(L("maxPlayers"))}</label>
@@ -497,7 +915,7 @@ function renderJoin() {
         <label>${esc(L("yourName"))}</label>
         <input class="input" id="joinName" maxlength="18" value="${esc(ui.form.joinName || "")}" placeholder="${esc(L("yourName"))}">
       </div>
-      <div class="field"><label>${esc(L("avatar"))}</label>${avatarPicker(ui.avatar, "avatar")}</div>
+      <div class="field"><label>${esc(L("avatar"))}</label>${avatarPicker(ui.avatar, "form")}</div>
       <button class="btn block" data-act="joinRoom" ${ui.busy ? "disabled" : ""}>${esc(ui.busy === "join" ? L("joining") : L("join"))}</button>
       <p class="center" style="margin-top:12px">${syncBadge()}</p>
       ${ui.error ? `<p class="error-box" style="margin-top:12px">${esc(ui.error)}</p>` : ""}
@@ -508,11 +926,12 @@ function renderJoin() {
 function playersList(session, showScore = false, showKick = false) {
   return `<div class="players">` + session.players.map((p) => `
     <div class="player-row">
-      <span class="avatar">${esc(p.avatar)}</span>
+      <span class="avatar">${avatarHtml(p.avatar)}</span>
       <span class="name">${esc(p.name)}${p.id === ui.myId && session.device === "separate" ? " (" + esc(L("you")) + ")" : ""}</span>
       ${p.host ? `<span class="tag solid">${esc(L("host"))}</span>` : ""}
       ${showScore ? `<span class="score">${num(p.score)}</span>` : ""}
-      ${showKick && ui.isHost && !p.host ? `<button class="kick" data-act="kick" data-v="${esc(p.id)}">${esc(L("kick"))}</button>` : ""}
+      ${showKick && ui.isHost && !p.host ? `<button class="kick" data-act="makeHost" data-v="${esc(p.id)}">${esc(L("makeHost"))}</button>
+      <button class="kick" data-act="kick" data-v="${esc(p.id)}">${esc(L("kick"))}</button>` : ""}
     </div>`).join("") + `</div>`;
 }
 
@@ -526,10 +945,9 @@ function feedBox(session) {
           <div class="feed-item"><span>${esc(f.icon)}</span><span>${esc(ui.lang === "bn" ? f.bn : f.en)}</span></div>`).join("")
           : `<p class="muted">${esc(L("noFeed"))}</p>`}
       </div>
-      ${session.device === "separate" ? `
-      <div class="reacts">
-        ${["🔥", "😂", "❤️", "👏", "😱"].map((e) => `<button data-act="react" data-v="${e}">${e}</button>`).join("")}
-      </div>` : ""}
+      <div class="reacts" aria-label="${esc(L("reactionsLabel"))}">
+        ${REACTIONS.map((e) => `<button data-act="react" data-v="${e}">${e}</button>`).join("")}
+      </div>
     </div>`;
 }
 
@@ -540,7 +958,7 @@ function scoreBox(session) {
       <h3 style="margin-top:0">${esc(L("scoreboard"))}</h3>
       <div class="players">
         ${sorted.map((p) => `
-          <div class="player-row"><span class="avatar">${esc(p.avatar)}</span>
+          <div class="player-row"><span class="avatar">${avatarHtml(p.avatar)}</span>
           <span class="name">${esc(p.name)}</span><span class="score">${num(p.score)}</span></div>`).join("")}
       </div>
       ${session.path === "partner" && session.compat.total ? `
@@ -569,6 +987,9 @@ function renderLobby() {
         </button>
         <p class="muted">${esc(L("shareCode"))}</p>
         ${syncBadge()}
+        <span class="badge">${esc(L(s.path === "partner" ? "partner" : "friends"))}</span>
+        ${s.joinLock ? `<p class="muted" style="margin-top:10px">🔒 ${esc(L("roomLockedNote"))}</p>` : ""}
+        ${me() ? `<div style="margin-top:14px">${avatarPicker(me().avatar, "self")}</div>` : ""}
         ${s.device === "separate" && !me() ? `<p class="error-box" style="margin-top:14px">${esc(L("waitingHost"))}</p>` : ""}
         <h3 style="text-align:left">${esc(L("players"))} (${s.players.length}/${num(s.maxPlayers)})</h3>
         ${playersList(s, false, true)}
@@ -577,6 +998,7 @@ function renderLobby() {
           ? `<button class="btn block" data-act="toConfig" ${canStart ? "" : "disabled"}>${esc(L("startGame"))}</button>
              ${canStart ? "" : `<p class="muted">${esc(L("minPlayers", { n: s.path === "partner" ? 2 : game.min }))}</p>`}`
           : `<p class="muted">${esc(L("hostStarts"))}</p>`}
+        ${hostBar(s)}
         <div class="btnrow"><button class="btn ghost" data-act="leave">${esc(L("leave"))}</button></div>
       </div>
       ${sideColumn(s)}
@@ -590,15 +1012,54 @@ function seg(name, options, selected) {
   ).join("") + `</div>`;
 }
 
+function deckLabelKey(deck) {
+  return {
+    family: "deckFamily", friends: "deckFriends", cousin: "deckCousin",
+    sweet: "deckSweet", flirty: "deckFlirty", bold: "deckBold",
+    funny: "deckFunny", tenBut: "deckTenBut", redFlag: "deckRedFlag",
+  }[deck] || "deck";
+}
+
+function saveGameConfig() {
+  const s = ui.session;
+  if (!s) return;
+  try { localStorage.setItem("pd_cfg_" + s.gameId, JSON.stringify(ui.form.config || {})); } catch {}
+}
+function loadGameConfig(gameId) {
+  try {
+    const saved = JSON.parse(localStorage.getItem("pd_cfg_" + gameId) || "null");
+    if (saved && typeof saved === "object") { ui.form.config = saved; return; }
+  } catch {}
+  ui.form.config = {};
+}
+
 function renderConfig() {
   const s = ui.session;
   const game = gameById(s.gameId);
   const cfg = ui.form.config || (ui.form.config = {});
   const canEdit = s.device === "one" || ui.isHost;
   if (!canEdit) {
+    const prev = s.configPreview || {};
+    const bits = [];
+    if (prev.rounds) bits.push(esc(L("rounds")) + ": " + num(prev.rounds));
+    if (prev.deck) bits.push(esc(L(deckLabelKey(prev.deck))));
+    if (prev.pack) bits.push(esc(L("pack")) + ": " + esc(prev.pack.toUpperCase()));
+    if (prev.mode) bits.push(esc(L(prev.mode + "Mode")));
+    if (prev.discussSecs) bits.push(esc(L("timerDiscuss")) + ": " + esc(L("seconds", { n: num(prev.discussSecs) })));
+    if (prev.answerSecs) bits.push(esc(L("timerAnswer")) + ": " + esc(L("seconds", { n: num(prev.answerSecs) })));
+    if (prev.foreheadSecs) bits.push(esc(L("timerForehead")) + ": " + esc(L("seconds", { n: num(prev.foreheadSecs) })));
+    if (prev.bombFuse) bits.push(esc(L("timerBomb")) + ": " + esc(L("fuse" + prev.bombFuse[0].toUpperCase() + prev.bombFuse.slice(1))));
+    if (prev.preset) bits.push(esc(L("preset" + prev.preset[0].toUpperCase() + prev.preset.slice(1))));
+    if (prev.difficulty) bits.push(esc(L("diff" + prev.difficulty[0].toUpperCase() + prev.difficulty.slice(1))));
+    if (prev.scoring) bits.push(esc(L(prev.scoring === "off" ? "scoringOff" : "scoringOn")));
+    if (prev.useCustom === "yes") bits.push(esc(L("useCustom")));
+    if (prev.maxPlayers) bits.push(esc(L("maxPlayers")) + ": " + num(prev.maxPlayers));
     return shell(`<div class="layout"><div class="card center">
       ${gameMark(game)}
       <h2>${X(game.name)}</h2><p class="muted">${esc(L("waitingHost"))}</p>
+      <span class="badge">${esc(L(s.path === "partner" ? "partner" : "friends"))}</span>
+      ${bits.length ? `<h3 style="text-align:left">${esc(L("settingsLabel"))}</h3>
+      <div class="locked-list" style="justify-content:flex-start">${bits.map((b) => `<span class="tag solid">${b}</span>`).join("")}</div>` : ""}
       ${playersList(s)}
     </div>${sideColumn(s)}</div>`);
   }
@@ -623,26 +1084,78 @@ function renderConfig() {
       ${seg("pack", packs, cfg.pack || "bd")}</div>`;
   }
   if (s.gameId === "truthdare") {
-    const decks = s.path === "partner"
-      ? [["sweet", "Sweet"], ["flirty", "Flirty"], ["bold", "Bold"]]
-      : [["friends", "Friends"], ["family", "Family"], ["cousin", "Cousin Chaos"]];
+    const deckIds = s.path === "partner" ? ["sweet", "flirty", "bold"] : ["friends", "family", "cousin"];
+    const decks = deckIds.map((id) => [id, L(deckLabelKey(id))]);
+    const picked = deckIds.includes(cfg.deck) ? cfg.deck : deckIds[0];
+    const spice = { family: "spiceSafe", friends: "spiceMid", cousin: "spiceMid",
+      sweet: "spiceSafe", flirty: "spiceMid", bold: "spiceHot" }[picked];
     extra += `<div class="field"><label>${s.path === "partner" ? esc(L("intensity")) : esc(L("deck"))}</label>
-      ${seg("deck", decks, cfg.deck || decks[0][0])}</div>
-      ${s.path === "partner" ? `<p class="muted">${ui.lang === "bn" ? "দুইজনই রাজি হলেই লেভেলটা চলবে। সন্দেহ হলে নিচেরটা নাও।" : "Only pick a level both of you agree on. When unsure, pick lower."}</p>` : ""}`;
+      ${seg("deck", decks, picked)}</div>
+      <p class="muted">${esc(L(spice))}${s.path === "partner" ? " · " + esc(ui.lang === "bn" ? "দুইজনই রাজি হলেই লেভেলটা চলবে। সন্দেহ হলে নিচেরটা নাও।" : "Only pick a level both of you agree on. When unsure, pick lower.") : ""}</p>`;
   }
   if (s.gameId === "wouldrather") {
+    const deckIds = ["sweet", "funny", "flirty", "tenBut", "redFlag"];
     extra += `<div class="field"><label>${esc(L("deck"))}</label>
-      ${seg("deck", [["sweet", "Sweet"], ["funny", "Funny"], ["flirty", "Flirty"], ["tenBut", "10 But…"], ["redFlag", "Red-Green Flags"]], cfg.deck || "sweet")}</div>`;
+      ${seg("deck", deckIds.map((id) => [id, L(deckLabelKey(id))]), deckIds.includes(cfg.deck) ? cfg.deck : "sweet")}</div>
+      <p class="muted">${esc(L("spiceMid"))}</p>`;
   }
+  // timer controls, only the clock this game actually uses
+  const secOpts = (list) => list.map((n) => [n, n === 0 ? L("timerOff") : L("seconds", { n })]);
+  if (s.gameId === "faking" || s.gameId === "maybe") {
+    extra += `<div class="field"><label>${esc(L("timerDiscuss"))}</label>
+      ${seg("discussSecs", secOpts([30, 60, 90, 120]), cfg.discussSecs || 90)}</div>`;
+  }
+  if (["caption", "lie", "knowme", "deeptalk", "justone"].includes(s.gameId)) {
+    extra += `<div class="field"><label>${esc(L("timerAnswer"))}</label>
+      ${seg("answerSecs", secOpts([0, 30, 60, 90]), cfg.answerSecs || 0)}</div>`;
+  }
+  if (s.gameId === "forehead") {
+    extra += `<div class="field"><label>${esc(L("timerForehead"))}</label>
+      ${seg("foreheadSecs", secOpts([30, 60, 90, 120]), cfg.foreheadSecs || 60)}</div>`;
+  }
+  if (s.gameId === "bomb") {
+    extra += `<div class="field"><label>${esc(L("timerBomb"))}</label>
+      ${seg("bombFuse", [["calm", L("fuseCalm")], ["normal", L("fuseNormal")], ["fast", L("fuseFast")]], cfg.bombFuse || "normal")}</div>`;
+  }
+
+  // make it yours: presets first, then the tweaks that
+  // actually fit this game. saved per game on this phone
+  const promptGames = ["caption", "mostlikely", "knowme", "deeptalk", "bomb", "forehead", "truthdare"];
+  let tweak = `<h3 style="margin:18px 0 4px">${esc(L("customize"))}</h3>
+    <div class="field"><label>${esc(L("preset"))}</label>
+      ${seg("preset", [["quick", L("presetQuick")], ["classic", L("presetClassic")], ["chaos", L("presetChaos")], ["custom", L("presetCustom")]], cfg.preset || "classic")}</div>
+    <div class="field"><label>${esc(L("difficulty"))}</label>
+      ${seg("difficulty", [["easy", L("diffEasy")], ["normal", L("diffNormal")], ["chaos", L("diffChaos")]], cfg.difficulty || "normal")}</div>
+    <div class="field"><label>${esc(L("scoring"))}</label>
+      ${seg("scoring", [["on", L("scoringOn")], ["off", L("scoringOff")]], cfg.scoring || "on")}</div>`;
+  if (s.gameId === "forehead") {
+    tweak += `<div class="field"><label>${esc(L("passLimit"))}</label>
+      ${seg("passLimit", [[-1, L("passUnlimited")], [5, "5"], [3, "3"], [0, L("passNone")]], cfg.passLimit === undefined ? -1 : cfg.passLimit)}</div>`;
+  }
+  if (s.path !== "partner" && s.device === "separate") {
+    const caps = [4, 6, 8, 10, 12].filter((n) => n <= game.max && n >= s.players.length);
+    if (caps.length > 1) tweak += `<div class="field"><label>${esc(L("maxPlayers"))}</label>
+      ${seg("maxPlayers", caps.map((n) => [n, String(n)]), cfg.maxPlayers || s.maxPlayers)}</div>`;
+  }
+  if (promptGames.includes(s.gameId)) {
+    tweak += `<div class="field"><label>${esc(L("customPrompts"))}</label>
+      ${seg("useCustom", [["no", L("useBuiltIn")], ["yes", L("useCustom")]], cfg.useCustom || "no")}
+      <textarea class="input" id="customPrompts" rows="4" maxlength="1200"
+        placeholder="${esc(L("customPromptsHint"))}">${esc(cfg.customPrompts || "")}</textarea>
+      <p class="muted">${esc(L("customPromptsHint"))}</p></div>`;
+  }
+  if (s.gameId === "truthdare") tweak += `<p class="muted">${esc(L("skipFree"))}</p>`;
   return shell(`
     <div class="layout">
       <div class="card">
         <div class="center">${gameMark(game)}
-        <h2 style="margin:6px 0">${X(game.name)}</h2>
+        <h2 style="margin:6px 0">${X(game.name)} ${helpBtn(game.id)}</h2>
+        <span class="badge">${esc(L(s.path === "partner" ? "partner" : "friends"))}</span>
         <p class="muted">${esc(L(game.how))}</p></div>
         <div class="field"><label>${esc(L("rounds"))}</label>
           ${seg("rounds", [[1, "1"], [3, "3"], [5, "5"], [8, "8"]], cfg.rounds || 3)}</div>
         ${extra}
+        ${tweak}
         <button class="btn block" data-act="applyConfig">${esc(L("start"))} →</button>
         ${ui.error ? `<p class="error-box" style="margin-top:14px">${esc(ui.error)}</p>` : ""}
       </div>
@@ -654,16 +1167,17 @@ function renderConfig() {
 function lockedList(session, map, exceptId = "") {
   return `<div class="locked-list">` + session.players
     .filter((p) => p.id !== exceptId)
-    .map((p) => `<span class="tag ${map && map[p.id] !== undefined ? "solid" : ""}">${esc(p.avatar)} ${esc(p.name)} ${map && map[p.id] !== undefined ? "✓" : "…"}</span>`)
+    .map((p) => `<span class="tag ${map && map[p.id] !== undefined ? "solid" : ""}">${avatarHtml(p.avatar, "av-inline")} ${esc(p.name)} ${map && map[p.id] !== undefined ? "✓" : "…"}</span>`)
     .join("") + `</div>`;
 }
 
 function passScreen(actor) {
   return `<div class="card pass-screen">
-    <div style="font-size:52px">${esc(actor.avatar)}</div>
+    <div class="pass-avatar">${avatarHtml(actor.avatar, "av-big")}</div>
     <p class="muted" style="margin-bottom:0">${esc(L("passTo"))}</p>
     <div class="who">${esc(actor.name)}</div>
     <button class="btn marigold" data-act="passReady">${esc(L("tapWhenReady"))}</button>
+    <div style="margin-top:14px">${helpBtn(ui.session.gameId)}</div>
   </div>`;
 }
 
@@ -695,10 +1209,16 @@ function secretReminder(session) {
 
 function roundHeader(session) {
   const game = gameById(session.gameId);
+  const d = session.data || {};
+  const showClock = d.endsAt && ["input", "clues"].includes(d.phase);
+  const h = helpFor(session.gameId);
+  const firstTime = h && !localStorage.getItem("pd_seen_" + session.gameId);
   return `<div class="center">
-    <span class="badge">${X(game.name)}</span>
+    <span class="badge">${X(game.name)}</span>${helpBtn(session.gameId)}
+    ${firstTime ? `<p class="hint-line">${esc(ui.lang === "bn" ? h.hint.bn : h.hint.en)}</p>` : ""}
     <span class="badge">${esc(L("round"))} ${num(session.round)} ${esc(L("of"))} ${num(session.totalRounds)}</span>
     ${session.device === "separate" ? `<span class="badge">${esc(L("roomCode"))} ${esc(formatCode(session.code))}</span>` : ""}
+    ${showClock ? `<span class="badge live" id="answerTimer">${fmtClock(d.endsAt)}</span>` : ""}
   </div>`;
 }
 
@@ -712,7 +1232,7 @@ function nextButton(session) {
 function voteOptions(session, actor, targets, actName) {
   return `<div class="options">` + targets.map((p) =>
     `<button class="option" data-act="${actName}" data-v="${esc(p.id)}" ${p.id === actor ? "disabled style='opacity:.45'" : ""}>
-      ${esc(p.avatar)} ${esc(p.name)}</button>`).join("") + `</div>`;
+      ${avatarHtml(p.avatar, "av-inline")} ${esc(p.name)}</button>`).join("") + `</div>`;
 }
 
 function bars(session, votes) {
@@ -720,14 +1240,50 @@ function bars(session, votes) {
   const max = Math.max(1, ...Object.values(tally).map((v) => num(v)));
   return session.players.map((p) => `
     <div class="bar-row">
-      <div class="bar-label"><span>${esc(p.avatar)} ${esc(p.name)}</span><span>${num(tally[p.id])}</span></div>
+      <div class="bar-label"><span>${avatarHtml(p.avatar, "av-inline")} ${esc(p.name)}</span><span>${num(tally[p.id])}</span></div>
       <div class="bar"><div style="width:${(num(tally[p.id]) / max) * 100}%"></div></div>
     </div>`).join("");
+}
+
+// clock display guard. the old bug: a rebuild could paint
+// the full starting time (1:00) for a frame before the tick
+// corrected it. now the shown seconds only ever count down
+// inside one round, and every render re-syncs from endsAt
+let clockGuard = { key: "", endsAt: 0, shown: Infinity, text: "" };
+function clockLeft(endsAt) {
+  const s = ui.session;
+  const key = s ? [s.gameId, s.round, s.data && s.data.phase].join("-") : "";
+  const end = num(endsAt, 0);
+  let left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+  if (clockGuard.key === key && clockGuard.endsAt === end && left > clockGuard.shown) {
+    left = clockGuard.shown;
+  }
+  if (clockGuard.key !== key || clockGuard.endsAt !== end || left < clockGuard.shown) {
+    clockGuard = { key, endsAt: end, shown: left, text: "" };
+  }
+  clockGuard.text = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+  return left;
+}
+function fmtClock(endsAt) {
+  clockLeft(endsAt);
+  return clockGuard.text;
+}
+function syncClocks() {
+  const s = ui.session;
+  if (!s || s.phase !== "play" || !s.data || !s.data.endsAt) return;
+  if (!["play", "discuss", "input", "clues"].includes(s.data.phase)) return;
+  const left = clockLeft(s.data.endsAt);
+  for (const id of ["#gameTimer", "#discussTimer", "#answerTimer"]) {
+    const el = $(id);
+    if (el && el.textContent !== clockGuard.text) el.textContent = clockGuard.text;
+    if (el) el.classList.toggle("low", left <= 10);
+  }
 }
 
 function resultHtml(session) {
   const d = session.data;
   const r = d.result || {};
+  if (r.skipped) return `<div class="prompt">${esc(L("skipped"))}</div>`;
   const name = (id, fallback) => esc(playerName(id) !== "?" ? playerName(id) : (fallback || "?"));
   switch (session.gameId) {
     case "faking":
@@ -745,7 +1301,7 @@ function resultHtml(session) {
       return `<div class="prompt">${esc(L("results"))}</div>` + session.players.map((p) => {
         const claim = (r.claims || {})[p.id];
         const mission = (r.missions || {})[p.id] || ((d.secrets || {})[p.id] || {}).mission;
-        return `<div class="player-row" style="margin-bottom:8px"><span class="avatar">${esc(p.avatar)}</span>
+        return `<div class="player-row" style="margin-bottom:8px"><span class="avatar">${avatarHtml(p.avatar)}</span>
           <span class="name">${esc(p.name)}<span class="sub muted" style="display:block;font-weight:600;font-size:13px">${mission ? X(mission) : ""}</span></span>
           <span>${claim ? (claim.counted ? "✅" : "❌") : "—"}</span></div>`;
       }).join("");
@@ -793,7 +1349,7 @@ function resultHtml(session) {
       const sub = r.submissions || {};
       const row = (p, other) => `
         <div class="card" style="margin-bottom:10px">
-          <b>${esc(p.avatar)} ${esc(p.name)}</b> ${r.right[p.id] ? esc(L("match")) : esc(L("miss"))}
+          <b>${avatarHtml(p.avatar, "av-inline")} ${esc(p.name)}</b> ${r.right[p.id] ? esc(L("match")) : esc(L("miss"))}
           <p class="muted" style="margin:8px 0 2px">${esc(L("yourAnswer"))}: <b style="color:var(--paper)">${esc(sub[p.id]?.answer || "")}</b></p>
           <p class="muted" style="margin:2px 0">${esc(L("yourGuessOfThem"))}: <b style="color:var(--paper)">${esc(sub[p.id]?.guess || "")}</b></p>
           <p class="muted" style="margin:2px 0">${esc(L("partnerAnswer"))}: <b style="color:var(--marigold)">${esc(sub[other.id]?.answer || "")}</b></p>
@@ -803,7 +1359,7 @@ function resultHtml(session) {
     }
     case "deeptalk":
       return `<div class="prompt">${X(r.prompt)}</div>` + session.players.map((p) =>
-        `<div class="card" style="margin-bottom:10px"><b>${esc(p.avatar)} ${esc(p.name)}</b>
+        `<div class="card" style="margin-bottom:10px"><b>${avatarHtml(p.avatar, "av-inline")} ${esc(p.name)}</b>
          <p style="margin:8px 0 0">${esc((r.submissions || {})[p.id] || "")}</p></div>`).join("");
     case "wouldrather": {
       const picks = r.submissions || {};
@@ -840,7 +1396,7 @@ function inputBlock(id, label, placeholder, buttonLabel, actName, textarea = fal
 
 function waitingBlock(session, map, exceptId = "") {
   const pending = pendingPlayers(session.players, map, exceptId);
-  const names = pending.map((p) => esc(p.avatar) + " " + esc(p.name)).join(" · ");
+  const names = pending.map((p) => avatarHtml(p.avatar, "av-inline") + " " + esc(p.name)).join(" · ");
   return `<p class="center muted">${esc(L("waitingOthers"))}${names ? `<br><b style="color:var(--marigold)">${esc(L("waitingFor"))}: ${names}</b>` : ""}</p>${lockedList(session, map, exceptId)}`;
 }
 
@@ -890,7 +1446,7 @@ function renderGameBody(session) {
         const canMove = session.device === "one" || ui.isHost;
         return `<div class="card center">${roundHeader(session)}
           <div class="prompt">${esc(L("discuss"))}</div>
-          <div class="timer" id="discussTimer">1:30</div>
+          <div class="timer" id="discussTimer">${fmtClock(d.endsAt)}</div>
           ${secretReminder(session)}
           ${lockedList(session, Object.fromEntries(session.players.map((p) => [p.id, 1])))}
           ${canMove ? `<button class="btn block" data-act="toVote">${esc(L("vote"))} →</button>` : `<p class="muted">${esc(L("waitingHost"))}</p>`}
@@ -948,7 +1504,7 @@ function renderGameBody(session) {
         ${session.players.map((p) => {
           const claim = claims[p.id];
           return `<div class="player-row" style="margin-bottom:8px">
-            <span class="avatar">${esc(p.avatar)}</span><span class="name">${esc(p.name)}</span>
+            <span class="avatar">${avatarHtml(p.avatar)}</span><span class="name">${esc(p.name)}</span>
             ${claim ? `<span class="tag ${claim.status === "settled" ? "solid" : "coral"}">${claim.status === "settled" ? (claim.counted ? "✅" : "❌") : "🙋"}</span>` : ""}
           </div>
           ${claim && claim.status === "pending" && p.id !== actor && session.device === "separate"
@@ -970,16 +1526,16 @@ function renderGameBody(session) {
       const iAmHolder = session.device === "separate" && ui.myId === d.holderId;
       const word = session.device === "one" || ui.isHost ? d.word : (mySecret(session, ui.myId) || {}).word;
       return `<div class="card center">${roundHeader(session)}
-        <p class="muted">${esc(holder.avatar || "")} ${esc(holder.name || "")} · ${esc(L("foreheadHelp"))}</p>
+        <p class="muted">${avatarHtml(holder.avatar || "", "av-inline")} ${esc(holder.name || "")} · ${esc(L("foreheadHelp"))}</p>
         ${iAmHolder
           ? `<div class="compat-big">?</div><p class="muted">${ui.lang === "bn" ? "কার্ডটা তোমার কপালে। বাকিরা ক্লু দিচ্ছে!" : "The card is on your forehead. Listen to the clues!"}</p>`
           : `<div class="prompt" style="font-size:clamp(36px,9vw,56px)">${word ? X(word) : "…"}</div>`}
-        <div class="timer" id="gameTimer">1:00</div>
-        <p class="muted">${esc(L("correct"))}: <b style="color:var(--marigold)">${num(d.correctCount)}</b></p>
+        <div class="timer" id="gameTimer">${fmtClock(d.endsAt)}</div>
+        <p class="muted">${esc(L("correct"))}: <b style="color:var(--marigold)">${num(d.correctCount)}</b>${d.passesLeft > 0 ? ` · ${esc(L("passLimit"))}: <b>${num(d.passesLeft)}</b>` : ""}</p>
         ${session.device === "one" || ui.myId === (session.players.find((p) => p.id !== d.holderId) || {}).id ? `
         <div class="btnrow">
           <button class="btn marigold" data-act="foreCorrect">✓ ${esc(L("correct"))}</button>
-          <button class="btn ghost" data-act="forePass">${esc(L("pass"))}</button>
+          <button class="btn ghost" data-act="forePass" ${d.passesLeft === 0 ? "disabled" : ""}>${esc(L("pass"))}</button>
         </div>` : ""}
       </div>`;
     }
@@ -989,7 +1545,7 @@ function renderGameBody(session) {
       return `<div class="card center">${roundHeader(session)}
         <div class="compat-big" style="color:var(--coral)">!</div>
         <div class="prompt">${X(d.category)}</div>
-        <p style="font-size:20px"><b>${esc(holder.avatar || "")} ${esc(holder.name || "")}</b> ${esc(L("bombHolder"))}</p>
+        <p style="font-size:20px"><b>${avatarHtml(holder.avatar || "", "av-inline")} ${esc(holder.name || "")}</b> ${esc(L("bombHolder"))}</p>
         <p class="muted">${esc(L("bombHelp"))}</p>
         ${iHold ? `<button class="btn block" data-act="passBomb">${esc(L("passBomb"))}</button>` : `<p class="muted">${esc(L("waitingTurn"))}</p>`}
       </div>`;
@@ -1069,9 +1625,29 @@ function renderGameBody(session) {
     case "truthdare": {
       if (d.phase === "spin") {
         const canSpin = session.device === "one" || ui.isHost;
+        const bottle = d.bottle;
+        const n = Math.max(1, session.players.length);
+        const seats = session.players.map((p, i) => {
+          const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+          const x = 50 + Math.cos(a) * 42;
+          const y = 50 + Math.sin(a) * 42;
+          const landed = bottle && bottle.targetId === p.id;
+          return `<span class="bottle-seat ${landed ? "landed" : ""}" style="left:${x}%;top:${y}%">
+            ${avatarHtml(p.avatar, "av-inline")}<small>${esc(p.name)}</small></span>`;
+        }).join("");
+        const deg = bottle ? num(bottle.deg) : 0;
         return `<div class="card center">${roundHeader(session)}
-          <div class="wheel ${ui.spinning ? "spinning" : ""}">?</div>
-          ${canSpin ? `<button class="btn block" data-act="spin">${esc(L("spin"))}</button>` : `<p class="muted">${esc(L("waitingHost"))}</p>`}
+          <div class="prompt">${esc(L(bottle ? "bottleSpinning" : "bottleSpin"))}</div>
+          <div class="bottle-ring">${seats}
+            <div class="bottle ${bottle ? "spun" : ""}" style="transform:rotate(${deg}deg)" aria-hidden="true">
+              <svg viewBox="0 0 40 120"><path d="M16 4h8v22c0 6 8 10 8 20v62a8 8 0 0 1-8 8h-8a8 8 0 0 1-8-8V46c0-10 8-14 8-20z" fill="#1d7a4f" stroke="#101e6e" stroke-width="3"/><rect x="14" y="52" width="12" height="34" rx="3" fill="#ffc531" stroke="#101e6e" stroke-width="2"/><circle cx="20" cy="10" r="4" fill="#ff5a4e"/></svg>
+            </div>
+          </div>
+          ${bottle
+            ? `<p class="muted">${esc(L("bottleSpinning"))}</p>`
+            : canSpin
+              ? `<button class="btn block" data-act="spin">${esc(L("bottleSpin"))}</button><p class="muted">${esc(L("skipFree"))}</p>`
+              : `<p class="muted">${esc(L("waitingHost"))}</p>`}
         </div>`;
       }
       if (d.phase === "choose") {
@@ -1167,7 +1743,7 @@ function renderGameBody(session) {
       const iAmTurn = session.device === "one" || ui.myId === d.turnId;
       const eliminated = new Set(d.eliminated || []);
       return `<div class="card">${roundHeader(session)}
-        <div class="prompt">❓ ${esc(turn.avatar || "")} ${esc(turn.name || "")}</div>
+        <div class="prompt">❓ ${avatarHtml(turn.avatar || "", "av-inline")} ${esc(turn.name || "")}</div>
         ${session.device === "one" || ui.myId === d.turnId
           ? `<p class="center muted">${ui.lang === "bn" ? "কার্ডটা বাকিরা জানে, যার পালা সে না। প্রশ্ন করো!" : "Everyone else knows the card. Ask questions!"}</p>`
           : `<p class="center"><span class="badge gold">${esc(L("yourCard"))}: ${card ? X(card) : "…"}</span></p>`}
@@ -1212,39 +1788,63 @@ function renderPlay() {
   } else {
     body = renderGameBody(s);
   }
-  return shell(`<div class="layout"><div>${body}
+  return shell(`<div class="layout"><div>${hostBar(s)}${body}
     <div class="btnrow"><button class="btn ghost" data-act="leave">${esc(L("leave"))}</button></div>
   </div>${sideColumn(s)}</div>`);
 }
 
 function renderResults() {
   const s = ui.session;
-  const sorted = sortedPlayers(s.players);
+  const rows = computeAwards(s);
   const medals = ["1", "2", "3"];
-  const topScore = sorted.length ? num(sorted[0].score) : 0;
-  const winners = sorted.filter((p) => num(p.score) === topScore);
+  const topScore = rows.length ? rows[0].score : 0;
+  const winners = rows.filter((r) => r.score === topScore);
   const short = s.players.length < minPlayers(s);
   const compat = s.path === "partner" && s.compat.total
     ? `<div class="compat-big">${compatibility(s.compat.matches, s.compat.total)}%</div>
        <p class="center muted">${esc(L("compatibility"))}</p>` : "";
+  const votes = Object.values(s.againVotes || {});
+  const againCount = votes.filter((v) => v === "again").length;
+  const changeCount = votes.filter((v) => v === "change").length;
+  const myVote = (s.againVotes || {})[ui.myId];
+  const canHost = s.device === "one" || ui.isHost;
+  const changeList = ui.showChangeGame && canHost ? `
+    <h3>${esc(L("changeGame"))}</h3>
+    <div class="options">
+      ${GAMES.filter((g) => g.paths.includes(s.path) && g.id !== s.gameId && s.players.length <= g.max)
+        .map((g) => `<button class="option" data-act="changeGamePick" data-v="${g.id}">${X(g.name)}</button>`).join("")}
+    </div>` : "";
   return shell(`
     <div class="layout">
       <div class="card reveal">
         <div class="center">
         <h2 style="margin:6px 0">${esc(L("results"))}</h2>
-        <p class="muted">${esc(L("winner"))}${winners.length > 1 ? " · " + esc(L("tie")) : ""}: <b style="color:var(--marigold)">${winners.map((p) => esc(p.name)).join(" · ")}</b></p></div>
+        <p class="muted">${esc(L("winner"))}${winners.length > 1 ? " · " + esc(L("tie")) : ""}: <b style="color:var(--marigold)">${winners.map((r) => esc(r.name)).join(" · ")}</b></p></div>
         ${compat}
+        <h3>${esc(L("recap"))}</h3>
         <div class="podium">
-          ${sorted.map((p, i) => `<div class="player-row ${num(p.score) === topScore ? "winner" : ""}">
+          ${rows.map((r, i) => `<div class="player-row ${r.score === topScore ? "winner" : ""}">
             <span class="medal">${medals[i] || (i + 1)}</span>
-            <span class="avatar">${esc(p.avatar)}</span><span class="name">${esc(p.name)}</span>
-            <span class="score">${num(p.score)} ${esc(L("points"))}</span></div>`).join("")}
+            <span class="avatar">${avatarHtml(r.avatar)}</span>
+            <span class="name">${esc(r.name)}<span class="sub" style="display:block;font-size:13px;font-weight:700;opacity:.85">${esc(L(r.titleKey))}</span></span>
+            <span class="score">${r.score} ${esc(L("points"))}</span></div>`).join("")}
         </div>
+        ${s.device === "separate" ? `
+        <h3>${esc(L("playAgainQ"))}</h3>
+        <div class="seg">
+          <button class="${myVote === "again" ? "sel" : ""}" data-act="againVote" data-v="again">${esc(L("voteAgain"))}</button>
+          <button class="${myVote === "change" ? "sel" : ""}" data-act="againVote" data-v="change">${esc(L("voteChange"))}</button>
+        </div>
+        ${votes.length ? `<p class="muted center">${esc(L("againVotes", { a: againCount, b: changeCount }))}</p>` : ""}` : ""}
         <div class="btnrow">
-          ${s.device === "one" || ui.isHost ? `<button class="btn marigold" data-act="rematch">${esc(short ? L("backToLobby") : L("rematch"))}</button>` : ""}
+          ${canHost ? `<button class="btn marigold" data-act="rematch">${esc(short ? L("backToLobby") : L("rematch"))}</button>
+          <button class="btn paper" data-act="changeGameToggle">${esc(L("changeGame"))}</button>` : ""}
+          <button class="btn paper" data-act="shareResults">${esc(L("shareResults"))}</button>
           <button class="btn paper" data-act="downloadCard">${esc(L("downloadCard"))}</button>
           <button class="btn ghost" data-act="leave">${esc(L("home"))}</button>
         </div>
+        ${changeList}
+        ${hostBar(s)}
       </div>
       ${sideColumn(s)}
     </div>
@@ -1272,6 +1872,8 @@ function render() {
   else if (ui.screen === "oneSetup") html = renderOneSetup();
   else if (ui.screen === "create") html = renderCreate();
   else if (ui.screen === "join") html = renderJoin();
+  else if (ui.screen === "solo") html = shell(solo.renderShelf());
+  else if (ui.screen === "soloGame") html = shell(solo.renderGame(ui.soloId));
   else html = renderHome();
   // pull-to-refresh stays free on home and setup screens.
   // inside a room it is blocked, so a stray pull mid-game
@@ -1281,7 +1883,7 @@ function render() {
   const scrollKey = ui.session
     ? [ui.session.phase, ui.session.data && ui.session.data.phase, num(ui.session.round), ui.session.gameId,
        ui.session.device === "one" ? ui.passKey + "|" + (ui.pendingPassKey || "") : ""].join("-")
-    : ui.screen;
+     : ui.screen + (ui.soloId || "");
   // entrance animations play once per screen or phase.
   // a rebuild on the same screen (toast, a vote landing)
   // must not replay the results slam from invisible
@@ -1291,6 +1893,7 @@ function render() {
     if (ui.scrollKey && scrollKey !== ui.scrollKey) window.scrollTo(0, 0);
     ui.scrollKey = scrollKey;
     lastAnimKey = animKey;
+    floatNewReactions();
     return;
   }
   lastHtml = html;
@@ -1310,6 +1913,56 @@ function render() {
       if (caret !== null && el.setSelectionRange) {
         try { el.setSelectionRange(caret, caret); } catch {}
       }
+    }
+  }
+  afterRender();
+}
+
+// things that live outside the html string: crop canvas,
+// chat scroll position, floating reactions. none of them
+// may force a rebuild on their own
+const seenReactions = new Set();
+let reactionsPrimedFor = "";
+function floatNewReactions() {
+  const s = ui.session;
+  if (!s) return;
+  const key = s.code || "one";
+  if (reactionsPrimedFor !== key) {
+    reactionsPrimedFor = key;
+    for (const r of s.reactions || []) seenReactions.add(r.id);
+    return;
+  }
+  let layer = document.getElementById("floatLayer");
+  for (const r of s.reactions || []) {
+    if (seenReactions.has(r.id)) continue;
+    seenReactions.add(r.id);
+    if (!layer) {
+      layer = document.createElement("div");
+      layer.id = "floatLayer";
+      document.body.appendChild(layer);
+    }
+    const el = document.createElement("span");
+    el.className = "float-react";
+    el.textContent = r.icon;
+    el.style.left = (8 + Math.random() * 78) + "vw";
+    layer.appendChild(el);
+    setTimeout(() => el.remove(), 2800);
+  }
+}
+
+function afterRender() {
+  syncClocks();
+  if (ui.screen === "soloGame" && ui.soloId) solo.mount(ui.soloId);
+  bindCrop();
+  floatNewReactions();
+  const s = ui.session;
+  if (s && ui.chatOpen) {
+    const chat = s.chat || [];
+    if (chat.length) ui.chatSeenId = chat[chat.length - 1].id;
+    if (chat.length !== ui.chatScrollCount) {
+      ui.chatScrollCount = chat.length;
+      const box = $("#chatMsgs");
+      if (box) box.scrollTop = box.scrollHeight;
     }
   }
 }
@@ -1341,6 +1994,13 @@ function resetToHome() {
   ui.error = "";
   ui.passKey = "";
   ui.confirmLeave = false;
+  ui.chatOpen = false;
+  ui.chatSeenId = "";
+  ui.chatScrollCount = -1;
+  ui.avatarTarget = null;
+  ui.crop = null;
+  ui.showChangeGame = false;
+  reactionsPrimedFor = "";
   releaseWakeLock();
   render();
 }
@@ -1743,6 +2403,7 @@ function startOne() {
   session.phase = "config";
   session.locked = true;
   ui.session = session;
+  loadGameConfig(ui.gameId);
   ui.myId = players[0].id;
   ui.isHost = true;
   ui.error = "";
@@ -1754,9 +2415,9 @@ function startOne() {
   render();
 }
 
-function downloadCard() {
+async function makeCardCanvas() {
   const s = ui.session;
-  const sorted = sortedPlayers(s.players);
+  const rows = computeAwards(s);
   const canvas = document.createElement("canvas");
   canvas.width = 1080; canvas.height = 1350;
   const ctx = canvas.getContext("2d");
@@ -1776,7 +2437,7 @@ function downloadCard() {
   ctx.fillStyle = "#ff5a4e"; ctx.fillText(".", 64 + doorW, 428);
   ctx.font = "700 46px 'Hind Siliguri', system-ui, sans-serif";
   ctx.fillStyle = "#c9d2ff";
-  ctx.fillText(pickText(ui.lang, gameById(s.gameId).name) + " · " + L("results"), 68, 516);
+  ctx.fillText(pickText(ui.lang, gameById(s.gameId).name) + " · " + L("recap"), 68, 516);
   let y = 600;
   if (s.path === "partner" && s.compat.total) {
     ctx.font = "150px Anton, 'Archivo Black', Arial, sans-serif";
@@ -1787,26 +2448,113 @@ function downloadCard() {
     ctx.fillText(L("compatibility"), 68, y + 152);
     y += 230;
   }
-  const step = Math.min(104, Math.floor((1180 - y) / Math.max(1, sorted.length)));
-  for (const [i, p] of sorted.entries()) {
-    const tiedTop = sorted.length && num(p.score) === num(sorted[0].score);
-    if (tiedTop) { ctx.fillStyle = "#ffc531"; ctx.fillRect(48, y - step * 0.72, 984, step * 0.92); }
-    ctx.font = "800 " + Math.min(58, Math.floor(step * 0.6)) + "px 'Hind Siliguri', system-ui, sans-serif";
+  const step = Math.min(118, Math.floor((1180 - y) / Math.max(1, rows.length)));
+  for (const [i, row] of rows.entries()) {
+    const tiedTop = rows.length && row.score === rows[0].score;
+    if (tiedTop) { ctx.fillStyle = "#ffc531"; ctx.fillRect(48, y - step * 0.72, 984, step * 0.94); }
+    // avatar tile: photo when we have one, poster colour
+    // plus initial otherwise, legacy emoji as itself
+    const tile = Math.min(72, step * 0.72);
+    const tx = 68;
+    const ty = y - tile * 0.82;
+    let drew = false;
+    if (isPhotoAvatar(row.avatar)) {
+      try {
+        const img = await new Promise((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = reject;
+          el.src = row.avatar;
+        });
+        ctx.save();
+        ctx.beginPath(); ctx.arc(tx + tile / 2, ty + tile / 2, tile / 2, 0, 7); ctx.clip();
+        ctx.drawImage(img, tx, ty, tile, tile);
+        ctx.restore();
+        drew = true;
+      } catch {}
+    }
+    if (!drew) {
+      const poster = posterAvatar(row.avatar);
+      ctx.fillStyle = poster ? (AV_BG[poster.bg] || "#ffc531") : "#fff7e8";
+      ctx.fillRect(tx, ty, tile, tile);
+      ctx.font = "800 " + Math.floor(tile * 0.62) + "px 'Hind Siliguri', system-ui, sans-serif";
+      ctx.fillStyle = "#101e6e";
+      ctx.textAlign = "center";
+      ctx.fillText(poster ? (row.name || "?").slice(0, 1).toUpperCase() : row.avatar,
+        tx + tile / 2, ty + tile * 0.72);
+      ctx.textAlign = "left";
+    }
+    ctx.font = "800 " + Math.min(54, Math.floor(step * 0.5)) + "px 'Hind Siliguri', system-ui, sans-serif";
     ctx.fillStyle = tiedTop ? "#101e6e" : "#fff7e8";
-    ctx.fillText(`${i + 1}  ${p.avatar} ${p.name}`, 76, y);
+    ctx.fillText(`${i + 1}  ${row.name}`, tx + tile + 24, y - step * 0.12);
+    ctx.font = "700 " + Math.min(36, Math.floor(step * 0.34)) + "px 'Hind Siliguri', system-ui, sans-serif";
+    ctx.fillStyle = tiedTop ? "#45509e" : "#ffc531";
+    ctx.fillText(L(row.titleKey), tx + tile + 24, y + step * 0.3);
+    ctx.font = "800 " + Math.min(58, Math.floor(step * 0.55)) + "px 'Hind Siliguri', system-ui, sans-serif";
+    ctx.fillStyle = tiedTop ? "#101e6e" : "#fff7e8";
     ctx.textAlign = "right";
-    ctx.fillText(String(num(p.score)), 1004, y);
+    ctx.fillText(String(row.score), 1004, y);
     ctx.textAlign = "left";
     y += step;
   }
   ctx.font = "700 40px 'Hind Siliguri', system-ui, sans-serif";
   ctx.fillStyle = "#c9d2ff";
   ctx.fillText(L("tagline"), 68, 1278);
+  return canvas;
+}
+
+async function downloadCard() {
+  const canvas = await makeCardCanvas();
   const a = document.createElement("a");
   a.download = "partydoor-result.png";
   a.href = canvas.toDataURL("image/png");
   a.click();
   cue("win");
+}
+
+function shareText() {
+  const s = ui.session;
+  const rows = computeAwards(s).map((r) => ({
+    name: r.name, score: r.score, title: L(r.titleKey),
+  }));
+  return buildShareText(ui.lang, {
+    game: pickText(ui.lang, gameById(s.gameId).name),
+    rows,
+    compat: s.path === "partner" && s.compat.total
+      ? compatibility(s.compat.matches, s.compat.total) : null,
+    url: location.origin + location.pathname,
+  });
+}
+
+async function shareResults() {
+  const text = shareText();
+  try {
+    const canvas = await makeCardCanvas();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (blob && navigator.canShare) {
+      const file = new File([blob], "partydoor-result.png", { type: "image/png" });
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], text });
+        cue("win");
+        return;
+      }
+    }
+    if (navigator.share) {
+      await navigator.share({ text });
+      cue("win");
+      return;
+    }
+    throw new Error("no share");
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(L("shareCopied"));
+      cue("pop");
+    } catch {
+      toast(text.split("\n")[0]);
+    }
+  }
 }
 
 const ACTIONS = {
@@ -1831,6 +2579,7 @@ const ACTIONS = {
   backDevice() { ui.screen = "device"; render(); },
   backShelf() { ui.screen = "shelf"; ui.error = ""; render(); },
   goJoin() { ui.screen = "join"; ui.error = ""; render(); },
+  goSolo() { ui.screen = "solo"; ui.soloId = ""; render(); },
   game(el) {
     ui.gameId = el.dataset.v;
     ui.error = "";
@@ -1838,14 +2587,24 @@ const ACTIONS = {
     if (ui.device === "one") {
       const game = gameById(ui.gameId);
       const count = ui.path === "partner" ? 2 : Math.max(game.min, 3);
-      ui.names = Array.from({ length: count }, (_, i) => ({ name: "", avatar: AVATARS[i % AVATARS.length] }));
+      ui.names = Array.from({ length: count }, (_, i) => ({ name: "", avatar: POSTER_AVATARS[i % POSTER_AVATARS.length].id }));
       ui.screen = "oneSetup";
     } else ui.screen = "create";
     render();
   },
-  avatar(el) { ui.avatar = el.dataset.v; render(); },
-  nameAvatar(el) { ui.names[Number(el.dataset.i)].avatar = el.dataset.v; render(); },
-  addName() { ui.names.push({ name: "", avatar: AVATARS[ui.names.length % AVATARS.length] }); render(); },
+  avatarOpen(el) {
+    ui.avatarTarget = { kind: el.dataset.kind || "form", i: Number(el.dataset.i || 0) };
+    render();
+  },
+  avatarClose() { ui.avatarTarget = null; render(); },
+  avatarPick(el) { applyAvatarValue(el.dataset.v); },
+  cropCancel() { ui.crop = null; render(); },
+  cropUse() {
+    const url = cropToDataUrl();
+    if (!url) { toast(L("photoError")); return; }
+    applyAvatarValue(url);
+  },
+  addName() { ui.names.push({ name: "", avatar: POSTER_AVATARS[ui.names.length % POSTER_AVATARS.length].id }); render(); },
   removeName(el) { ui.names.splice(Number(el.dataset.i), 1); render(); },
   startOne,
   createRoom,
@@ -1902,14 +2661,34 @@ const ACTIONS = {
     }
   },
   kick(el) { myAction("kick", el.dataset.v); },
-  toConfig() { myAction("toConfig"); },
+  toConfig() { loadGameConfig(ui.session.gameId); myAction("toConfig"); },
   seg(el) {
     ui.error = "";
     ui.form.config = ui.form.config || {};
     // keep typed custom words when another setting is tapped
     const words = $("#customWords");
     if (words) ui.form.config.customWords = words.value;
-    ui.form.config[el.dataset.name] = el.dataset.name === "rounds" ? Number(el.dataset.v) : el.dataset.v;
+    const prompts = $("#customPrompts");
+    if (prompts) ui.form.config.customPrompts = prompts.value;
+    const numeric = ["rounds", "answerSecs", "discussSecs", "foreheadSecs", "passLimit", "maxPlayers"];
+    ui.form.config[el.dataset.name] = numeric.includes(el.dataset.name)
+      ? Number(el.dataset.v) : el.dataset.v;
+    // presets set a bundle, any later tweak flips to custom
+    if (el.dataset.name === "preset") {
+      const bundles = {
+        quick: { rounds: 1, discussSecs: 30, answerSecs: 30, foreheadSecs: 30, bombFuse: "fast", difficulty: "normal" },
+        classic: { rounds: 3, discussSecs: 90, answerSecs: 0, foreheadSecs: 60, bombFuse: "normal", difficulty: "normal" },
+        chaos: { rounds: 5, discussSecs: 60, answerSecs: 30, foreheadSecs: 90, bombFuse: "fast", difficulty: "chaos" },
+      };
+      Object.assign(ui.form.config, bundles[el.dataset.v] || {});
+    } else if (ui.form.config.preset && ui.form.config.preset !== "custom") {
+      ui.form.config.preset = "custom";
+    }
+    saveGameConfig();
+    // guests watch the settings land, live
+    if (ui.session && ui.session.phase === "config" && ui.isHost) {
+      myAction("configPreview", { ...ui.form.config });
+    }
     render();
   },
   applyConfig() {
@@ -1917,6 +2696,10 @@ const ACTIONS = {
     cfg.rounds = cfg.rounds || 3;
     if ($("#customWords")) cfg.customWords = $("#customWords").value;
     else if (ui.form.customWords) cfg.customWords = ui.form.customWords;
+    if ($("#customPrompts")) cfg.customPrompts = $("#customPrompts").value;
+    ui.form.config = { ...cfg };
+    saveGameConfig();
+    try { localStorage.setItem("pd_seen_" + ui.session.gameId, "1"); } catch {}
     if (cfg.pack === "custom" && !parseCustomWords(cfg.customWords).length) {
       ui.error = L("customWordsError");
       render();
@@ -1932,8 +2715,84 @@ const ACTIONS = {
     }
     buzz(70);
   },
+  helpOpen(el) {
+    ui.helpId = el.dataset.v;
+    try { localStorage.setItem("pd_seen_" + ui.helpId, "1"); } catch {}
+    // host / one phone: pause the clock while reading.
+    // guests cannot pause the room, the note says so
+    const s = ui.session;
+    ui.helpPaused = false;
+    if (s && s.phase === "play" && s.data && s.data.endsAt && !s.paused
+      && (s.device === "one" || ui.isHost)) {
+      ui.helpPaused = true;
+      myAction("pause", true);
+    }
+    cue("tap");
+    render();
+  },
+  helpClose() {
+    ui.helpId = "";
+    if (ui.helpPaused && ui.session && ui.session.paused) myAction("pause", false);
+    ui.helpPaused = false;
+    render();
+  },
   passReady() { ui.passKey = ui.pendingPassKey; cue("tap"); saveSeat(); render(); },
-  react(el) { myAction("react", el.dataset.v); },
+  react(el) {
+    const pid = ui.session && ui.session.device === "one" ? actorId(ui.session) : ui.myId;
+    act({ type: "react", playerId: pid, value: el.dataset.v });
+    cue("pop");
+  },
+  chatOpen() {
+    ui.chatOpen = true;
+    const chat = (ui.session && ui.session.chat) || [];
+    if (chat.length) ui.chatSeenId = chat[chat.length - 1].id;
+    render();
+    const input = $("#chatInput");
+    if (input && window.innerWidth > 860) input.focus();
+  },
+  chatClose() { ui.chatOpen = false; render(); },
+  chatSend() {
+    const value = ($("#chatInput")?.value || ui.form.chatInput || "").trim();
+    if (!value) return;
+    if (Date.now() - ui.lastChatAt < 1500) return;
+    ui.lastChatAt = Date.now();
+    ui.form.chatInput = "";
+    myAction("chat", { text: value });
+    render();
+  },
+  quickPhrase(el) {
+    if (Date.now() - ui.lastChatAt < 1500) return;
+    ui.lastChatAt = Date.now();
+    myAction("chat", { phrase: el.dataset.v });
+  },
+  chatToggle() { myAction("chatToggle", ui.session.chatOn === false); },
+  lockRoom() { myAction("lockRoom", !ui.session.joinLock); },
+  skipRound() { ui.passKey = ""; myAction("skip"); },
+  pauseToggle() { myAction("pause", !ui.session.paused); },
+  againVote(el) { myAction("againVote", el.dataset.v); },
+  changeGameToggle() { ui.showChangeGame = !ui.showChangeGame; render(); },
+  changeGamePick(el) {
+    ui.showChangeGame = false;
+    loadGameConfig(el.dataset.v);
+    myAction("changeGame", el.dataset.v);
+  },
+  shareResults,
+  async makeHost(el) {
+    const session = ui.session;
+    const nextHost = session.players.find((x) => x.id === el.dataset.v);
+    if (!nextHost || !ui.isHost) return;
+    // handover first, then publish the transfer, then sit
+    // down as a guest. same order as leaving as host
+    const copy = JSON.parse(JSON.stringify(session));
+    applyAction(copy, { type: "transferHost", playerId: ui.myId, value: nextHost.id });
+    try { await transport.handOver(copy, nextHost); } catch {}
+    myAction("transferHost", nextHost.id);
+    ui.isHost = false;
+    attachGuest(session.code);
+    saveSeat();
+    toast(L("hostStarts"));
+    render();
+  },
   ready() { act({ type: "ready", playerId: actorId(ui.session) }); },
   sendClue() {
     const value = ($("#clueInput")?.value || "").trim();
@@ -1999,9 +2858,8 @@ const ACTIONS = {
   voteOption(el) { act({ type: "vote", playerId: actorId(ui.session), value: el.dataset.v }); },
   hostPick(el) { act({ type: "hostPick", playerId: ui.myId, value: el.dataset.v }); },
   spin() {
-    ui.spinning = true;
-    render();
-    setTimeout(() => { ui.spinning = false; myAction("spin"); buzz(80); }, 1150);
+    cue("reveal"); buzz(40);
+    myAction("spin");
   },
   tdChoose(el) { act({ type: "choose", playerId: ui.session.data.currentId, value: el.dataset.v }); },
   tdDone(el) { act({ type: "tdDone", playerId: ui.session.data.currentId, value: el.dataset.v === "1" }); },
@@ -2040,15 +2898,17 @@ const ACTIONS = {
   },
   giveUp() { act({ type: "giveUp", playerId: ui.session.data.turnId }); },
   next() { ui.passKey = ""; ui.emojiTurn = 0; myAction("next"); },
-  rematch() { ui.form.config = {}; myAction("rematch"); },
+  rematch() { loadGameConfig(ui.session.gameId); ui.showChangeGame = false; myAction("rematch"); },
   downloadCard,
 };
 
 document.addEventListener("click", (event) => {
   const el = event.target.closest("[data-act]");
   if (!el || el.disabled) return;
+  if (el.classList.contains("modal-back") && event.target !== el) return;
   // a long-press on a who-am-i card crosses it out, not a guess
   if (el.dataset.act === "boardCard" && Date.now() - (ui.longPressAt || 0) < 400) return;
+  if (el.dataset.act.startsWith("solo:")) { solo.handle(el.dataset.act, el); return; }
   const fn = ACTIONS[el.dataset.act];
   if (fn) fn(el);
 });
@@ -2095,38 +2955,58 @@ document.addEventListener("focusin", (event) => {
 document.addEventListener("change", (event) => {
   const el = event.target;
   if (el.name === "lieIndex") ui.form.lieIndex = el.value;
+  if ((el.id === "photoCam" || el.id === "photoGal") && el.files && el.files[0]) {
+    loadPhotoFile(el.files[0]);
+    el.value = "";
+  }
+});
+document.addEventListener("input", (event) => {
+  if (event.target.id === "cropZoom" && ui.crop) {
+    ui.crop.zoom = Number(event.target.value) || 1;
+    const canvas = $("#cropCanvas");
+    if (canvas) drawCrop(canvas.getContext("2d"), canvas.width);
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.target.id === "chatInput" && event.key === "Enter") {
+    event.preventDefault();
+    ACTIONS.chatSend();
+  }
+  if (event.key === "Escape" && ui.helpId) ACTIONS.helpClose();
+  else if (event.key === "Escape" && ui.chatOpen) ACTIONS.chatClose();
 });
 
-// timers: forehead, bomb, discuss clock
-let discussLeft = 90;
+// timers: forehead, bomb, discuss and answer clocks all
+// read endsAt, so every phone counts the same seconds.
+// syncClocks guards the display so it never jumps back up
+let lastBottleAt = 0;
 setInterval(() => {
   const s = ui.session;
   if (!s || s.phase !== "play") return;
   const d = s.data;
   const hostSide = s.device === "one" || ui.isHost;
-  if (s.gameId === "forehead" && d.phase === "play") {
-    const left = Math.max(0, Math.ceil((d.endsAt - Date.now()) / 1000));
-    const el = $("#gameTimer");
-    if (el) {
-      el.textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
-      el.classList.toggle("low", left <= 10);
+  // bottle: everyone hears the spin start, host opens choose
+  if (s.gameId === "truthdare" && d.phase === "spin" && d.bottle) {
+    if (d.bottle.at !== lastBottleAt) { lastBottleAt = d.bottle.at; cue("reveal"); buzz(35); }
+    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const wait = reduced ? 500 : 2700;
+    if (hostSide && !s.paused && Date.now() - num(d.bottle.at) > wait) myAction("bottleDone");
+  }
+  if (s.paused) return;
+  syncClocks();
+  if (d.endsAt && ["play", "discuss", "input", "clues"].includes(d.phase)) {
+    const left = clockLeft(d.endsAt);
+    if (left <= 0 && hostSide) {
+      buzz([80, 60, 80]);
+      if (s.gameId === "forehead" && d.phase === "play") myAction("timeUp");
+      else if (d.phase !== "play") myAction("answerTimeUp");
     }
-    if (left <= 0 && hostSide) { buzz([80, 60, 80]); myAction("timeUp"); }
   }
   if (s.gameId === "bomb" && d.phase === "play" && hostSide && Date.now() >= d.explodeAt) {
     buzz([120, 60, 160]);
     myAction("explode");
   }
-  if (d.phase === "discuss") {
-    const el = $("#discussTimer");
-    if (el) {
-      discussLeft = Math.max(0, discussLeft - 1);
-      el.textContent = Math.floor(discussLeft / 60) + ":" + String(discussLeft % 60).padStart(2, "0");
-      el.classList.toggle("low", discussLeft <= 10);
-      if (discussLeft === 0) buzz([80, 60, 80]);
-    }
-  } else discussLeft = 90;
-}, 1000);
+}, 200);
 
 window.addEventListener("beforeinstallprompt", (event) => {
   event.preventDefault();

@@ -7,6 +7,8 @@ import {
   parseCustomWords, parseSavedSession, pendingPlayers, pickSplit, roomExpired, sanitizeSessionNumbers, survivingClues, topVoted, uniqueName,
 } from "../js/logic.js";
 import { adoptHandover, needsPrivate, publicSession } from "../js/transport.js";
+import { HELP, helpFor } from "../js/help.js";
+import { readFileSync } from "node:fs";
 
 let pass = 0;
 let fail = 0;
@@ -173,6 +175,8 @@ function makeSession(gameId, path, count) {
   const s = makeSession("truthdare", "friends", 3);
   applyAction(s, { type: "spin", playerId: s.hostId });
   check("truthdare spin picks player", !!s.data.currentId);
+  check("bottle angle synced", !!s.data.bottle && s.data.bottle.targetId === s.data.currentId && s.data.bottle.deg >= 1440);
+  applyAction(s, { type: "bottleDone", playerId: s.hostId });
   applyAction(s, { type: "choose", playerId: s.data.currentId, value: "dare" });
   check("truthdare card drawn", !!s.data.card);
   const current = s.players.find((p) => p.id === s.data.currentId);
@@ -254,6 +258,7 @@ check("close spelling matches", guessMatches("ricksh", ["rickshaw"]));
     !!applyAction(s, { type: "ready", playerId: "nobody" }).error);
   const td = makeSession("truthdare", "friends", 3);
   applyAction(td, { type: "spin", playerId: td.hostId });
+  applyAction(td, { type: "bottleDone", playerId: td.hostId });
   applyAction(td, { type: "choose", playerId: td.data.currentId, value: "truth" });
   const cur = td.players.find((p) => p.id === td.data.currentId);
   applyAction(td, { type: "tdDone", playerId: cur.id, value: true });
@@ -702,7 +707,7 @@ check("unique name with number fits cap",
   check("dvh viewport", css.includes("100dvh"));
   check("overscroll guarded in room", css.includes("html.in-room, body.in-room { overscroll-behavior-y: none; }"));
   check("tap targets 48", css.includes(".pill { min-height: 48px"));
-  check("assets v10", index.includes("?v=10"));
+  check("assets v12 in index", index.includes("?v=12"));
 }
 
 // v10: flicker guard, pull-refresh scope, update banner, restore toast
@@ -717,7 +722,7 @@ check("unique name with number fits cap",
   check("pull refresh free outside room", !/^html \{[^}]*overscroll/m.test(css) && app.includes('classList.toggle("in-room", !!ui.session)'));
   check("update banner tap only", app.includes("updateNow") && app.includes("SKIP_WAITING") && sw.includes("SKIP_WAITING"));
   check("sw waits for tap", !sw.includes(".then(() => self.skipWaiting())"));
-  check("sw cache v10 purge old", sw.includes('partydoor-v10') && sw.includes("caches.delete"));
+  check("sw cache purge old", sw.includes("partydoor-v12") && sw.includes("caches.delete"));
   check("update check periodic", app.includes("reg.update()") && app.includes("30 * 60 * 1000"));
   check("no forced reload on update", app.includes("if (updateTapped) location.reload()"));
   check("restore toast wording en", STRINGS.en.rejoin === "You're back — still in the room");
@@ -726,8 +731,328 @@ check("unique name with number fits cap",
   check("no beforeunload popup", !app.includes("beforeunload"));
   const modules = ["app", "games", "transport"].map((n) =>
     fs.readFileSync(new URL("../js/" + n + ".js", import.meta.url), "utf8")).join("\n");
-  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=10"'));
-  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=10") && sw.includes("js/transport.js?v=10"));
+  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=12"'));
+  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=12") && sw.includes("js/transport.js?v=12"));
+}
+
+
+// ---- v12: systems, chat, avatars ----
+{
+  const { POSTER_AVATARS, PHOTO_AVATAR_MAX, buildShareText, cleanAvatar, cleanChatList, isPhotoAvatar } =
+    await import("../js/logic.js");
+  const { allowedDecks, computeAwards, forceAdvance } = await import("../js/games.js");
+  const fs = await import("node:fs");
+  const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  const css = fs.readFileSync(new URL("../js/../css/styles.css", import.meta.url), "utf8");
+  const index = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const sw = fs.readFileSync(new URL("../sw.js", import.meta.url), "utf8");
+
+  check("assets v12", index.includes("?v=12") && !index.includes("?v=10"));
+  check("sw cache v12", sw.includes("partydoor-v12") && sw.includes("js/app.js?v=12"));
+  check("module imports v12", app.includes('from "./i18n.js?v=12"') && !app.includes("?v=10"));
+
+  // avatars
+  check("poster avatars 24+", POSTER_AVATARS.length >= 24);
+  check("poster ids distinct", new Set(POSTER_AVATARS.map((a) => a.id)).size === POSTER_AVATARS.length);
+  check("legacy emoji avatar still valid", cleanAvatar("🦊") === "🦊");
+  check("poster avatar valid", cleanAvatar(POSTER_AVATARS[3].id) === POSTER_AVATARS[3].id);
+  const photo = "data:image/jpeg;base64," + "A".repeat(4000);
+  check("photo avatar valid", isPhotoAvatar(photo) && cleanAvatar(photo) === photo);
+  check("oversize photo rejected", !isPhotoAvatar("data:image/jpeg;base64," + "A".repeat(PHOTO_AVATAR_MAX)));
+  check("png data url rejected", !isPhotoAvatar("data:image/png;base64,AAAA"));
+  check("svg avatar rejected", cleanAvatar('"><svg onload=alert(1)>') !== '"><svg onload=alert(1)>');
+  check("12 photo avatars fit state budget", 12 * PHOTO_AVATAR_MAX < 200000);
+  {
+    const host = newPlayer("Host", photo, true);
+    const s = newSession({ path: "friends", device: "separate", gameId: "faking", hostPlayer: host, code: "111222" });
+    applyAction(s, { type: "join", player: { name: "Evil", avatar: '"><svg onload=alert(1)>' } });
+    check("join evil avatar replaced", !s.players[1].avatar.includes("<"));
+    applyAction(s, { type: "join", player: { name: "Pic", avatar: photo } });
+    check("join photo avatar kept", s.players[2].avatar === photo);
+    const pub = publicSession(s);
+    check("public keeps valid photo", pub.players[0].avatar === photo);
+    s.players[1].avatar = '"><svg onload=alert(1)>';
+    check("public strips crafted avatar", !publicSession(s).players[1].avatar.includes("<"));
+    const bad = applyAction(s, { type: "avatar", playerId: s.players[1].id, value: "javascript:alert(1)" });
+    check("avatar action validates", !!bad.error);
+    const good = applyAction(s, { type: "avatar", playerId: s.players[1].id, value: "av:cat" });
+    check("avatar action applies", good.ok && s.players[1].avatar === "av:cat");
+  }
+  check("camera capture input", app.includes('capture="user"') && app.includes('accept="image/*"'));
+  check("crop zoom slider", app.includes('id="cropZoom"') && app.includes("cropToDataUrl"));
+  check("photo privacy note both langs", !!STRINGS.en.photoPrivacy && !!STRINGS.bn.photoPrivacy);
+
+  // chat
+  {
+    const s = makeSession("faking", "friends", 4);
+    const guest = s.players[1];
+    const ok = applyAction(s, { type: "chat", playerId: guest.id, value: { text: "  hello   room  " } });
+    check("chat sends and trims", ok.ok && s.chat.length === 1 && s.chat[0].text === "hello room");
+    check("chat name from room not client", s.chat[0].name === guest.name);
+    const fast = applyAction(s, { type: "chat", playerId: guest.id, value: { text: "again" } });
+    check("chat rate limited", fast.error === "slow" && s.chat.length === 1);
+    s.chatAt[guest.id] = 0;
+    const long = applyAction(s, { type: "chat", playerId: guest.id, value: { text: "x".repeat(500) } });
+    check("chat capped 240", long.ok && s.chat[1].text.length === 240);
+    s.chatAt[guest.id] = 0;
+    const phrase = applyAction(s, { type: "chat", playerId: guest.id, value: { phrase: "qpNice" } });
+    check("quick phrase stored as key", phrase.ok && s.chat[2].phrase === "qpNice" && s.chat[2].text === "");
+    s.chatAt[guest.id] = 0;
+    check("bad phrase rejected", !!applyAction(s, { type: "chat", playerId: guest.id, value: { phrase: "evil" } }).error);
+    check("non-player chat rejected", !!applyAction(s, { type: "chat", playerId: "ghost", value: { text: "hi" } }).error);
+    applyAction(s, { type: "chatToggle", playerId: s.hostId, value: false });
+    s.chatAt[guest.id] = 0;
+    check("guest blocked when chat off",
+      applyAction(s, { type: "chat", playerId: guest.id, value: { text: "hi" } }).error === "chatOff");
+    check("host can still chat when off",
+      applyAction(s, { type: "chat", playerId: s.hostId, value: { text: "host here" } }).ok);
+    check("guest cannot toggle chat",
+      !!applyAction(s, { type: "chatToggle", playerId: guest.id, value: true }).error);
+    for (let i = 0; i < 80; i++) {
+      s.chatAt[guest.id] = 0;
+      applyAction(s, { type: "chat", playerId: guest.id, value: { text: "m" + i } });
+      applyAction(s, { type: "chatToggle", playerId: s.hostId, value: true });
+    }
+    check("chat capped at 60", s.chat.length === 60);
+    const pub = publicSession(s);
+    check("chat public but rate clocks private", Array.isArray(pub.chat) && !pub.chatAt && !pub.used);
+    s.chat.push({ id: '"><svg>', pid: "x", name: "<b>Evil</b>", text: "<script>alert(1)</script>", at: "x" });
+    const cleaned = cleanChatList(s.chat);
+    check("crafted chat msg cleaned",
+      cleaned.every((m) => !m.id.includes("<") && typeof m.at === "number"));
+    check("chat xss escaped in ui", app.includes("esc(msg.phrase ? L(msg.phrase) : msg.text)"));
+    check("chat panel + unread + sheet css",
+      app.includes("chat-panel") && app.includes("chat-badge") && css.includes(".chat-panel"));
+    check("no-hints reminder", app.includes("noHints") && !!STRINGS.bn.noHints);
+    check("one-phone chat reason", app.includes("chatOnePhone"));
+  }
+
+  // reactions
+  {
+    const s = makeSession("caption", "friends", 3);
+    const guest = s.players[1];
+    check("sixth reaction works", applyAction(s, { type: "react", playerId: guest.id, value: "🎉" }).ok
+      && s.reactions.length === 1);
+    check("reaction rate limited",
+      applyAction(s, { type: "react", playerId: guest.id, value: "🔥" }).error === "slow");
+    check("bad reaction rejected",
+      !!applyAction(s, { type: "react", playerId: s.hostId, value: "💩" }).error);
+    check("floating reactions ui", app.includes("floatNewReactions") && css.includes(".float-react"));
+  }
+
+  // host controls
+  {
+    const host = newPlayer("Host", "av:arif", true);
+    const s = newSession({ path: "friends", device: "separate", gameId: "faking", hostPlayer: host, code: "111222" });
+    applyAction(s, { type: "join", player: newPlayer("P1", "av:mim") });
+    applyAction(s, { type: "lockRoom", playerId: host.id, value: true });
+    check("locked room rejects join",
+      applyAction(s, { type: "join", player: newPlayer("P2", "av:cat") }).error === "locked");
+    applyAction(s, { type: "lockRoom", playerId: host.id, value: false });
+    check("unlocked room accepts join",
+      applyAction(s, { type: "join", player: newPlayer("P2", "av:cat") }).ok);
+    check("guest cannot lock",
+      !!applyAction(s, { type: "lockRoom", playerId: s.players[1].id, value: true }).error);
+    const next = s.players[1];
+    check("transfer host", applyAction(s, { type: "transferHost", playerId: host.id, value: next.id }).ok
+      && s.hostId === next.id && next.host && !host.host);
+    check("old host cannot transfer again",
+      !!applyAction(s, { type: "transferHost", playerId: host.id, value: s.players[2].id }).error);
+  }
+  {
+    const s = makeSession("forehead", "friends", 3);
+    const before = s.data.endsAt;
+    applyAction(s, { type: "pause", playerId: s.hostId, value: true });
+    check("pause blocks moves",
+      applyAction(s, { type: "correct", playerId: s.players.find((x) => x.id !== s.data.holderId).id }).error === "paused");
+    s.pausedAt = Date.now() - 5000;
+    applyAction(s, { type: "pause", playerId: s.hostId, value: false });
+    check("resume shifts clock", s.data.endsAt >= before + 4900);
+    check("guest cannot pause",
+      !!applyAction(s, { type: "pause", playerId: s.players[1].id, value: true }).error);
+    check("host skip ends round",
+      applyAction(s, { type: "skip", playerId: s.hostId }).ok && s.data.phase === "roundEnd"
+      && s.data.result.skipped === true);
+  }
+  {
+    const s = makeSession("faking", "friends", 4);
+    for (const p of s.players) applyAction(s, { type: "ready", playerId: p.id });
+    check("discuss has a clock", s.data.phase === "discuss" && s.data.endsAt > Date.now());
+    applyAction(s, { type: "skip", playerId: s.hostId });
+    check("skip discuss goes to vote", s.data.phase === "vote");
+    check("forceAdvance vote with no votes skips", forceAdvance(s) && s.data.result.skipped === true);
+  }
+
+  // timer config
+  check("timer choices clamped",
+    cleanConfig({ answerSecs: 45, discussSecs: 999, foreheadSecs: 90, bombFuse: "wild" }).answerSecs === 0
+    && cleanConfig({ discussSecs: 999 }).discussSecs === 90
+    && cleanConfig({ foreheadSecs: 90 }).foreheadSecs === 90
+    && cleanConfig({ bombFuse: "wild" }).bombFuse === "normal");
+  {
+    const host = newPlayer("Host", "av:arif", true);
+    const s = newSession({ path: "friends", device: "separate", gameId: "forehead", hostPlayer: host, code: "111222" });
+    applyAction(s, { type: "join", player: newPlayer("P1", "av:mim") });
+    applyAction(s, { type: "join", player: newPlayer("P2", "av:cat") });
+    applyAction(s, { type: "toConfig", playerId: host.id });
+    const preview = applyAction(s, { type: "configPreview", playerId: host.id, value: { foreheadSecs: 30, customWords: "secret" } });
+    check("config preview for guests", preview.ok && s.configPreview.foreheadSecs === 30
+      && !("customWords" in s.configPreview));
+    applyAction(s, { type: "config", playerId: host.id, value: { rounds: 1, foreheadSecs: 30 } });
+    const left = s.data.endsAt - Date.now();
+    check("forehead timer applied", left > 25000 && left <= 30000);
+  }
+  {
+    const s = makeSession("caption", "friends", 3);
+    check("answer timer off by default", !s.data.endsAt);
+    const host = newPlayer("Host", "av:arif", true);
+    const t = newSession({ path: "friends", device: "separate", gameId: "caption", hostPlayer: host, code: "111222" });
+    applyAction(t, { type: "join", player: newPlayer("P1", "av:mim") });
+    applyAction(t, { type: "join", player: newPlayer("P2", "av:cat") });
+    applyAction(t, { type: "toConfig", playerId: host.id });
+    applyAction(t, { type: "config", playerId: host.id, value: { rounds: 1, answerSecs: 30 } });
+    check("answer timer armed", t.data.endsAt > Date.now() + 25000);
+    check("answer timeup early rejected",
+      applyAction(t, { type: "answerTimeUp", playerId: host.id }).error === "early");
+    applyAction(t, { type: "submit", playerId: t.players[0].id, value: "one" });
+    applyAction(t, { type: "submit", playerId: t.players[1].id, value: "two" });
+    t.data.endsAt = Date.now() - 1;
+    applyAction(t, { type: "answerTimeUp", playerId: host.id });
+    check("answer timeup moves to vote with locked answers", t.data.phase === "vote");
+  }
+
+  // mode separation
+  {
+    const friendsTd = { gameId: "truthdare", path: "friends" };
+    const partnerTd = { gameId: "truthdare", path: "partner" };
+    check("friends decks exclude partner decks",
+      allowedDecks(friendsTd).join() === "friends,family,cousin");
+    check("partner decks exclude family decks",
+      allowedDecks(partnerTd).join() === "sweet,flirty,bold");
+    check("bold deck forced out of friends config",
+      cleanConfig({ deck: "bold" }, friendsTd).deck === "friends");
+    check("family deck forced out of partner config",
+      cleanConfig({ deck: "family" }, partnerTd).deck === "sweet");
+    const s = makeSession("truthdare", "friends", 3);
+    check("friends truthdare never deals bold", s.data.deck !== "bold" && s.data.deck !== "flirty");
+    const truthOf = (deck) => new Set(CONTENT.truthDare[deck].truth.map((x) => x.en));
+    const family = truthOf("family");
+    check("family and bold decks disjoint",
+      [...truthOf("bold")].every((x) => !family.has(x)));
+    const missionFriends = new Set(CONTENT.secretMissions.friends.map((x) => x.en));
+    check("secret missions paths disjoint",
+      CONTENT.secretMissions.couple.every((x) => !missionFriends.has(x.en)));
+    check("spice labels upfront", app.includes("spiceSafe") && app.includes("deckFamily"));
+  }
+
+  // no-repeat across rematch
+  {
+    const s = makeSession("caption", "friends", 3);
+    const first = s.data.prompt.en;
+    s.phase = "results";
+    applyAction(s, { type: "rematch", playerId: s.hostId });
+    applyAction(s, { type: "config", playerId: s.hostId, value: { rounds: 5 } });
+    const seen = new Set([first, s.data.prompt.en]);
+    for (let i = 0; i < 4; i++) {
+      s.data.phase = "roundEnd"; s.data.result = {};
+      applyAction(s, { type: "next", playerId: s.hostId });
+      seen.add(s.data.prompt.en);
+    }
+    check("no repeats across rematch", seen.size === 6);
+    check("chat survives rematch", Array.isArray(s.chat));
+  }
+
+  // recap awards + share text
+  {
+    const s = makeSession("mostlikely", "friends", 4);
+    for (const p of s.players) {
+      const target = p.id === s.players[1].id ? s.players[2].id : s.players[1].id;
+      applyAction(s, { type: "vote", playerId: p.id, value: target });
+    }
+    const rows = computeAwards(s);
+    check("awards title for everyone", rows.every((r) => r.titleKey && STRINGS.en[r.titleKey] && STRINGS.bn[r.titleKey]));
+    check("most crowned awarded", rows.some((r) => r.awardKey === "awardMostCrowned" && r.pid === s.players[1].id));
+    const text = buildShareText("en", {
+      game: "Most Likely To",
+      rows: rows.map((r) => ({ name: r.name, score: r.score, title: STRINGS.en[r.titleKey] })),
+      url: "https://example.test/",
+    });
+    check("share text has winner title and url",
+      text.includes(rows[0].name) && text.includes(STRINGS.en[rows[0].titleKey])
+      && text.includes("https://example.test/"));
+    const bnText = buildShareText("bn", { game: "X", rows: [{ name: "আরিফ", score: 10, title: "চ্যাম্পিয়ন" }], compat: 90 });
+    check("share text bangla compat", bnText.includes("মিল কতটা: 90%") && bnText.includes("আরিফ"));
+    check("share uses navigator.share with clipboard fallback",
+      app.includes("navigator.share") && app.includes("navigator.clipboard.writeText(text)"));
+  }
+
+  // again vote + change game
+  {
+    const s = makeSession("caption", "friends", 3);
+    s.phase = "results";
+    check("again vote stored",
+      applyAction(s, { type: "againVote", playerId: s.players[1].id, value: "change" }).ok
+      && s.againVotes[s.players[1].id] === "change");
+    check("bad again vote rejected",
+      !!applyAction(s, { type: "againVote", playerId: s.players[1].id, value: "maybe" }).error);
+    check("guest cannot change game",
+      !!applyAction(s, { type: "changeGame", playerId: s.players[1].id, value: "lie" }).error);
+    check("partner game rejected on friends path",
+      applyAction(s, { type: "changeGame", playerId: s.hostId, value: "knowme" }).error === "path");
+    const changed = applyAction(s, { type: "changeGame", playerId: s.hostId, value: "lie" });
+    check("change game back to lobby", changed.ok && s.gameId === "lie" && s.phase === "lobby" && !s.locked);
+  }
+}
+
+// v12: timer guard, help, customize, bottle, seen pools
+{
+  const app = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  check("clock guard monotonic", app.includes("clockGuard") && app.includes("left > clockGuard.shown"));
+  check("clock resync after render", app.includes("function syncClocks()") && app.includes("syncClocks();\n  if (ui.screen"));
+  check("help button shelf+config+game", (app.match(/helpBtn\(/g) || []).length >= 3);
+  check("help pauses host clock", app.includes("helpPaused") && app.includes('myAction("pause", true)'));
+  const ids = [...GAMES.map((g) => g.id),
+    "daily-groups", "daily-riddle", "daily-quiz", "wyr", "higher-lower", "block-yard", "snake", "merge", "memory"];
+  check("help covers 16 party + 9 solo", ids.every((id) => helpFor(id)));
+  check("help bn+en complete", ids.every((id) => {
+    const h = HELP[id];
+    return h.goal.en && h.goal.bn && h.steps.en.length >= 3 && h.steps.bn.length === h.steps.en.length
+      && h.controls.en && h.scoring.bn && h.example.en && h.hint.bn;
+  }));
+  // customize config cleaning
+  const cfg = cleanConfig({ preset: "chaos", difficulty: "chaos", scoring: "off", passLimit: 3,
+    maxPlayers: 99, customPrompts: "one\ntwo\none", useCustom: "yes" });
+  check("customize cleaned", cfg.preset === "chaos" && cfg.scoring === "off" && cfg.passLimit === 3
+    && cfg.maxPlayers === 12 && cfg.customPrompts === "one\ntwo" && cfg.useCustom === "yes");
+  check("bad customize falls back", cleanConfig({ preset: "x", passLimit: 7 }).preset === "classic"
+    && cleanConfig({ passLimit: 7 }).passLimit === -1);
+  // forehead timer never resets on pass/correct, pass limit works
+  const s = makeSession("forehead", "friends", 3);
+  const endsAt = s.data.endsAt;
+  const judge = s.players.find((p) => p.id !== s.data.holderId);
+  applyAction(s, { type: "passWord", playerId: judge.id });
+  check("forehead pass keeps endsAt", s.data.endsAt === endsAt);
+  applyAction(s, { type: "correct", playerId: judge.id });
+  check("forehead correct keeps endsAt", s.data.endsAt === endsAt);
+  // scoring off + chaos double
+  const off = makeSession("truthdare", "friends", 3);
+  off.data.config = { ...off.data.config, scoring: "off" };
+  applyAction(off, { type: "spin", playerId: off.hostId });
+  applyAction(off, { type: "bottleDone", playerId: off.hostId });
+  applyAction(off, { type: "choose", playerId: off.data.currentId, value: "truth" });
+  const cur = off.players.find((p) => p.id === off.data.currentId);
+  applyAction(off, { type: "tdDone", playerId: cur.id, value: true });
+  check("scoring off pays nothing", cur.score === 0);
+  check("skip always free", off.data.phase === "roundEnd");
+  // bottle guest cannot spin or advance
+  const td2 = makeSession("truthdare", "friends", 3);
+  check("guest cannot spin bottle",
+    !!applyAction(td2, { type: "spin", playerId: td2.players[1].id }).error);
+  applyAction(td2, { type: "spin", playerId: td2.hostId });
+  check("guest cannot bottleDone",
+    !!applyAction(td2, { type: "bottleDone", playerId: td2.players[1].id }).error);
+  check("choose blocked while bottle spins",
+    !!applyAction(td2, { type: "choose", playerId: td2.data.currentId, value: "truth" }).error);
 }
 
 console.log("\n" + pass + " passed, " + fail + " failed");

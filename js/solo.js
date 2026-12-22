@@ -1,0 +1,1849 @@
+// solo mode: daily 3 plus anytime boredom games.
+// parent routes data-act="solo:..." to handle() and calls
+// mount(id) after each render, unmount() on the way out.
+import {
+  GROUP_CATEGORIES, RIDDLES, QUIZ, WYR,
+  HIGHER_LOWER_ITEMS, HIGHER_LOWER_PAIRS, MEMORY_SYMBOLS,
+} from "./solo-content.js?v=12";
+import { helpFor } from "./help.js?v=12";
+
+export const SOLO_GAMES = [
+  { id: "daily-groups", kind: "daily", mins: 4, tone: "marigold", mark: "16",
+    name: { en: "Daily Groups", bn: "আজকের গ্রুপ" },
+    sub: { en: "16 words, 4 hidden groups", bn: "১৬ শব্দ, ৪টা লুকানো গ্রুপ" } },
+  { id: "daily-riddle", kind: "daily", mins: 2, tone: "coral", mark: "?",
+    name: { en: "Daily Riddle", bn: "একটা ধাঁধা" },
+    sub: { en: "Clues open one by one", bn: "একটা একটা করে ক্লু খুলবে" } },
+  { id: "daily-quiz", kind: "daily", mins: 3, tone: "paper", mark: "10",
+    name: { en: "Daily Quiz 10", bn: "আজকের কুইজ ১০" },
+    sub: { en: "Same 10 questions for everyone", bn: "সবার জন্য একই ১০ প্রশ্ন" } },
+  { id: "wyr", kind: "anytime", mins: 2, tone: "coral", mark: "A/B",
+    name: { en: "Would You Rather", bn: "কোনটা বেছে নেবে" },
+    sub: { en: "Pick a side, see the split", bn: "একটা পক্ষ নাও, ভাগটা দেখো" } },
+  { id: "higher-lower", kind: "anytime", mins: 2, tone: "marigold", mark: "↑↓",
+    name: { en: "Higher or Lower", bn: "কোনটা বেশি" },
+    sub: { en: "Guess the bigger number, keep the run", bn: "বড় সংখ্যাটা আন্দাজ করো, ধারা ধরে রাখো" } },
+  { id: "block-yard", kind: "anytime", mins: 5, tone: "paper", mark: "▦",
+    name: { en: "Block Yard", bn: "ব্লক বসাও" },
+    sub: { en: "Fit blocks, clear lines", bn: "ব্লক বসাও, লাইন মেলাও" } },
+  { id: "snake", kind: "anytime", mins: 3, tone: "marigold", mark: "∿",
+    name: { en: "Snake Run", bn: "সাপের দৌড়" },
+    sub: { en: "Eat, grow, do not bite yourself", bn: "খাও, বড় হও, নিজেকে কামড়িও না" } },
+  { id: "merge", kind: "anytime", mins: 4, tone: "coral", mark: "2048",
+    name: { en: "Merge", bn: "মিলাও" },
+    sub: { en: "Slide tiles, merge to 2048", bn: "টাইল সরাও, মিলিয়ে ২০৪৮" } },
+  { id: "memory", kind: "anytime", mins: 2, tone: "paper", mark: "★",
+    name: { en: "Memory Match", bn: "জোড়া মেলাও" },
+    sub: { en: "Find all 8 pairs", bn: "৮ জোড়াই খুঁজে বের করো" } },
+];
+
+export const DAILY_IDS = ["daily-groups", "daily-riddle", "daily-quiz"];
+
+// seeded rng, same seed same stream everywhere
+export function hashSeed(text) {
+  let h = 2166136261;
+  for (const ch of String(text)) {
+    h ^= ch.codePointAt(0);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+export function rngFromSeed(seed) {
+  let a = typeof seed === "number" ? seed >>> 0 : hashSeed(seed);
+  return function rand() {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+export function seededShuffle(list, seed) {
+  const rand = typeof seed === "function" ? seed : rngFromSeed(seed);
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+// one shared day for everyone: the dhaka date
+export function dateKeyDhaka(now = new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Dhaka", year: "numeric", month: "2-digit", day: "2-digit",
+    }).formatToParts(now);
+    const get = (type) => parts.find((p) => p.type === type).value;
+    return `${get("year")}-${get("month")}-${get("day")}`;
+  } catch {
+    return now.toISOString().slice(0, 10);
+  }
+}
+export function dayNumber(dateKey) {
+  const [y, m, d] = String(dateKey).split("-").map(Number);
+  return Math.floor(Date.UTC(y, m - 1, d) / 86400000);
+}
+export function addDays(dateKey, days) {
+  const ms = dayNumber(dateKey) * 86400000 + days * 86400000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+// monday of that week, used for the weekly freeze
+export function weekKey(dateKey) {
+  const n = dayNumber(dateKey);
+  const dow = new Date(n * 86400000).getUTCDay();
+  return addDays(dateKey, -((dow + 6) % 7));
+}
+
+// same digit style as the rest of the app
+export function formatSoloCount(value, lang) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
+  return Math.max(0, Math.round(Number(value))).toLocaleString(lang === "bn" ? "bn-BD" : "en-US");
+}
+export function formatSoloValue(value, lang) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
+  return n.toLocaleString(lang === "bn" ? "bn-BD" : "en-US", { maximumFractionDigits: 2 });
+}
+
+const BN_DIGITS = "০১২৩৪৫৬৭৮৯";
+export function normalizeGuess(text) {
+  return String(text || "")
+    .replace(/[০-৯]/g, (d) => String(BN_DIGITS.indexOf(d)))
+    .toLowerCase()
+    .replace(/[.,!?;:'"()\-_/।॥]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+function editDistance(a, b) {
+  const rows = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) rows[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      rows[i][j] = Math.min(
+        rows[i - 1][j] + 1,
+        rows[i][j - 1] + 1,
+        rows[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    }
+  }
+  return rows[a.length][b.length];
+}
+// forgiving riddle match: exact, alias, or a small typo
+export function riddleGuessMatches(guess, riddle) {
+  const g = normalizeGuess(guess);
+  if (!g || !riddle) return false;
+  const answers = [
+    riddle.answer.en, riddle.answer.bn,
+    ...(riddle.aliases?.en || []), ...(riddle.aliases?.bn || []),
+  ].map(normalizeGuess).filter(Boolean);
+  return answers.some((a) => {
+    if (g === a) return true;
+    if ((" " + g + " ").includes(" " + a + " ")) return true;
+    const limit = a.length >= 8 ? 2 : a.length >= 4 ? 1 : 0;
+    return limit > 0 && Math.abs(g.length - a.length) <= limit && editDistance(g, a) <= limit;
+  });
+}
+
+// daily picks walk one fixed seeded permutation, so
+// nothing repeats inside any full cycle window. the
+// trade-off is the same order comes back next cycle.
+function cyclePick(poolLength, dateKey, salt) {
+  const n = dayNumber(dateKey);
+  const offset = ((n % poolLength) + poolLength) % poolLength;
+  const perm = seededShuffle([...Array(poolLength).keys()], salt);
+  return perm[offset];
+}
+export function riddleForDate(dateKey) {
+  return RIDDLES[cyclePick(RIDDLES.length, dateKey, "riddle")];
+}
+export function riddleChoicesForDate(dateKey) {
+  const riddle = riddleForDate(dateKey);
+  const start = RIDDLES.indexOf(riddle);
+  const picks = [riddle];
+  for (const step of [17, 41, 73, 29, 53]) {
+    const next = RIDDLES[(start + step) % RIDDLES.length];
+    if (!picks.some((p) => p.id === next.id)) picks.push(next);
+    if (picks.length === 4) break;
+  }
+  return seededShuffle(picks, "riddle-choices:" + dateKey);
+}
+export const QUIZ_PER_DAY = 10;
+export const QUIZ_BD_PER_DAY = 3;
+// every day is 3 bangladesh + 7 global questions, each
+// side walking its own fixed permutation
+export function quizCycleDays() {
+  const bd = QUIZ.filter((q) => q.scope === "bd").length;
+  const global = QUIZ.length - bd;
+  return Math.min(
+    Math.floor(bd / QUIZ_BD_PER_DAY),
+    Math.floor(global / (QUIZ_PER_DAY - QUIZ_BD_PER_DAY)),
+  );
+}
+export function quizForDate(dateKey) {
+  const days = quizCycleDays();
+  const n = dayNumber(dateKey);
+  const offset = ((n % days) + days) % days;
+  const take = (scope, perDay, salt) => {
+    const pool = QUIZ.filter((q) => q.scope === scope);
+    const perm = seededShuffle(pool, salt);
+    return perm.slice(offset * perDay, offset * perDay + perDay);
+  };
+  const block = [
+    ...take("bd", QUIZ_BD_PER_DAY, "quiz-bd"),
+    ...take("global", QUIZ_PER_DAY - QUIZ_BD_PER_DAY, "quiz-global"),
+  ];
+  // same set next cycle, different order on the day
+  return seededShuffle(block, "quiz-order:" + dateKey);
+}
+
+export const GROUP_COLORS = ["yellow", "green", "blue", "purple"];
+export const GROUP_SQUARES = { yellow: "🟨", green: "🟩", blue: "🟦", purple: "🟪" };
+
+// 4 categories, 4 words each, no word twice on the board.
+// categories are bilingual, so en and bn get the same board.
+export function groupsBoardForDate(dateKey) {
+  const rand = rngFromSeed("groups:" + dateKey);
+  // 2 global + 2 bangladesh groups every day
+  const order = [
+    ...seededShuffle(GROUP_CATEGORIES.filter((c) => c.scope === "global"), rand).slice(0, 12),
+    ...seededShuffle(GROUP_CATEGORIES.filter((c) => c.scope === "bd"), rand).slice(0, 12),
+  ];
+  const wanted = { global: 2, bd: 2 };
+  const used = new Set();
+  const picked = [];
+  for (const cat of order) {
+    if (picked.length === 4) break;
+    if (picked.filter((p) => p.cat.scope === cat.scope).length >= wanted[cat.scope]) continue;
+    const wordOrder = seededShuffle(cat.words.en.map((_, i) => i), rand);
+    const chosen = [];
+    for (const wi of wordOrder) {
+      const enKey = normalizeGuess(cat.words.en[wi]);
+      const bnKey = normalizeGuess(cat.words.bn[wi]);
+      if (used.has(enKey) || used.has(bnKey)) continue;
+      chosen.push(wi);
+      if (chosen.length === 4) break;
+    }
+    if (chosen.length < 4) continue;
+    for (const wi of chosen) {
+      used.add(normalizeGuess(cat.words.en[wi]));
+      used.add(normalizeGuess(cat.words.bn[wi]));
+    }
+    picked.push({ cat, wordIndexes: chosen });
+  }
+  // easiest group gets yellow, hardest gets purple
+  picked.sort((a, b) => a.cat.tier - b.cat.tier);
+  const groups = picked.map((p, gi) => ({
+    id: p.cat.id,
+    name: p.cat.name,
+    scope: p.cat.scope,
+    tier: p.cat.tier,
+    color: GROUP_COLORS[gi],
+    words: {
+      en: p.wordIndexes.map((wi) => p.cat.words.en[wi]),
+      bn: p.wordIndexes.map((wi) => p.cat.words.bn[wi]),
+    },
+    tileIds: p.wordIndexes.map((wi) => p.cat.id + ":" + wi),
+  }));
+  const tiles = seededShuffle(
+    groups.flatMap((group, gi) => group.tileIds.map((tileId, wi) => ({
+      id: tileId,
+      group: gi,
+      word: { en: group.words.en[wi], bn: group.words.bn[wi] },
+    }))),
+    rand,
+  );
+  return { date: dateKey, groups, tiles };
+}
+export function evaluateGroupsGuess(board, tileIds) {
+  const byId = new Map(board.tiles.map((t) => [t.id, t]));
+  const counts = [0, 0, 0, 0];
+  for (const id of tileIds) {
+    const tile = byId.get(id);
+    if (tile) counts[tile.group]++;
+  }
+  const best = Math.max(...counts);
+  return {
+    correct: tileIds.length === 4 && best === 4,
+    group: best === 4 ? counts.indexOf(4) : -1,
+    oneAway: best === 3,
+    counts,
+  };
+}
+export function groupsShareGrid(board, guesses) {
+  const byId = new Map(board.tiles.map((t) => [t.id, t]));
+  return guesses.map((guess) => guess
+    .map((id) => GROUP_SQUARES[board.groups[byId.get(id)?.group]?.color] || "⬜")
+    .join("")).join("\n");
+}
+
+// streak: finish all 3 dailies to count the day.
+// one missed day per week is covered by a free freeze.
+export function applyDailyCompletion(streak, dateKey) {
+  const prev = streak && typeof streak === "object" ? streak : {};
+  const count = Number(prev.count) || 0;
+  const last = prev.lastDate || "";
+  const freezeWeek = prev.freezeWeek || "";
+  if (last === dateKey) return { count: Math.max(count, 1), lastDate: dateKey, freezeWeek };
+  if (!last) return { count: 1, lastDate: dateKey, freezeWeek };
+  const gap = dayNumber(dateKey) - dayNumber(last);
+  if (gap === 1) return { count: count + 1, lastDate: dateKey, freezeWeek };
+  if (gap === 2) {
+    const missedWeek = weekKey(addDays(dateKey, -1));
+    if (freezeWeek !== missedWeek) {
+      return { count: count + 1, lastDate: dateKey, freezeWeek: missedWeek };
+    }
+  }
+  return { count: 1, lastDate: dateKey, freezeWeek };
+}
+export function effectiveStreak(streak, dateKey) {
+  const prev = streak && typeof streak === "object" ? streak : {};
+  const count = Number(prev.count) || 0;
+  const last = prev.lastDate || "";
+  const freezeWeek = prev.freezeWeek || "";
+  const freezeAvailable = freezeWeek !== weekKey(dateKey);
+  if (!last || !count) return { count: 0, frozen: false, freezeAvailable };
+  const gap = dayNumber(dateKey) - dayNumber(last);
+  if (gap <= 1) return { count, frozen: false, freezeAvailable };
+  if (gap === 2 && freezeWeek !== weekKey(addDays(dateKey, -1))) {
+    return { count, frozen: true, freezeAvailable: true };
+  }
+  return { count: 0, frozen: false, freezeAvailable };
+}
+
+export function wyrPercent(a, b) {
+  const total = (Number(a) || 0) + (Number(b) || 0);
+  if (!total) return { aPct: 0, bPct: 0, total: 0 };
+  const aPct = Math.round(((Number(a) || 0) / total) * 100);
+  return { aPct, bPct: 100 - aPct, total };
+}
+export function checkHigherLower(current, challenger, choice) {
+  if (!current || !challenger || current.value === challenger.value) return false;
+  return choice === "higher"
+    ? challenger.value > current.value
+    : challenger.value < current.value;
+}
+export function pickChallenger(current, rand = Math.random, avoidIds = [], scope = "all") {
+  const options = HIGHER_LOWER_ITEMS.filter((item) => {
+    if (scope !== "all" && item.scope !== scope) return false;
+    if (item.metric !== current.metric || item.id === current.id) return false;
+    if (avoidIds.includes(item.id)) return false;
+    const ratio = Math.max(item.value, current.value) / Math.min(item.value, current.value);
+    return ratio >= 1.08;
+  });
+  if (!options.length) return null;
+  return options[Math.floor(rand() * options.length)];
+}
+
+// block yard pieces, cells are [row, col] from top-left
+export const BLOCK_PIECES = [
+  [[0, 0]],
+  [[0, 0], [0, 1]],
+  [[0, 0], [1, 0]],
+  [[0, 0], [0, 1], [0, 2]],
+  [[0, 0], [1, 0], [2, 0]],
+  [[0, 0], [0, 1], [1, 0], [1, 1]],
+  [[0, 0], [0, 1], [0, 2], [0, 3]],
+  [[0, 0], [1, 0], [2, 0], [3, 0]],
+  [[0, 0], [0, 1], [0, 2], [1, 1]],
+  [[0, 1], [1, 0], [1, 1], [1, 2]],
+  [[0, 0], [1, 0], [2, 0], [2, 1]],
+  [[0, 1], [1, 1], [2, 0], [2, 1]],
+  [[0, 0], [0, 1], [1, 1], [1, 2]],
+  [[0, 1], [0, 2], [1, 0], [1, 1]],
+  [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2]],
+  [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [2, 1]],
+  [[0, 0], [0, 1], [0, 2], [0, 3], [0, 4]],
+  [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0]],
+  [[0, 0], [0, 1], [0, 2], [1, 0], [2, 0]],
+  [[0, 0], [0, 1], [0, 2], [1, 2], [2, 2]],
+];
+export function emptyBlockGrid(size = 8) {
+  return Array.from({ length: size }, () => Array(size).fill(0));
+}
+export function canPlaceBlock(grid, cells, row, col) {
+  return cells.every(([dr, dc]) => {
+    const r = row + dr;
+    const c = col + dc;
+    return r >= 0 && c >= 0 && r < grid.length && c < grid[0].length && !grid[r][c];
+  });
+}
+export function placeBlock(grid, cells, row, col, color = 1) {
+  if (!canPlaceBlock(grid, cells, row, col)) return null;
+  const next = grid.map((r) => [...r]);
+  for (const [dr, dc] of cells) next[row + dr][col + dc] = color;
+  const fullRows = [];
+  const fullCols = [];
+  for (let r = 0; r < next.length; r++) {
+    if (next[r].every((v) => v)) fullRows.push(r);
+  }
+  for (let c = 0; c < next[0].length; c++) {
+    if (next.every((r) => r[c])) fullCols.push(c);
+  }
+  for (const r of fullRows) next[r].fill(0);
+  for (const c of fullCols) for (const rowArr of next) rowArr[c] = 0;
+  const lines = fullRows.length + fullCols.length;
+  return {
+    grid: next,
+    lines,
+    points: cells.length + lines * 10 + (lines > 1 ? (lines - 1) * 10 : 0),
+  };
+}
+export function blockGameOver(grid, piecesCells) {
+  return !piecesCells.some((cells) => {
+    for (let r = 0; r < grid.length; r++) {
+      for (let c = 0; c < grid[0].length; c++) {
+        if (canPlaceBlock(grid, cells, r, c)) return true;
+      }
+    }
+    return false;
+  });
+}
+export function randomBlockPiece(rand = Math.random) {
+  // smaller pieces a bit more often, keeps runs going
+  const pool = [...BLOCK_PIECES, ...BLOCK_PIECES.slice(0, 10)];
+  const cells = pool[Math.floor(rand() * pool.length)];
+  return { cells, color: 1 + Math.floor(rand() * 4), used: false };
+}
+
+// merge, 2048 style
+export function emptyMergeGrid() {
+  return Array.from({ length: 4 }, () => Array(4).fill(0));
+}
+function slideLine(line) {
+  const tiles = line.filter((v) => v);
+  const out = [];
+  let gained = 0;
+  for (let i = 0; i < tiles.length; i++) {
+    if (tiles[i] === tiles[i + 1]) {
+      out.push(tiles[i] * 2);
+      gained += tiles[i] * 2;
+      i++;
+    } else {
+      out.push(tiles[i]);
+    }
+  }
+  while (out.length < 4) out.push(0);
+  return { line: out, gained };
+}
+export function moveMerge(grid, dir) {
+  const next = emptyMergeGrid();
+  let gained = 0;
+  for (let i = 0; i < 4; i++) {
+    let line;
+    if (dir === "left") line = [...grid[i]];
+    else if (dir === "right") line = [...grid[i]].reverse();
+    else if (dir === "up") line = grid.map((r) => r[i]);
+    else line = grid.map((r) => r[i]).reverse();
+    const slid = slideLine(line);
+    gained += slid.gained;
+    const placed = (dir === "right" || dir === "down") ? [...slid.line].reverse() : slid.line;
+    for (let j = 0; j < 4; j++) {
+      if (dir === "left" || dir === "right") next[i][j] = placed[j];
+      else next[j][i] = placed[j];
+    }
+  }
+  const moved = JSON.stringify(next) !== JSON.stringify(grid);
+  return { grid: next, gained, moved, won: next.flat().some((v) => v >= 2048) };
+}
+export function spawnMergeTile(grid, rand = Math.random) {
+  const empty = [];
+  grid.forEach((row, r) => row.forEach((v, c) => { if (!v) empty.push([r, c]); }));
+  if (!empty.length) return grid;
+  const next = grid.map((r) => [...r]);
+  const [r, c] = empty[Math.floor(rand() * empty.length)];
+  next[r][c] = rand() < 0.9 ? 2 : 4;
+  return next;
+}
+export function mergeGameOver(grid) {
+  if (grid.flat().some((v) => !v)) return false;
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 4; c++) {
+      if (c < 3 && grid[r][c] === grid[r][c + 1]) return false;
+      if (r < 3 && grid[r][c] === grid[r + 1][c]) return false;
+    }
+  }
+  return true;
+}
+
+// snake
+export const SNAKE_SIZE = 18;
+export function createSnakeState(rand = Math.random) {
+  const mid = Math.floor(SNAKE_SIZE / 2);
+  const state = {
+    size: SNAKE_SIZE,
+    snake: [{ x: mid, y: mid }, { x: mid - 1, y: mid }, { x: mid - 2, y: mid }],
+    dir: { x: 1, y: 0 },
+    nextDir: { x: 1, y: 0 },
+    food: { x: mid + 4, y: mid },
+    score: 0,
+    eaten: 0,
+    over: false,
+  };
+  state.food = spawnSnakeFood(state, rand);
+  return state;
+}
+export function spawnSnakeFood(state, rand = Math.random) {
+  const taken = new Set(state.snake.map((s) => s.x + "," + s.y));
+  const empty = [];
+  for (let y = 0; y < state.size; y++) {
+    for (let x = 0; x < state.size; x++) {
+      if (!taken.has(x + "," + y)) empty.push({ x, y });
+    }
+  }
+  return empty.length ? empty[Math.floor(rand() * empty.length)] : { x: -1, y: -1 };
+}
+export function setSnakeDirection(state, dir) {
+  // no instant reverse into your own neck
+  if (state.snake.length > 1 && dir.x === -state.dir.x && dir.y === -state.dir.y) return state;
+  return { ...state, nextDir: dir };
+}
+export function stepSnake(state, rand = Math.random) {
+  if (state.over) return state;
+  const dir = state.nextDir;
+  const head = { x: state.snake[0].x + dir.x, y: state.snake[0].y + dir.y };
+  const eating = head.x === state.food.x && head.y === state.food.y;
+  const body = eating ? state.snake : state.snake.slice(0, -1);
+  const hitWall = head.x < 0 || head.y < 0 || head.x >= state.size || head.y >= state.size;
+  const hitSelf = body.some((s) => s.x === head.x && s.y === head.y);
+  if (hitWall || hitSelf) return { ...state, dir, over: true };
+  const snake = [head, ...body];
+  const next = {
+    ...state,
+    dir,
+    snake,
+    score: state.score + (eating ? 10 : 0),
+    eaten: state.eaten + (eating ? 1 : 0),
+  };
+  if (eating) next.food = spawnSnakeFood(next, rand);
+  return next;
+}
+export function snakeSpeedMs(state) {
+  return Math.max(80, 170 - Math.floor((state.eaten || 0) / 4) * 12);
+}
+
+// memory match
+export function createMemoryDeck(rand = Math.random, pairs = 8) {
+  const symbols = seededShuffle(MEMORY_SYMBOLS, rand).slice(0, Math.max(2, Math.min(MEMORY_SYMBOLS.length, pairs)));
+  const cards = symbols.flatMap((symbol, pairId) => [
+    { symbol, pairId, faceUp: false, matched: false },
+    { symbol, pairId, faceUp: false, matched: false },
+  ]);
+  return seededShuffle(cards, rand);
+}
+export function flipMemory(cards, index) {
+  const next = cards.map((c) => ({ ...c }));
+  const card = next[index];
+  if (!card || card.faceUp || card.matched) return { cards: next, result: "ignored" };
+  const open = next.filter((c) => c.faceUp && !c.matched);
+  if (open.length >= 2) return { cards: next, result: "ignored" };
+  card.faceUp = true;
+  if (!open.length) return { cards: next, result: "first" };
+  if (open[0].pairId === card.pairId) {
+    open[0].matched = true;
+    card.matched = true;
+    const done = next.every((c) => c.matched);
+    return { cards: next, result: done ? "done" : "match" };
+  }
+  return { cards: next, result: "miss" };
+}
+export function closeMemoryMisses(cards) {
+  return cards.map((c) => (c.matched ? c : { ...c, faceUp: false }));
+}
+
+// storage with a memory fallback, so node and private
+// mode never crash the games
+const memoryStore = new Map();
+function storeGet(key, fallback) {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(key) : memoryStore.get(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function storeSet(key, value) {
+  try {
+    const raw = JSON.stringify(value);
+    if (typeof localStorage !== "undefined") localStorage.setItem(key, raw);
+    else memoryStore.set(key, raw);
+  } catch { /* full or blocked, game still plays */ }
+}
+
+export function createSolo(ctx = {}) {
+  const lang = () => (typeof ctx.lang === "function" ? ctx.lang() : ctx.lang) === "en" ? "en" : "bn";
+  const esc = typeof ctx.esc === "function"
+    ? ctx.esc
+    : (s) => String(s ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+  const cue = (name) => { try { ctx.cue && ctx.cue(name); } catch { /* no sound */ } };
+  const toast = (msg) => { try { ctx.toast && ctx.toast(msg); } catch { /* ignore */ } };
+  const L = (en, bn) => (lang() === "bn" ? bn : en);
+  const fmt = (n) => formatSoloCount(n, lang());
+  const fmtVal = (n) => formatSoloValue(n, lang());
+  const text = (item) => esc(item ? (item[lang()] || item.en || item.bn || "") : "");
+  const scopeLabel = (scope) => scope === "bd" ? L("Bangladesh", "বাংলাদেশ") : L("Global", "সারা বিশ্ব");
+
+  let currentId = null;
+  const externalNav = typeof ctx.openSolo === "function";
+  let timers = [];
+  let keyHandler = null;
+  let quizDeadline = 0;
+  let memoryStartedAt = 0;
+
+  // daily record, one per dhaka date
+  function freshDaily(date) {
+    return {
+      date,
+      groups: { selected: [], solved: [], mistakes: 0, guesses: [], status: "playing", msg: "" },
+      riddle: { clues: 1, status: "playing", points: 0, wrong: 0, showChoices: false, deadChoices: [], msg: "" },
+      quiz: { idx: 0, answers: [], status: "playing", timerOn: false },
+    };
+  }
+  let daily = storeGet("pd_solo_daily", null);
+  function ensureDaily() {
+    const today = dateKeyDhaka();
+    if (!daily || daily.date !== today) {
+      daily = freshDaily(today);
+      storeSet("pd_solo_daily", daily);
+    }
+    return daily;
+  }
+  ensureDaily();
+  let streak = storeGet("pd_solo_streak", { count: 0, lastDate: "", freezeWeek: "" });
+  let best = storeGet("pd_solo_best", {});
+  let wyrLocal = storeGet("pd_solo_wyr", {});
+  // make it yours, per solo game, saved on this phone
+  const TWEAKS = {
+    "daily-groups": { key: "mistakes", label: ["Mistakes allowed", "কয়টা ভুল চলবে"], def: 4,
+      options: [[3, "3 · hard", "৩ · কঠিন"], [4, "4", "৪"], [6, "6 · chill", "৬ · আরাম"]] },
+    "daily-riddle": { key: "startClues", label: ["Clues at start", "শুরুতে ক্লু"], def: 1,
+      options: [[1, "1", "১"], [2, "2", "২"]] },
+    "daily-quiz": { key: "timerSecs", label: ["Timer per question", "প্রতি প্রশ্নে সময়"], def: 0,
+      options: [[0, "Off", "বন্ধ"], [10, "10s", "১০ সে"], [15, "15s", "১৫ সে"], [30, "30s", "৩০ সে"]] },
+    "wyr": { key: "roundLen", label: ["Round length", "রাউন্ড কত লম্বা"], def: 10,
+      options: [[5, "5 picks", "৫টা"], [10, "10 picks", "১০টা"], [0, "Endless", "শেষ নাই"]] },
+    "higher-lower": { key: "scope", label: ["Numbers from", "সংখ্যা কোথাকার"], def: "all",
+      options: [["all", "All", "সব"], ["bd", "Bangladesh", "বাংলাদেশ"], ["global", "Global", "সারা বিশ্ব"]] },
+    "block-yard": { key: "tray", label: ["Pieces in tray", "ট্রেতে পিস"], def: 3,
+      options: [[3, "3", "৩"], [2, "2 · hard", "২ · কঠিন"]] },
+    "snake": { key: "speed", label: ["Speed", "গতি"], def: "normal",
+      options: [["calm", "Calm", "ধীরে"], ["normal", "Normal", "সাধারণ"], ["fast", "Fast", "ঝটপট"]] },
+    "merge": { key: "target", label: ["Target tile", "লক্ষ্য টাইল"], def: 2048,
+      options: [[1024, "1024", "১০২৪"], [2048, "2048", "২০৪৮"], [4096, "4096", "৪০৯৬"]] },
+    "memory": { key: "pairs", label: ["Pairs", "জোড়া"], def: 8,
+      options: [[6, "6 · easy", "৬ · সহজ"], [8, "8", "৮"], [12, "12 · hard", "১২ · কঠিন"]] },
+  };
+  let soloCfg = storeGet("pd_solo_cfg", {});
+  let showTweak = "";
+  function tweakVal(id) {
+    const t = TWEAKS[id];
+    if (!t) return null;
+    const v = (soloCfg[id] || {})[t.key];
+    return t.options.some(([o]) => String(o) === String(v)) ? v : t.def;
+  }
+  function tweakPanel(game) {
+    const t = TWEAKS[game.id];
+    if (!t || showTweak !== game.id) return "";
+    const cur = tweakVal(game.id);
+    return `<div class="solo-tweak"><strong>${esc(L("Make it yours", "নিজের মতো সাজাও"))}</strong>
+      <span>${esc(L(t.label[0], t.label[1]))}</span>
+      <div class="solo-btnrow">${t.options.map(([v, en, bn]) =>
+        `<button type="button" class="solo-pill ${String(cur) === String(v) ? "solo-pill-on" : ""}"
+          data-act="solo:tweak" data-v="${esc(game.id)}:${esc(v)}">${esc(L(en, bn))}</button>`).join("")}
+      </div></div>`;
+  }
+
+  function saveDaily() {
+    storeSet("pd_solo_daily", daily);
+    const done = dailyDone();
+    if (done.count === 3) {
+      streak = applyDailyCompletion(streak, daily.date);
+      storeSet("pd_solo_streak", streak);
+    }
+  }
+  function dailyDone() {
+    ensureDaily();
+    const done = {
+      "daily-groups": daily.groups.status !== "playing",
+      "daily-riddle": daily.riddle.status !== "playing",
+      "daily-quiz": daily.quiz.status !== "playing",
+    };
+    return { done, count: Object.values(done).filter(Boolean).length };
+  }
+  function dailyStatus() {
+    const { done, count } = dailyDone();
+    const eff = effectiveStreak(streak, daily.date);
+    return {
+      date: daily.date,
+      done,
+      count,
+      total: 3,
+      allDone: count === 3,
+      streak: eff.count,
+      frozen: eff.frozen,
+      freezeAvailable: eff.freezeAvailable,
+    };
+  }
+  function saveBest() { storeSet("pd_solo_best", best); }
+  function bumpBest(key, value) {
+    if (value > (best[key] || 0)) { best[key] = value; saveBest(); }
+  }
+
+  // anytime run state, kept so a refresh does not wipe a run
+  const runs = storeGet("pd_solo_runs", {});
+  function saveRuns() {
+    storeSet("pd_solo_runs", {
+      block: blockState, merge: mergeState, memory: memoryState,
+      higher: higherState, snake: snakeState ? { ...snakeState, status: snakeState.status === "playing" ? "paused" : snakeState.status } : null,
+    });
+  }
+
+  let wyrState = { order: seededShuffle(WYR.map((_, i) => i)), pos: 0, picked: "", counts: null, source: "", pending: false };
+  let higherState = runs.higher && runs.higher.current ? runs.higher : null;
+  if (!higherState) {
+    const first = HIGHER_LOWER_ITEMS[Math.floor(Math.random() * HIGHER_LOWER_ITEMS.length)];
+    higherState = { current: first, challenger: pickChallenger(first), score: 0, status: "playing", reveal: null, recent: [first.id] };
+  }
+  let blockState = runs.block && Array.isArray(runs.block.grid) ? runs.block : null;
+  if (!blockState) {
+    blockState = {
+      grid: emptyBlockGrid(), tray: [randomBlockPiece(), randomBlockPiece(), randomBlockPiece()],
+      selected: -1, score: 0, status: "playing", cursor: { r: 0, c: 0 }, msg: "",
+    };
+  }
+  let snakeState = runs.snake && Array.isArray(runs.snake.snake)
+    ? { ...runs.snake, status: runs.snake.status === "over" ? "over" : "paused" }
+    : { ...createSnakeState(), status: "ready" };
+  let mergeState = runs.merge && Array.isArray(runs.merge.grid) ? runs.merge : null;
+  if (!mergeState) {
+    let grid = spawnMergeTile(spawnMergeTile(emptyMergeGrid()));
+    mergeState = { grid, score: 0, status: "playing", won: false, keepGoing: false };
+  }
+  let memoryState = runs.memory && Array.isArray(runs.memory.cards) ? runs.memory : null;
+  if (!memoryState) {
+    memoryState = { cards: createMemoryDeck(), moves: 0, status: "playing", elapsed: 0 };
+  }
+
+  function gameById(id) { return SOLO_GAMES.find((g) => g.id === id); }
+
+  function rerender() {
+    unmount();
+    if (typeof ctx.rerender === "function") ctx.rerender();
+  }
+  function openGame(id) {
+    cue("tap");
+    if (externalNav) ctx.openSolo(id);
+    else { currentId = id; rerender(); }
+  }
+  function backToShelf() {
+    cue("tap");
+    if (externalNav) ctx.openSolo(null);
+    else { currentId = null; rerender(); }
+  }
+
+  // share text builders, spoiler free
+  function shareTextFor(kind) {
+    ensureDaily();
+    const bn = lang() === "bn";
+    const head = bn ? `PartyDoor একা খেলো · ${daily.date}` : `PartyDoor Solo · ${daily.date}`;
+    if (kind === "groups") {
+      const board = groupsBoardForDate(daily.date);
+      const grid = groupsShareGrid(board, daily.groups.guesses);
+      const line = daily.groups.status === "won"
+        ? (bn ? `আজকের গ্রুপ মিলিয়ে ফেলেছি, ভুল ${fmt(daily.groups.mistakes)}টা` : `Solved Daily Groups, ${daily.groups.mistakes} mistakes`)
+        : (bn ? "আজকের গ্রুপে হেরে গেছি" : "Daily Groups beat me today");
+      return `${head}\n${line}\n${grid}`;
+    }
+    if (kind === "riddle") {
+      const line = daily.riddle.status === "solved"
+        ? (bn ? `একটা ধাঁধা: ${fmt(daily.riddle.clues)} ক্লুতে ধরেছি, ${fmt(daily.riddle.points)} পয়েন্ট` : `Daily Riddle: solved in ${daily.riddle.clues} clues, ${daily.riddle.points} pts`)
+        : (bn ? "একটা ধাঁধা আজ আমাকে হারিয়েছে" : "The Daily Riddle beat me today");
+      return `${head}\n${line}`;
+    }
+    if (kind === "quiz") {
+      const score = quizScore();
+      return `${head}\n${bn ? `আজকের কুইজ: ${fmt(score)}/${fmt(10)}` : `Daily Quiz: ${score}/10`}`;
+    }
+    if (kind === "higher") {
+      return bn ? `PartyDoor কোনটা বেশি: টানা ${fmt(higherState.score)}টা ঠিক!` : `PartyDoor Higher or Lower: ${higherState.score} in a row!`;
+    }
+    if (kind === "block") {
+      return bn ? `PartyDoor ব্লক বসাও: ${fmt(blockState.score)} পয়েন্ট` : `PartyDoor Block Yard: ${blockState.score} pts`;
+    }
+    if (kind === "snake") {
+      return bn ? `PartyDoor সাপের দৌড়: ${fmt(snakeState.score)} পয়েন্ট` : `PartyDoor Snake Run: ${snakeState.score} pts`;
+    }
+    if (kind === "merge") {
+      return bn ? `PartyDoor মিলাও: ${fmt(mergeState.score)} পয়েন্ট` : `PartyDoor Merge: ${mergeState.score} pts`;
+    }
+    if (kind === "memory") {
+      return bn ? `PartyDoor জোড়া মেলাও: ${fmt(memoryState.moves)} চালে শেষ` : `PartyDoor Memory Match: done in ${memoryState.moves} moves`;
+    }
+    // whole daily card
+    const status = dailyStatus();
+    const marks = DAILY_IDS.map((id) => status.done[id] ? "🟩" : "⬜").join("");
+    const quizLine = daily.quiz.status !== "playing" ? ` · ${bn ? "কুইজ" : "Quiz"} ${fmt(quizScore())}/${fmt(10)}` : "";
+    return `${head}\n${marks} ${fmt(status.count)}/${fmt(3)}${quizLine}\n${bn ? `ধারা ${fmt(status.streak)} দিন` : `Streak ${status.streak} days`}`;
+  }
+  function doShare(kind) {
+    const value = shareTextFor(kind);
+    cue("pop");
+    if (typeof ctx.shareText === "function") { ctx.shareText(value); return; }
+    if (typeof navigator !== "undefined" && navigator.share) {
+      navigator.share({ text: value }).catch(() => {});
+    } else if (typeof navigator !== "undefined" && navigator.clipboard) {
+      navigator.clipboard.writeText(value).then(() => toast(L("Copied", "কপি হয়েছে"))).catch(() => {});
+    } else {
+      toast(value);
+    }
+  }
+  function doInvite() {
+    cue("join");
+    if (typeof ctx.invite === "function") ctx.invite();
+    else toast(L("Open PartyDoor with friends", "বন্ধুদের নিয়ে PartyDoor খোলো"));
+  }
+  function resultActions(kind) {
+    return `<div class="solo-btnrow">
+      <button type="button" class="solo-btn solo-btn-coral" data-act="solo:share" data-v="${esc(kind)}">${esc(L("Share result", "রেজাল্ট শেয়ার করো"))}</button>
+      <button type="button" class="solo-btn solo-btn-paper" data-act="solo:invite">${esc(L("Invite friends", "বন্ধুদের ডাকো"))}</button>
+    </div>`;
+  }
+  function header(game) {
+    const h = helpFor(game.id);
+    let firstTime = false;
+    try { firstTime = h && !localStorage.getItem("pd_seen_" + game.id); } catch {}
+    return `<div class="solo-head">
+      <button type="button" class="solo-pill" data-act="solo:shelf">← ${esc(L("Solo games", "একা খেলো"))}</button>
+      <span class="solo-tag ${game.kind === "daily" ? "solo-tag-solid" : ""}">${esc(game.kind === "daily" ? L("Daily", "আজকের") : L("Anytime", "যেকোনো সময়"))} · ${fmt(game.mins)} ${esc(L("min", "মিনিট"))}</span>
+      <button type="button" class="help-btn" data-act="helpOpen" data-v="${esc(game.id)}" aria-label="${esc(L("How to play", "কীভাবে খেলবা"))}">?</button>
+      <button type="button" class="solo-pill" data-act="solo:tweakOpen" data-v="${esc(game.id)}">${esc(L("Make it yours", "নিজের মতো সাজাও"))}</button>
+    </div>
+    <h2 class="solo-title">${text(game.name)}</h2>
+    <p class="solo-sub">${text(game.sub)}</p>
+    ${firstTime ? `<p class="hint-line">${esc(lang() === "bn" ? h.hint.bn : h.hint.en)}</p>` : ""}
+    ${tweakPanel(game)}`;
+  }
+  function bestLine(key, labelEn, labelBn) {
+    if (!best[key]) return "";
+    return `<span class="solo-best">${esc(L(labelEn, labelBn))} ${fmt(best[key])}</span>`;
+  }
+
+  function renderShelf() {
+    ensureDaily();
+    if (!externalNav && currentId) return renderGame(currentId);
+    const status = dailyStatus();
+    const dailyRows = SOLO_GAMES.filter((g) => g.kind === "daily").map((g) => `
+      <div class="game-row-wrap"><button type="button" class="solo-row" data-act="solo:open" data-v="${esc(g.id)}">
+        <span class="solo-mark solo-mark-${esc(g.tone)}">${esc(g.mark)}</span>
+        <span class="solo-row-main">
+          <strong>${text(g.name)}</strong>
+          <small>${text(g.sub)}</small>
+        </span>
+        <span class="solo-row-side">${status.done[g.id]
+          ? `<span class="solo-done">✓ ${esc(L("Done", "শেষ"))}</span>`
+          : `${fmt(g.mins)} ${esc(L("min", "মিনিট"))}`}</span>
+      </button><button type="button" class="help-btn" data-act="helpOpen" data-v="${esc(g.id)}" aria-label="${esc(L("How to play", "কীভাবে খেলবা"))}">?</button></div>`).join("");
+    const anytimeCards = SOLO_GAMES.filter((g) => g.kind === "anytime").map((g) => `
+      <div class="solo-card-wrap"><button type="button" class="solo-card" data-act="solo:open" data-v="${esc(g.id)}">
+        <span class="solo-mark solo-mark-${esc(g.tone)}">${esc(g.mark)}</span>
+        <strong>${text(g.name)}</strong>
+        <small>${text(g.sub)}</small>
+        ${g.id === "block-yard" ? bestLine("block", "Best", "সেরা") : ""}
+        ${g.id === "snake" ? bestLine("snake", "Best", "সেরা") : ""}
+        ${g.id === "merge" ? bestLine("merge", "Best", "সেরা") : ""}
+        ${g.id === "higher-lower" ? bestLine("higher", "Best run", "সেরা ধারা") : ""}
+        ${g.id === "memory" && best.memoryMoves ? `<span class="solo-best">${esc(L("Best", "সেরা"))} ${fmt(best.memoryMoves)} ${esc(L("moves", "চাল"))}</span>` : ""}
+      </button><button type="button" class="help-btn solo-card-help" data-act="helpOpen" data-v="${esc(g.id)}" aria-label="${esc(L("How to play", "কীভাবে খেলবা"))}">?</button></div>`).join("");
+    return `<section class="solo-root">
+      <div class="solo-hero">
+        <h2 class="solo-hero-title">${esc(L("Solo", "একা খেলো"))}<span class="solo-dot">.</span></h2>
+        <p>${esc(L("Bored alone? Daily puzzles plus quick games, no room code needed.", "একা বোর লাগছে? আজকের পাজল আর ঝটপট গেম, রুম কোড লাগবে না।"))}</p>
+        <div class="solo-chips">
+          <span class="solo-chip solo-chip-solid">★ ${esc(L("Streak", "ধারা"))} ${fmt(status.streak)} ${esc(L("days", "দিন"))}</span>
+          <span class="solo-chip">${esc(L("Today", "আজ"))} ${fmt(status.count)}/${fmt(3)}</span>
+          <span class="solo-chip">${status.frozen
+            ? esc(L("Freeze is saving your streak today", "আজ ফ্রিজ তোমার ধারা বাঁচাচ্ছে"))
+            : status.freezeAvailable
+              ? esc(L("1 free freeze this week", "এই সপ্তাহে ১টা ফ্রি ফ্রিজ"))
+              : esc(L("Freeze used this week", "এই সপ্তাহের ফ্রিজ শেষ"))}</span>
+        </div>
+      </div>
+      <h3 class="solo-section">${esc(L("Daily 3", "আজকের ৩টা"))}</h3>
+      <p class="solo-note">${esc(L("Same puzzles for everyone today. Finish all 3 to keep the streak.", "আজ সবার জন্য একই পাজল। ধারা ধরে রাখতে ৩টাই শেষ করো।"))}</p>
+      <div class="solo-rows">${dailyRows}</div>
+      ${status.count ? `<div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-marigold" data-act="solo:share" data-v="daily">${esc(L("Share today's card", "আজকের কার্ড শেয়ার করো"))}</button></div>` : ""}
+      <h3 class="solo-section">${esc(L("Anytime", "যেকোনো সময়"))}</h3>
+      <div class="solo-grid">${anytimeCards}</div>
+      <div class="solo-btnrow">
+        <button type="button" class="solo-btn solo-btn-paper" data-act="solo:invite">${esc(L("Play with friends instead", "বরং বন্ধুদের সাথে খেলো"))}</button>
+        <button type="button" class="solo-btn solo-btn-ghost" data-act="solo:home">${esc(L("Home", "হোম"))}</button>
+      </div>
+    </section>`;
+  }
+
+  function renderGroups() {
+    ensureDaily();
+    const board = groupsBoardForDate(daily.date);
+    const state = daily.groups;
+    const solvedSet = new Set(state.solved);
+    const remaining = board.tiles.filter((t) => !solvedSet.has(t.group));
+    const order = state.order && state.order.length === remaining.length
+      ? state.order.map((id) => remaining.find((t) => t.id === id)).filter(Boolean)
+      : remaining;
+    const tiles = order.length === remaining.length ? order : remaining;
+    const solvedHtml = board.groups
+      .filter((g, gi) => solvedSet.has(gi) || state.status === "lost")
+      .map((g) => `<div class="solo-group solo-group-${esc(g.color)}">
+          <strong>${text(g.name)} <span class="solo-scope">${esc(scopeLabel(g.scope))}</span></strong>
+          <span>${g.words[lang()].map((w) => esc(w)).join(" · ")}</span>
+        </div>`).join("");
+    const mistakesLeft = Math.max(0, Number(tweakVal("daily-groups")) - state.mistakes);
+    let body = "";
+    if (state.status === "playing") {
+      body = `
+        <div class="solo-meta-row">
+          <span>${esc(L("Pick 4 that belong together", "একসাথে যায় এমন ৪টা বেছে নাও"))}</span>
+          <span class="solo-lives" aria-label="${esc(L("Mistakes left", "ভুল বাকি"))}">${"●".repeat(mistakesLeft)}${"○".repeat(state.mistakes)}</span>
+        </div>
+        ${state.msg ? `<p class="solo-msg" role="status">${esc(state.msg)}</p>` : ""}
+        <div class="solo-wordgrid">
+          ${tiles.map((tile) => `<button type="button" class="solo-word ${state.selected.includes(tile.id) ? "solo-word-sel" : ""}"
+            data-act="solo:groups:toggle" data-v="${esc(tile.id)}" aria-pressed="${state.selected.includes(tile.id)}">${text(tile.word)}</button>`).join("")}
+        </div>
+        <div class="solo-btnrow">
+          <button type="button" class="solo-btn solo-btn-ghost" data-act="solo:groups:shuffle">${esc(L("Shuffle", "এলোমেলো করো"))}</button>
+          <button type="button" class="solo-btn solo-btn-ghost" data-act="solo:groups:clear" ${state.selected.length ? "" : "disabled"}>${esc(L("Clear", "মুছে দাও"))}</button>
+          <button type="button" class="solo-btn solo-btn-coral" data-act="solo:groups:submit" ${state.selected.length === 4 ? "" : "disabled"}>${esc(L("Submit", "জমা দাও"))} (${fmt(state.selected.length)}/${fmt(4)})</button>
+        </div>`;
+    } else {
+      body = `<div class="solo-result solo-reveal">
+        <p class="solo-result-big">${state.status === "won"
+          ? esc(L("All 4 groups found!", "৪টা গ্রুপই পেয়ে গেছো!"))
+          : esc(L("Out of mistakes. Here are the groups.", "ভুল শেষ। গ্রুপগুলো এই যে।"))}</p>
+        <pre class="solo-sharegrid">${esc(groupsShareGrid(board, state.guesses))}</pre>
+        ${resultActions("groups")}
+      </div>`;
+    }
+    return `<section class="solo-root">${header(gameById("daily-groups"))}
+      <div class="solo-groups-solved">${solvedHtml}</div>${body}</section>`;
+  }
+
+  function riddlePoints() {
+    const base = [100, 60, 30][daily.riddle.clues - 1] || 30;
+    return Math.max(10, base - daily.riddle.wrong * 10);
+  }
+  function renderRiddle() {
+    ensureDaily();
+    const riddle = riddleForDate(daily.date);
+    const state = daily.riddle;
+    const clues = riddle.clues[lang()].slice(0, state.clues)
+      .map((clue, i) => `<li><span>${fmt(i + 1)}</span>${esc(clue)}</li>`).join("");
+    let body = "";
+    if (state.status === "playing") {
+      const choices = state.showChoices ? `
+        <div class="solo-options">
+          ${riddleChoicesForDate(daily.date).map((choice) => `
+            <button type="button" class="solo-option" data-act="solo:riddle:choice" data-v="${esc(choice.id)}"
+              ${state.deadChoices.includes(choice.id) ? "disabled" : ""}>${text(choice.answer)}</button>`).join("")}
+        </div>` : "";
+      body = `
+        <p class="solo-note"><span class="solo-scope">${esc(scopeLabel(riddle.scope))}</span> ${esc(L("Guess early for more points.", "আগে ধরতে পারলে বেশি পয়েন্ট।"))} ${esc(L("Worth", "এখন পাবে"))} ${fmt(riddlePoints())} ${esc(L("pts", "পয়েন্ট"))}</p>
+        ${state.msg ? `<p class="solo-msg" role="status">${esc(state.msg)}</p>` : ""}
+        <div class="solo-field">
+          <label for="solo-riddle-input">${esc(L("Your guess", "তোমার আন্দাজ"))}</label>
+          <input id="solo-riddle-input" class="solo-input" type="text" autocomplete="off"
+            placeholder="${esc(L("Type here…", "এখানে লেখো…"))}">
+        </div>
+        <div class="solo-btnrow">
+          <button type="button" class="solo-btn solo-btn-coral" data-act="solo:riddle:guess">${esc(L("Guess", "আন্দাজ করো"))}</button>
+          ${state.clues < 3 ? `<button type="button" class="solo-btn solo-btn-marigold" data-act="solo:riddle:clue">${esc(L("Next clue", "পরের ক্লু"))}</button>` : ""}
+          ${!state.showChoices ? `<button type="button" class="solo-btn solo-btn-ghost" data-act="solo:riddle:choices">${esc(L("Show choices", "অপশন দেখাও"))}</button>` : ""}
+          <button type="button" class="solo-btn solo-btn-ghost" data-act="solo:riddle:giveup">${esc(L("Give up", "ছেড়ে দাও"))}</button>
+        </div>${choices}`;
+    } else {
+      body = `<div class="solo-result solo-reveal">
+        <p class="solo-result-big">${state.status === "solved"
+          ? `${esc(L("Got it!", "ধরে ফেলেছো!"))} +${fmt(state.points)} ${esc(L("pts", "পয়েন্ট"))}`
+          : esc(L("The answer was hiding here.", "উত্তরটা এখানেই লুকিয়ে ছিল।"))}</p>
+        <p class="solo-answer">${text(riddle.answer)} <span class="solo-scope">${esc(scopeLabel(riddle.scope))}</span></p>
+        ${resultActions("riddle")}
+      </div>`;
+    }
+    return `<section class="solo-root">${header(gameById("daily-riddle"))}
+      <ol class="solo-clues">${clues}</ol>${body}</section>`;
+  }
+
+  function quizScore() {
+    const questions = quizForDate(daily.date);
+    return daily.quiz.answers.reduce((sum, answer, i) =>
+      sum + (questions[i] && answer === questions[i].answer ? 1 : 0), 0);
+  }
+  function renderQuiz() {
+    ensureDaily();
+    const questions = quizForDate(daily.date);
+    const state = daily.quiz;
+    if (state.status !== "playing") {
+      const review = questions.map((q, i) => {
+        const right = state.answers[i] === q.answer;
+        return `<li class="${right ? "solo-review-right" : "solo-review-wrong"}">
+          <span>${right ? "✓" : "✕"}</span>
+          <span>${esc(q.q[lang()])}<small>${esc(L("Answer", "উত্তর"))}: ${esc(q.options[lang()][q.answer])} · ${esc(scopeLabel(q.scope))}</small></span>
+        </li>`;
+      }).join("");
+      return `<section class="solo-root">${header(gameById("daily-quiz"))}
+        <div class="solo-result solo-reveal">
+          <p class="solo-score-big">${fmt(quizScore())}<small>/${fmt(10)}</small></p>
+          <p>${esc(L("Come back tomorrow for 10 new ones.", "কাল আবার এসো, নতুন ১০টা থাকবে।"))}</p>
+          ${resultActions("quiz")}
+        </div>
+        <ol class="solo-review">${review}</ol></section>`;
+    }
+    const q = questions[state.idx];
+    const answered = state.answers.length > state.idx;
+    const picked = answered ? state.answers[state.idx] : -2;
+    const options = q.options[lang()].map((option, i) => {
+      let cls = "solo-option";
+      if (answered && i === q.answer) cls += " solo-option-right";
+      else if (answered && i === picked) cls += " solo-option-wrong";
+      return `<button type="button" class="${cls}" data-act="solo:quiz:answer" data-v="${i}" ${answered ? "disabled" : ""}>
+        <span class="solo-option-key">${fmt(i + 1)}</span>${esc(option)}</button>`;
+    }).join("");
+    return `<section class="solo-root">${header(gameById("daily-quiz"))}
+      <div class="solo-meta-row">
+        <span>${esc(L("Question", "প্রশ্ন"))} ${fmt(state.idx + 1)}/${fmt(10)} · ${text(q.cat)} · <span class="solo-scope">${esc(scopeLabel(q.scope))}</span></span>
+        <span>${esc(L("Score", "স্কোর"))} ${fmt(quizScore())}</span>
+      </div>
+      <div class="solo-progress"><span style="width:${(state.idx / 10) * 100}%"></span></div>
+      <div class="solo-meta-row">
+        ${Number(tweakVal("daily-quiz")) ? `<span class="solo-qtime" data-solo-qtime>${fmt(Number(tweakVal("daily-quiz")))}</span>` : ""}
+      </div>
+      <p class="solo-prompt">${esc(q.q[lang()])}</p>
+      <div class="solo-options">${options}</div>
+      ${answered ? `<p class="solo-msg" role="status">${picked === q.answer
+        ? esc(L("Correct!", "ঠিক!"))
+        : picked === -1 ? esc(L("Time up.", "সময় শেষ।")) : esc(L("Not quite.", "হলো না।"))}</p>
+      <div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-coral" data-act="solo:quiz:next">
+        ${esc(state.idx === 9 ? L("See result", "রেজাল্ট দেখো") : L("Next", "পরেরটা"))} →</button></div>` : ""}
+    </section>`;
+  }
+
+  function renderWyr() {
+    const item = WYR[wyrState.order[wyrState.pos % wyrState.order.length]];
+    let reveal = "";
+    if (wyrState.picked) {
+      if (wyrState.pending) {
+        reveal = `<p class="solo-msg">${esc(L("Counting votes…", "ভোট গুনছি…"))}</p>`;
+      } else if (wyrState.counts) {
+        const pct = wyrPercent(wyrState.counts.a, wyrState.counts.b);
+        const label = wyrState.source === "everyone"
+          ? L(`from ${fmt(pct.total)} votes`, `${fmt(pct.total)} ভোট থেকে`)
+          : L(`on this phone · ${fmt(pct.total)} votes`, `এই ফোনে · ${fmt(pct.total)} ভোট`);
+        reveal = `<div class="solo-split">
+          <div class="solo-bar-row"><span>${text(item.a)}</span><strong>${fmt(pct.aPct)}%</strong></div>
+          <div class="solo-bar"><span style="width:${pct.aPct}%"></span></div>
+          <div class="solo-bar-row"><span>${text(item.b)}</span><strong>${fmt(pct.bPct)}%</strong></div>
+          <div class="solo-bar solo-bar-b"><span style="width:${pct.bPct}%"></span></div>
+          <p class="solo-note">${esc(label)}</p>
+        </div>`;
+      }
+    }
+    const pickBtn = (side) => `<button type="button"
+      class="solo-option solo-wyr-option ${wyrState.picked === side ? "solo-option-sel" : ""}"
+      data-act="solo:wyr:pick" data-v="${side}" ${wyrState.picked ? "disabled" : ""}>
+      <span class="solo-option-key">${side.toUpperCase()}</span>${text(item[side])}</button>`;
+    return `<section class="solo-root">${header(gameById("wyr"))}
+      <p class="solo-note"><span class="solo-scope">${esc(scopeLabel(item.scope))}</span></p>
+      <p class="solo-prompt">${esc(L("Would you rather…", "তুমি কোনটা বেছে নেবে…"))}</p>
+      <div class="solo-options">${pickBtn("a")}${pickBtn("b")}</div>
+      ${reveal}
+      <div class="solo-btnrow">
+        ${wyrState.picked
+          ? `<button type="button" class="solo-btn solo-btn-coral" data-act="solo:wyr:next">${esc(L("Next one", "পরেরটা"))} →</button>`
+          : `<button type="button" class="solo-btn solo-btn-ghost" data-act="solo:wyr:next">${esc(L("Skip", "স্কিপ"))}</button>`}
+      </div>
+      <p class="solo-note">${Number(tweakVal("wyr")) ? esc(L("Pick " + ((wyrState.roundPos || 0) + 1) + " of " + tweakVal("wyr"), fmt((wyrState.roundPos || 0) + 1) + " / " + fmt(Number(tweakVal("wyr"))) + " নম্বর পিক")) + " · " : ""}${esc(L("The split only shows real votes, never made-up numbers.", "ভাগটা শুধু আসল ভোটই দেখায়, বানানো সংখ্যা না।"))}</p></section>`;
+  }
+
+  function hlCard(item, showValue) {
+    return `<div class="solo-hl-card">
+      <span class="solo-scope">${esc(scopeLabel(item.scope))}</span>
+      <strong>${text(item.name)}</strong>
+      ${showValue
+        ? `<span class="solo-hl-value">${fmtVal(item.value)} <small>${text(item.unit)}</small></span>`
+        : `<span class="solo-hl-value solo-hl-hidden">?</span>
+           <small>${text(item.unit)}</small>`}
+    </div>`;
+  }
+  function renderHigher() {
+    const s = higherState;
+    let body = "";
+    if (s.status === "reveal" || s.status === "over") {
+      const a = s.reveal.from;
+      const b = s.reveal.item;
+      const max = Math.max(a.value, b.value);
+      const bar = (item) => `<div class="solo-bar-row"><span>${text(item.name)}</span><strong>${fmtVal(item.value)}</strong></div>
+        <div class="solo-bar"><span style="width:${Math.max(4, Math.round((item.value / max) * 100))}%"></span></div>`;
+      body = `<div class="solo-result solo-reveal">
+        <p class="solo-result-big">${s.reveal.correct
+          ? esc(L("Right!", "ঠিক!"))
+          : esc(L("Wrong way. Run over.", "উল্টো হলো। ধারা শেষ।"))}</p>
+        ${bar(a)}${bar(b)}
+        <p class="solo-note">${text(b.unit)} · ${esc(L("rounded figures", "গোল করে দেওয়া হিসাব"))}</p>
+        ${s.status === "over"
+          ? `${resultActions("higher")}
+             <div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-marigold" data-act="solo:hl:restart">${esc(L("Play again", "আবার খেলো"))}</button></div>`
+          : `<div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-coral" data-act="solo:hl:next">${esc(L("Keep going", "চালিয়ে যাও"))} →</button></div>`}
+      </div>`;
+    } else {
+      body = `
+        ${hlCard(s.current, true)}
+        <p class="solo-vs">${esc(L("Is this higher or lower?", "এটা বেশি নাকি কম?"))}</p>
+        ${hlCard(s.challenger, false)}
+        <div class="solo-btnrow">
+          <button type="button" class="solo-btn solo-btn-marigold" data-act="solo:hl:guess" data-v="higher">↑ ${esc(L("Higher", "বেশি"))}</button>
+          <button type="button" class="solo-btn solo-btn-paper" data-act="solo:hl:guess" data-v="lower">↓ ${esc(L("Lower", "কম"))}</button>
+        </div>`;
+    }
+    return `<section class="solo-root">${header(gameById("higher-lower"))}
+      <div class="solo-meta-row">
+        <span>${esc(L("Run", "ধারা"))} <strong>${fmt(s.score)}</strong></span>
+        ${bestLine("higher", "Best run", "সেরা ধারা")}
+      </div>${body}</section>`;
+  }
+
+  function piecePreview(piece) {
+    const rows = Math.max(...piece.cells.map((c) => c[0])) + 1;
+    const cols = Math.max(...piece.cells.map((c) => c[1])) + 1;
+    let cells = "";
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const filled = piece.cells.some(([pr, pc]) => pr === r && pc === c);
+        cells += `<span class="${filled ? "solo-mini solo-cell-" + piece.color : "solo-mini solo-mini-empty"}"></span>`;
+      }
+    }
+    return `<span class="solo-piece-grid" style="grid-template-columns:repeat(${cols},14px)">${cells}</span>`;
+  }
+  function renderBlock() {
+    const s = blockState;
+    const board = s.grid.map((row, r) => row.map((value, c) => `
+      <button type="button" class="solo-cell ${value ? "solo-cell-" + value : ""} ${s.cursor.r === r && s.cursor.c === c ? "solo-cell-cursor" : ""}"
+        data-act="solo:block:cell" data-v="${r},${c}" aria-label="${fmt(r + 1)}, ${fmt(c + 1)}"></button>`).join("")).join("");
+    const tray = s.tray.map((piece, i) => `
+      <button type="button" class="solo-tray-piece ${s.selected === i ? "solo-tray-sel" : ""}"
+        data-act="solo:block:piece" data-v="${i}" ${piece.used ? "disabled" : ""}
+        aria-pressed="${s.selected === i}">${piece.used ? `<span class="solo-tray-used">✓</span>` : piecePreview(piece)}</button>`).join("");
+    return `<section class="solo-root">${header(gameById("block-yard"))}
+      <div class="solo-meta-row">
+        <span>${esc(L("Score", "স্কোর"))} <strong>${fmt(s.score)}</strong></span>
+        ${bestLine("block", "Best", "সেরা")}
+        <button type="button" class="solo-pill" data-act="solo:block:pause">${esc(s.status === "paused" ? L("Resume", "আবার শুরু") : L("Pause", "থামাও"))}</button>
+      </div>
+      <p class="solo-note">${esc(L("Tap a piece, then tap its top-left corner on the board. Fill a full row or column to clear it.", "একটা ব্লক বেছে নাও, তারপর বোর্ডে তার ওপরের-বামের কোণায় ট্যাপ করো। পুরো সারি বা কলাম ভরলেই মুছে যাবে।"))}</p>
+      ${s.msg ? `<p class="solo-msg" role="status">${esc(s.msg)}</p>` : ""}
+      <div class="solo-block-wrap">
+        <div class="solo-block-board" role="grid">${board}</div>
+        ${s.status === "paused" ? `<div class="solo-overlay"><p>${esc(L("Paused", "থামানো আছে"))}</p>
+          <button type="button" class="solo-btn solo-btn-marigold" data-act="solo:block:pause">${esc(L("Resume", "আবার শুরু"))}</button></div>` : ""}
+        ${s.status === "over" ? `<div class="solo-overlay"><p>${esc(L("No piece fits. Game over.", "কোনো ব্লকই বসছে না। খেলা শেষ।"))}</p>
+          <p class="solo-score-big">${fmt(s.score)}</p>
+          <button type="button" class="solo-btn solo-btn-marigold" data-act="solo:block:restart">${esc(L("Play again", "আবার খেলো"))}</button></div>` : ""}
+      </div>
+      <div class="solo-tray">${tray}</div>
+      ${s.status === "over" ? resultActions("block") : ""}
+      <div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-ghost" data-act="solo:block:restart">${esc(L("New game", "নতুন খেলা"))}</button></div>
+    </section>`;
+  }
+
+  function renderSnake() {
+    const s = snakeState;
+    return `<section class="solo-root">${header(gameById("snake"))}
+      <div class="solo-meta-row">
+        <span>${esc(L("Score", "স্কোর"))} <strong data-solo-snake-score>${fmt(s.score)}</strong></span>
+        ${bestLine("snake", "Best", "সেরা")}
+        ${s.status === "playing" || s.status === "paused"
+          ? `<button type="button" class="solo-pill" data-act="solo:snake:pause">${esc(s.status === "playing" ? L("Pause", "থামাও") : L("Resume", "আবার শুরু"))}</button>` : ""}
+      </div>
+      <div class="solo-canvas-wrap">
+        <canvas class="solo-canvas" data-solo-snake width="360" height="360" aria-label="${esc(L("Snake board", "সাপের বোর্ড"))}"></canvas>
+        ${s.status !== "playing" ? `<div class="solo-overlay">
+          <p>${s.status === "over" ? esc(L("Game over.", "খেলা শেষ।")) : s.status === "paused" ? esc(L("Paused", "থামানো আছে")) : esc(L("Swipe, use the pad, or arrow keys.", "সোয়াইপ করো, প্যাড বা অ্যারো কি ব্যবহার করো।"))}</p>
+          ${s.status === "over" ? `<p class="solo-score-big">${fmt(s.score)}</p>` : ""}
+          <button type="button" class="solo-btn solo-btn-marigold" data-act="${s.status === "over" ? "solo:snake:restart" : "solo:snake:start"}">
+            ${esc(s.status === "over" ? L("Play again", "আবার খেলো") : s.status === "paused" ? L("Resume", "আবার শুরু") : L("Start", "শুরু করো"))}</button>
+        </div>` : ""}
+      </div>
+      <div class="solo-dpad" aria-label="${esc(L("Direction pad", "দিকের প্যাড"))}">
+        <span></span><button type="button" data-act="solo:snake:dir" data-v="up" aria-label="${esc(L("Up", "ওপরে"))}">↑</button><span></span>
+        <button type="button" data-act="solo:snake:dir" data-v="left" aria-label="${esc(L("Left", "বামে"))}">←</button>
+        <button type="button" data-act="solo:snake:dir" data-v="down" aria-label="${esc(L("Down", "নিচে"))}">↓</button>
+        <button type="button" data-act="solo:snake:dir" data-v="right" aria-label="${esc(L("Right", "ডানে"))}">→</button>
+      </div>
+      ${s.status === "over" ? resultActions("snake") : ""}
+    </section>`;
+  }
+
+  function renderMerge() {
+    const s = mergeState;
+    const tiles = s.grid.flatMap((row) => row.map((value) => `
+      <div class="solo-merge-tile ${value ? "solo-merge-" + Math.min(value, 2048) : "solo-merge-empty"}">${value ? fmt(value) : ""}</div>`)).join("");
+    return `<section class="solo-root">${header(gameById("merge"))}
+      <div class="solo-meta-row">
+        <span>${esc(L("Score", "স্কোর"))} <strong>${fmt(s.score)}</strong></span>
+        ${bestLine("merge", "Best", "সেরা")}
+        <button type="button" class="solo-pill" data-act="solo:merge:pause">${esc(s.status === "paused" ? L("Resume", "আবার শুরু") : L("Pause", "থামাও"))}</button>
+      </div>
+      <p class="solo-note">${esc(L("Swipe or use arrows. Same numbers merge.", "সোয়াইপ করো বা অ্যারো ব্যবহার করো। একই সংখ্যা মিলে যাবে।"))}</p>
+      <div class="solo-merge-wrap" data-solo-merge>
+        <div class="solo-merge-board">${tiles}</div>
+        ${s.status === "paused" ? `<div class="solo-overlay"><p>${esc(L("Paused", "থামানো আছে"))}</p>
+          <button type="button" class="solo-btn solo-btn-marigold" data-act="solo:merge:pause">${esc(L("Resume", "আবার শুরু"))}</button></div>` : ""}
+        ${s.won && !s.keepGoing ? `<div class="solo-overlay"><p>${esc(L("You made " + tweakVal("merge") + "!", fmt(Number(tweakVal("merge"))) + " বানিয়ে ফেলেছো!"))}</p>
+          <button type="button" class="solo-btn solo-btn-marigold" data-act="solo:merge:continue">${esc(L("Keep going", "চালিয়ে যাও"))}</button></div>` : ""}
+        ${s.status === "over" ? `<div class="solo-overlay"><p>${esc(L("No moves left.", "আর কোনো চাল নেই।"))}</p>
+          <p class="solo-score-big">${fmt(s.score)}</p>
+          <button type="button" class="solo-btn solo-btn-marigold" data-act="solo:merge:restart">${esc(L("Play again", "আবার খেলো"))}</button></div>` : ""}
+      </div>
+      <div class="solo-dpad">
+        <span></span><button type="button" data-act="solo:merge:move" data-v="up" aria-label="${esc(L("Up", "ওপরে"))}">↑</button><span></span>
+        <button type="button" data-act="solo:merge:move" data-v="left" aria-label="${esc(L("Left", "বামে"))}">←</button>
+        <button type="button" data-act="solo:merge:move" data-v="down" aria-label="${esc(L("Down", "নিচে"))}">↓</button>
+        <button type="button" data-act="solo:merge:move" data-v="right" aria-label="${esc(L("Right", "ডানে"))}">→</button>
+      </div>
+      ${s.status === "over" ? resultActions("merge") : ""}
+      <div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-ghost" data-act="solo:merge:restart">${esc(L("New game", "নতুন খেলা"))}</button></div>
+    </section>`;
+  }
+
+  function renderMemory() {
+    const s = memoryState;
+    const cards = s.cards.map((card, i) => `
+      <button type="button" class="solo-memory-card ${card.faceUp || card.matched ? "solo-memory-open solo-memory-c" + (card.pairId % 4) : ""} ${card.matched ? "solo-memory-matched" : ""}"
+        data-act="solo:memory:flip" data-v="${i}" aria-label="${esc(L("Card", "কার্ড"))} ${fmt(i + 1)}">
+        ${card.faceUp || card.matched ? esc(card.symbol) : "?"}</button>`).join("");
+    return `<section class="solo-root">${header(gameById("memory"))}
+      <div class="solo-meta-row">
+        <span>${esc(L("Moves", "চাল"))} <strong>${fmt(s.moves)}</strong></span>
+        <span>${esc(L("Time", "সময়"))} <strong data-solo-memory-time>${fmt(s.elapsed)}${esc(L("s", " সে"))}</strong></span>
+        ${best.memoryMoves ? `<span class="solo-best">${esc(L("Best", "সেরা"))} ${fmt(best.memoryMoves)} ${esc(L("moves", "চাল"))}</span>` : ""}
+      </div>
+      <div class="solo-memory-board">${cards}</div>
+      ${s.status === "done" ? `<div class="solo-result solo-reveal">
+        <p class="solo-result-big">${esc(L("All pairs found!", "সব জোড়া পেয়ে গেছো!"))}</p>
+        <p>${fmt(s.moves)} ${esc(L("moves", "চাল"))} · ${fmt(s.elapsed)}${esc(L("s", " সে"))}</p>
+        ${resultActions("memory")}
+      </div>` : ""}
+      <div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-ghost" data-act="solo:memory:restart">${esc(L("New game", "নতুন খেলা"))}</button></div>
+    </section>`;
+  }
+
+  function renderGame(id) {
+    ensureDaily();
+    currentId = id;
+    switch (id) {
+      case "daily-groups": return renderGroups();
+      case "daily-riddle": return renderRiddle();
+      case "daily-quiz": return renderQuiz();
+      case "wyr": return renderWyr();
+      case "higher-lower": return renderHigher();
+      case "block-yard": return renderBlock();
+      case "snake": return renderSnake();
+      case "merge": return renderMerge();
+      case "memory": return renderMemory();
+      default:
+        currentId = null;
+        return renderShelf();
+    }
+  }
+
+  // actions
+  function handle(rawAct, el) {
+    const act = String(rawAct || "").replace(/^solo:/, "");
+    const v = el && el.dataset ? el.dataset.v : undefined;
+    ensureDaily();
+
+    if (act === "open") { openGame(v); return true; }
+    if (act === "shelf") { backToShelf(); return true; }
+    if (act === "home") {
+      cue("tap");
+      currentId = null;
+      if (typeof ctx.goHome === "function") ctx.goHome();
+      else rerender();
+      return true;
+    }
+    if (act === "share") { doShare(v || "daily"); return true; }
+    if (act === "invite") { doInvite(); return true; }
+
+    if (act === "tweakOpen") { showTweak = showTweak === v ? "" : v; cue("tap"); rerender(); return true; }
+    if (act === "tweak") {
+      const [id, raw] = String(v || "").split(":");
+      const t = TWEAKS[id];
+      if (!t) return true;
+      const opt = t.options.find(([o]) => String(o) === raw);
+      if (!opt) return true;
+      soloCfg[id] = { ...(soloCfg[id] || {}), [t.key]: opt[0] };
+      storeSet("pd_solo_cfg", soloCfg);
+      cue("pop");
+      // apply right away where a fresh start makes sense
+      if (id === "memory") {
+        memoryState = { cards: createMemoryDeck(Math.random, Number(tweakVal("memory"))), moves: 0, status: "playing", elapsed: 0 };
+        memoryStartedAt = 0; saveRuns();
+      }
+      if (id === "daily-riddle" && daily.riddle.status === "playing") {
+        daily.riddle.clues = Math.max(daily.riddle.clues, Number(tweakVal("daily-riddle")));
+        saveDaily();
+      }
+      if (id === "higher-lower") {
+        const pool = HIGHER_LOWER_ITEMS.filter((x) => tweakVal("higher-lower") === "all" || x.scope === tweakVal("higher-lower"));
+        const first = pool[Math.floor(Math.random() * pool.length)] || HIGHER_LOWER_ITEMS[0];
+        higherState = { current: first, challenger: pickChallenger(first, Math.random, [], tweakVal("higher-lower")), score: 0, status: "playing", reveal: null, recent: [first.id] };
+        saveRuns();
+      }
+      rerender();
+      return true;
+    }
+
+    if (act.startsWith("groups:")) {
+      const state = daily.groups;
+      if (state.status !== "playing") return true;
+      const board = groupsBoardForDate(daily.date);
+      if (act === "groups:toggle") {
+        cue("tap");
+        if (state.selected.includes(v)) state.selected = state.selected.filter((id) => id !== v);
+        else if (state.selected.length < 4) state.selected = [...state.selected, v];
+        state.msg = "";
+      } else if (act === "groups:clear") {
+        cue("tap");
+        state.selected = [];
+      } else if (act === "groups:shuffle") {
+        cue("pop");
+        const solvedSet = new Set(state.solved);
+        const remaining = board.tiles.filter((t) => !solvedSet.has(t.group)).map((t) => t.id);
+        state.order = seededShuffle(remaining, "shuffle:" + Date.now());
+      } else if (act === "groups:submit") {
+        if (state.selected.length !== 4) return true;
+        const guess = [...state.selected];
+        const result = evaluateGroupsGuess(board, guess);
+        state.guesses = [...state.guesses, guess];
+        state.selected = [];
+        delete state.order;
+        if (result.correct) {
+          state.solved = [...state.solved, result.group];
+          state.msg = "";
+          if (state.solved.length === 4) { state.status = "won"; cue("win"); }
+          else cue("reveal");
+        } else {
+          state.mistakes++;
+          cue("error");
+          state.msg = result.oneAway
+            ? L("One away…", "একটা দূরে…")
+            : L("Not a group.", "এটা গ্রুপ না।");
+          if (state.mistakes >= Number(tweakVal("daily-groups"))) { state.status = "lost"; state.msg = ""; }
+        }
+      } else return false;
+      saveDaily();
+      rerender();
+      return true;
+    }
+
+    if (act.startsWith("riddle:")) {
+      const state = daily.riddle;
+      if (state.status !== "playing") return true;
+      const riddle = riddleForDate(daily.date);
+      if (act === "riddle:clue") {
+        cue("pop");
+        state.clues = Math.min(3, state.clues + 1);
+        state.msg = "";
+      } else if (act === "riddle:choices") {
+        cue("tap");
+        state.showChoices = true;
+      } else if (act === "riddle:guess") {
+        const input = typeof document !== "undefined" ? document.querySelector("#solo-riddle-input") : null;
+        const guess = input ? input.value : "";
+        if (!guess.trim()) { toast(L("Type a guess first", "আগে আন্দাজ লেখো")); return true; }
+        if (riddleGuessMatches(guess, riddle)) {
+          state.status = "solved";
+          state.points = riddlePoints();
+          cue("win");
+        } else {
+          state.wrong++;
+          state.msg = L("Not it. Try again, or open a clue.", "হলো না। আবার চেষ্টা করো, বা ক্লু খোলো।");
+          cue("error");
+        }
+      } else if (act === "riddle:choice") {
+        if (v === riddle.id) {
+          state.status = "solved";
+          state.points = riddlePoints();
+          cue("win");
+        } else {
+          state.wrong++;
+          state.deadChoices = [...state.deadChoices, v];
+          state.msg = L("That one is out.", "ওটা বাদ।");
+          cue("error");
+        }
+      } else if (act === "riddle:giveup") {
+        state.status = "gaveup";
+        state.points = 0;
+        cue("reveal");
+      } else return false;
+      saveDaily();
+      rerender();
+      return true;
+    }
+
+    if (act.startsWith("quiz:")) {
+      const state = daily.quiz;
+      if (act === "quiz:timer") {
+        cue("tap");
+        state.timerOn = !state.timerOn;
+        saveDaily();
+        rerender();
+        return true;
+      }
+      if (state.status !== "playing") return true;
+      if (act === "quiz:answer") {
+        if (state.answers.length > state.idx) return true;
+        const picked = Number(v);
+        state.answers = [...state.answers, picked];
+        const q = quizForDate(daily.date)[state.idx];
+        cue(picked === q.answer ? "reveal" : "error");
+      } else if (act === "quiz:next") {
+        cue("tap");
+        if (state.idx >= 9) {
+          state.status = "done";
+          cue("win");
+        } else {
+          state.idx++;
+        }
+      } else return false;
+      saveDaily();
+      rerender();
+      return true;
+    }
+
+    if (act.startsWith("wyr:")) {
+      const item = WYR[wyrState.order[wyrState.pos % wyrState.order.length]];
+      if (act === "wyr:pick") {
+        if (wyrState.picked) return true;
+        cue("pop");
+        wyrState.picked = v === "b" ? "b" : "a";
+        const local = wyrLocal[item.id] || { a: 0, b: 0 };
+        local[wyrState.picked]++;
+        wyrLocal[item.id] = local;
+        storeSet("pd_solo_wyr", wyrLocal);
+        if (typeof ctx.voteWyr === "function") {
+          wyrState.pending = true;
+          wyrState.counts = null;
+          rerender();
+          // real aggregate counts only. if the call fails or
+          // returns nothing, fall back to this phone's votes.
+          Promise.resolve()
+            .then(() => ctx.voteWyr(item.id, wyrState.picked))
+            .then((counts) => {
+              if (counts && Number.isFinite(Number(counts.a)) && Number.isFinite(Number(counts.b))) {
+                wyrState.counts = { a: Number(counts.a), b: Number(counts.b) };
+                wyrState.source = "everyone";
+              } else {
+                wyrState.counts = { ...wyrLocal[item.id] };
+                wyrState.source = "phone";
+              }
+            })
+            .catch(() => {
+              wyrState.counts = { ...wyrLocal[item.id] };
+              wyrState.source = "phone";
+            })
+            .finally(() => {
+              wyrState.pending = false;
+              if (currentId === "wyr") rerender();
+            });
+          return true;
+        }
+        wyrState.counts = { ...local };
+        wyrState.source = "phone";
+        rerender();
+        return true;
+      }
+      if (act === "wyr:next") {
+        cue("tap");
+        wyrState.pos++;
+        wyrState.roundPos = (wyrState.roundPos || 0) + 1;
+        if (Number(tweakVal("wyr")) && wyrState.roundPos >= Number(tweakVal("wyr"))) {
+          wyrState.roundPos = 0;
+          wyrState.order = seededShuffle(WYR.map((_, i) => i), "wyr:" + Date.now());
+          wyrState.pos = 0;
+        }
+        if (wyrState.pos >= wyrState.order.length) {
+          wyrState.order = seededShuffle(WYR.map((_, i) => i));
+          wyrState.pos = 0;
+        }
+        wyrState.picked = "";
+        wyrState.counts = null;
+        wyrState.source = "";
+        rerender();
+        return true;
+      }
+      return false;
+    }
+
+    if (act.startsWith("hl:")) {
+      const s = higherState;
+      if (act === "hl:guess") {
+        if (s.status !== "playing") return true;
+        const correct = checkHigherLower(s.current, s.challenger, v);
+        s.reveal = { from: s.current, item: s.challenger, correct };
+        if (correct) {
+          s.score++;
+          bumpBest("higher", s.score);
+          s.status = "reveal";
+          cue("reveal");
+        } else {
+          s.status = "over";
+          cue("error");
+        }
+      } else if (act === "hl:next") {
+        cue("tap");
+        s.current = s.reveal.item;
+        s.recent = [...(s.recent || []), s.current.id].slice(-6);
+        s.challenger = pickChallenger(s.current, Math.random, s.recent, tweakVal("higher-lower"));
+        s.reveal = null;
+        s.status = "playing";
+      } else if (act === "hl:restart") {
+        cue("tap");
+        const first = HIGHER_LOWER_ITEMS[Math.floor(Math.random() * HIGHER_LOWER_ITEMS.length)];
+        higherState = { current: first, challenger: pickChallenger(first), score: 0, status: "playing", reveal: null, recent: [first.id] };
+      } else return false;
+      saveRuns();
+      rerender();
+      return true;
+    }
+
+    if (act.startsWith("block:")) {
+      const s = blockState;
+      if (act === "block:restart") {
+        cue("tap");
+        blockState = {
+          grid: emptyBlockGrid(),
+          tray: Array.from({ length: Number(tweakVal("block-yard")) || 3 }, () => randomBlockPiece()),
+          selected: -1, score: 0, status: "playing", cursor: { r: 0, c: 0 }, msg: "",
+        };
+      } else if (act === "block:pause") {
+        cue("tap");
+        if (s.status === "playing") s.status = "paused";
+        else if (s.status === "paused") s.status = "playing";
+      } else if (act === "block:piece") {
+        cue("tap");
+        s.selected = s.selected === Number(v) ? -1 : Number(v);
+        s.msg = "";
+      } else if (act === "block:cell") {
+        const [r, c] = String(v).split(",").map(Number);
+        s.cursor = { r, c };
+        if (s.status !== "playing") { rerender(); return true; }
+        if (s.selected < 0 || !s.tray[s.selected] || s.tray[s.selected].used) {
+          s.msg = L("Pick a piece first.", "আগে একটা ব্লক বেছে নাও।");
+          cue("error");
+        } else {
+          const piece = s.tray[s.selected];
+          const placed = placeBlock(s.grid, piece.cells, r, c, piece.color);
+          if (!placed) {
+            s.msg = L("It does not fit there.", "ওখানে বসবে না।");
+            cue("error");
+          } else {
+            s.grid = placed.grid;
+            s.score += placed.points;
+            bumpBest("block", s.score);
+            piece.used = true;
+            s.selected = -1;
+            s.msg = placed.lines
+              ? L(`${placed.lines} line${placed.lines > 1 ? "s" : ""} cleared!`, `${fmt(placed.lines)} লাইন মুছে গেছে!`)
+              : "";
+            cue(placed.lines ? "reveal" : "pop");
+            if (s.tray.every((p) => p.used)) {
+              s.tray = Array.from({ length: Number(tweakVal("block-yard")) || 3 }, () => randomBlockPiece());
+            }
+            const left = s.tray.filter((p) => !p.used).map((p) => p.cells);
+            if (blockGameOver(s.grid, left)) {
+              s.status = "over";
+              cue("error");
+            }
+          }
+        }
+      } else return false;
+      saveRuns();
+      rerender();
+      return true;
+    }
+
+    if (act.startsWith("snake:")) {
+      const s = snakeState;
+      if (act === "snake:dir") {
+        const dirs = { up: { x: 0, y: -1 }, down: { x: 0, y: 1 }, left: { x: -1, y: 0 }, right: { x: 1, y: 0 } };
+        if (dirs[v]) snakeState = { ...setSnakeDirection(s, dirs[v]), status: s.status };
+        return true;
+      }
+      if (act === "snake:start") {
+        cue("tap");
+        snakeState = { ...s, status: "playing" };
+      } else if (act === "snake:pause") {
+        cue("tap");
+        snakeState = { ...s, status: s.status === "playing" ? "paused" : s.status === "over" ? "over" : "playing" };
+      } else if (act === "snake:restart") {
+        cue("tap");
+        snakeState = { ...createSnakeState(), status: "playing" };
+      } else return false;
+      saveRuns();
+      rerender();
+      return true;
+    }
+
+    if (act.startsWith("merge:")) {
+      const s = mergeState;
+      if (act === "merge:restart") {
+        cue("tap");
+        mergeState = {
+          grid: spawnMergeTile(spawnMergeTile(emptyMergeGrid())),
+          score: 0, status: "playing", won: false, keepGoing: false,
+        };
+      } else if (act === "merge:pause") {
+        cue("tap");
+        if (s.status === "playing") s.status = "paused";
+        else if (s.status === "paused") s.status = "playing";
+      } else if (act === "merge:continue") {
+        cue("tap");
+        s.keepGoing = true;
+      } else if (act === "merge:move") {
+        if (s.status !== "playing" || (s.won && !s.keepGoing)) return true;
+        const moved = moveMerge(s.grid, v);
+        if (!moved.moved) { cue("error"); return true; }
+        s.grid = spawnMergeTile(moved.grid);
+        s.score += moved.gained;
+        bumpBest("merge", s.score);
+        if (s.grid.flat().some((v) => v >= Number(tweakVal("merge"))) && !s.won) { s.won = true; cue("win"); }
+        else cue(moved.gained ? "pop" : "tap");
+        if (mergeGameOver(s.grid)) { s.status = "over"; cue("error"); }
+      } else return false;
+      saveRuns();
+      rerender();
+      return true;
+    }
+
+    if (act.startsWith("memory:")) {
+      const s = memoryState;
+      if (act === "memory:restart") {
+        cue("tap");
+        memoryState = { cards: createMemoryDeck(Math.random, Number(tweakVal("memory"))), moves: 0, status: "playing", elapsed: 0 };
+        memoryStartedAt = 0;
+      } else if (act === "memory:flip") {
+        if (s.status !== "playing") return true;
+        if (!memoryStartedAt) memoryStartedAt = Date.now() - s.elapsed * 1000;
+        const flipped = flipMemory(s.cards, Number(v));
+        if (flipped.result === "ignored") return true;
+        s.cards = flipped.cards;
+        cue(flipped.result === "match" || flipped.result === "done" ? "reveal" : "tap");
+        if (flipped.result === "match" || flipped.result === "miss" || flipped.result === "done") {
+          s.moves++;
+        }
+        if (flipped.result === "done") {
+          s.status = "done";
+          s.elapsed = Math.round((Date.now() - memoryStartedAt) / 1000);
+          if (!best.memoryMoves || s.moves < best.memoryMoves) {
+            best.memoryMoves = s.moves;
+            best.memoryTime = s.elapsed;
+            saveBest();
+          }
+          cue("win");
+        }
+        saveRuns();
+        rerender();
+        if (flipped.result === "miss") {
+          const timer = setTimeout(() => {
+            memoryState.cards = closeMemoryMisses(memoryState.cards);
+            saveRuns();
+            if (currentId === "memory") rerender();
+          }, 750);
+          timers.push(timer);
+        }
+        return true;
+      } else return false;
+      saveRuns();
+      rerender();
+      return true;
+    }
+
+    return false;
+  }
+
+  // mount and cleanup
+  function unmount() {
+    for (const timer of timers) {
+      clearInterval(timer);
+      clearTimeout(timer);
+    }
+    timers = [];
+    if (keyHandler && typeof document !== "undefined") {
+      document.removeEventListener("keydown", keyHandler);
+    }
+    keyHandler = null;
+  }
+  function every(ms, fn) {
+    const timer = setInterval(fn, ms);
+    timers.push(timer);
+    return timer;
+  }
+  function drawSnake() {
+    if (typeof document === "undefined") return;
+    const canvas = document.querySelector("[data-solo-snake]");
+    if (!canvas || !canvas.getContext) return;
+    const context = canvas.getContext("2d");
+    const s = snakeState;
+    const cell = canvas.width / s.size;
+    context.fillStyle = "#16299e";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = "rgba(255,247,232,0.14)";
+    for (let y = 0; y < s.size; y++) {
+      for (let x = 0; x < s.size; x++) {
+        context.beginPath();
+        context.arc(x * cell + cell / 2, y * cell + cell / 2, 1.6, 0, Math.PI * 2);
+        context.fill();
+      }
+    }
+    context.fillStyle = "#ff5a4e";
+    context.beginPath();
+    context.arc(s.food.x * cell + cell / 2, s.food.y * cell + cell / 2, cell * 0.38, 0, Math.PI * 2);
+    context.fill();
+    s.snake.forEach((part, i) => {
+      context.fillStyle = i === 0 ? "#ffc531" : i % 2 ? "#fff7e8" : "#ffc531";
+      const pad = i === 0 ? 1 : 2;
+      context.beginPath();
+      context.roundRect(part.x * cell + pad, part.y * cell + pad, cell - pad * 2, cell - pad * 2, 5);
+      context.fill();
+    });
+    const scoreEl = document.querySelector("[data-solo-snake-score]");
+    if (scoreEl) scoreEl.textContent = fmt(s.score);
+  }
+  function attachSwipe(selector, onDir) {
+    if (typeof document === "undefined") return;
+    const el = document.querySelector(selector);
+    if (!el || el.dataset.soloBound) return;
+    el.dataset.soloBound = "1";
+    let startX = 0;
+    let startY = 0;
+    el.addEventListener("pointerdown", (event) => {
+      startX = event.clientX;
+      startY = event.clientY;
+    });
+    el.addEventListener("pointerup", (event) => {
+      const dx = event.clientX - startX;
+      const dy = event.clientY - startY;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+      onDir(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up"));
+    });
+  }
+  function mount(id) {
+    unmount();
+    if (id) currentId = id;
+    if (typeof document === "undefined") return;
+    const dirs = {
+      ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
+      w: "up", s: "down", a: "left", d: "right",
+      W: "up", S: "down", A: "left", D: "right",
+    };
+    keyHandler = (event) => {
+      const tag = event.target && event.target.tagName;
+      if (currentId === "daily-riddle" && event.key === "Enter" && tag === "INPUT") {
+        handle("solo:riddle:guess", null);
+        return;
+      }
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (currentId === "snake") {
+        if (event.key === " ") { event.preventDefault(); handle("solo:snake:pause", null); }
+        else if (dirs[event.key]) { event.preventDefault(); handle("solo:snake:dir", { dataset: { v: dirs[event.key] } }); }
+      } else if (currentId === "merge" && dirs[event.key]) {
+        event.preventDefault();
+        handle("solo:merge:move", { dataset: { v: dirs[event.key] } });
+      } else if (currentId === "block-yard") {
+        const s = blockState;
+        if (dirs[event.key]) {
+          event.preventDefault();
+          const d = dirs[event.key];
+          s.cursor = {
+            r: Math.max(0, Math.min(7, s.cursor.r + (d === "down" ? 1 : d === "up" ? -1 : 0))),
+            c: Math.max(0, Math.min(7, s.cursor.c + (d === "right" ? 1 : d === "left" ? -1 : 0))),
+          };
+          rerender();
+        } else if (event.key === "Enter") {
+          handle("solo:block:cell", { dataset: { v: s.cursor.r + "," + s.cursor.c } });
+        } else if (["1", "2", "3"].includes(event.key)) {
+          handle("solo:block:piece", { dataset: { v: String(Number(event.key) - 1) } });
+        }
+      } else if (currentId === "daily-quiz" && ["1", "2", "3", "4"].includes(event.key)) {
+        handle("solo:quiz:answer", { dataset: { v: String(Number(event.key) - 1) } });
+      }
+    };
+    document.addEventListener("keydown", keyHandler);
+
+    if (currentId === "snake") {
+      drawSnake();
+      attachSwipe("[data-solo-snake]", (dir) => handle("solo:snake:dir", { dataset: { v: dir } }));
+      if (snakeState.status === "playing") {
+        let last = 0;
+        every(40, () => {
+          const now = Date.now();
+          if (now - last < snakeSpeedMs(snakeState) * ({ calm: 1.5, normal: 1, fast: 0.65 }[tweakVal("snake")] || 1)) return;
+          last = now;
+          const before = snakeState.score;
+          snakeState = { ...stepSnake(snakeState), status: "playing" };
+          if (snakeState.score > before) { cue("pop"); bumpBest("snake", snakeState.score); }
+          drawSnake();
+          if (snakeState.over) {
+            snakeState = { ...snakeState, status: "over" };
+            bumpBest("snake", snakeState.score);
+            cue("error");
+            saveRuns();
+            rerender();
+          }
+        });
+      }
+    }
+    if (currentId === "merge") {
+      attachSwipe("[data-solo-merge]", (dir) => handle("solo:merge:move", { dataset: { v: dir } }));
+    }
+    if (currentId === "daily-quiz") {
+      const state = daily.quiz;
+      if (Number(tweakVal("daily-quiz")) && state.status === "playing" && state.answers.length <= state.idx) {
+        quizDeadline = Date.now() + Number(tweakVal("daily-quiz")) * 1000;
+        every(200, () => {
+          const left = Math.max(0, Math.ceil((quizDeadline - Date.now()) / 1000));
+          const el = document.querySelector("[data-solo-qtime]");
+          if (el) el.textContent = fmt(left);
+          if (left <= 0) {
+            daily.quiz.answers = [...daily.quiz.answers, -1];
+            cue("error");
+            saveDaily();
+            rerender();
+          }
+        });
+      }
+    }
+    if (currentId === "memory") {
+      // left mid-miss and came back: close the pair again
+      const open = memoryState.cards.filter((c) => c.faceUp && !c.matched);
+      if (open.length >= 2) {
+        const timer = setTimeout(() => {
+          memoryState.cards = closeMemoryMisses(memoryState.cards);
+          saveRuns();
+          if (currentId === "memory") rerender();
+        }, 600);
+        timers.push(timer);
+      }
+    }
+    if (currentId === "memory" && memoryState.status === "playing" && memoryStartedAt) {
+      every(500, () => {
+        memoryState.elapsed = Math.round((Date.now() - memoryStartedAt) / 1000);
+        const el = document.querySelector("[data-solo-memory-time]");
+        if (el) el.textContent = fmt(memoryState.elapsed) + L("s", " সে");
+      });
+    }
+  }
+
+  return { renderShelf, renderGame, handle, mount, unmount, dailyStatus };
+}
