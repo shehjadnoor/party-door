@@ -1,13 +1,13 @@
 // partydoor ui. one phone runs locally, separate phones sync via transport.
-import { CONTENT } from "./content.js";
-import { AVATARS, COMING_SOON, GAMES, applyAction, gameById, minPlayers, newPlayer, newSession } from "./games.js";
-import { STRINGS, pickText, t } from "./i18n.js";
+import { CONTENT } from "./content.js?v=10";
+import { AVATARS, COMING_SOON, GAMES, applyAction, gameById, minPlayers, newPlayer, newSession } from "./games.js?v=10";
+import { STRINGS, pickText, t } from "./i18n.js?v=10";
 import {
   checkActionSender, cleanName, compatibility, escapeHtml, formatCode, formatCount, isValidCode, makeRoomCode,
   normalize, num, parseCustomWords, parseSavedSession, pendingPlayers, pickSplit, roomExpired,
   sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName,
-} from "./logic.js";
-import { IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js";
+} from "./logic.js?v=10";
+import { IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=10";
 
 const $ = (sel) => document.querySelector(sel);
 const transport = makeTransport();
@@ -35,6 +35,7 @@ const ui = {
   stats: null,
   online: navigator.onLine !== false,
   confirmLeave: false,
+  updateReady: false,
   restoring: false,
   lastTurnKey: "",
 };
@@ -300,6 +301,10 @@ function shell(inner) {
   const offline = ui.session && ui.session.device === "separate" && !ui.online;
   const banner = offline
     ? `<div class="conn-banner" role="status">${esc(L("reconnecting"))}</div>` : "";
+  // a new version waits for a tap. never reload mid-game
+  // on our own, the player picks the moment
+  const update = ui.updateReady
+    ? `<div class="update-banner" role="status"><span>${esc(L("updateReady"))}</span><button data-act="updateNow">${esc(L("updateBtn"))}</button></div>` : "";
   const confirm = ui.confirmLeave ? `
     <div class="modal-back" data-act="stay">
       <div class="modal" role="dialog" aria-modal="true" aria-label="${esc(L("leaveConfirmTitle"))}">
@@ -311,7 +316,7 @@ function shell(inner) {
         </div>
       </div>
     </div>` : "";
-  return header() + banner + `<main class="wrap">${inner}</main>` + footer() + confirm +
+  return header() + banner + update + `<main class="wrap">${inner}</main>` + footer() + confirm +
     (ui.toast ? `<div class="toast">${esc(ui.toast)}</div>` : "");
 }
 
@@ -1246,6 +1251,12 @@ function renderResults() {
   `);
 }
 
+// last painted html. live polls land every 1.5s whether
+// anything changed or not, and rebuilding the dom each
+// time made cards blink out and replay their entrance
+// animation. same html, same dom: leave it alone
+let lastHtml = "";
+let lastAnimKey = "";
 function render() {
   const root = $("#app");
   if (ui.session) sanitizeSessionNumbers(ui.session);
@@ -1262,16 +1273,34 @@ function render() {
   else if (ui.screen === "create") html = renderCreate();
   else if (ui.screen === "join") html = renderJoin();
   else html = renderHome();
+  // pull-to-refresh stays free on home and setup screens.
+  // inside a room it is blocked, so a stray pull mid-game
+  // cannot yank the player out of the round
+  document.documentElement.classList.toggle("in-room", !!ui.session);
+  document.body.classList.toggle("in-room", !!ui.session);
+  const scrollKey = ui.session
+    ? [ui.session.phase, ui.session.data && ui.session.data.phase, num(ui.session.round), ui.session.gameId,
+       ui.session.device === "one" ? ui.passKey + "|" + (ui.pendingPassKey || "") : ""].join("-")
+    : ui.screen;
+  // entrance animations play once per screen or phase.
+  // a rebuild on the same screen (toast, a vote landing)
+  // must not replay the results slam from invisible
+  const animKey = scrollKey + "|" + (ui.confirmLeave ? "leave" : "");
+  root.classList.toggle("no-anim", !!lastHtml && animKey === lastAnimKey);
+  if (html === lastHtml) {
+    if (ui.scrollKey && scrollKey !== ui.scrollKey) window.scrollTo(0, 0);
+    ui.scrollKey = scrollKey;
+    lastAnimKey = animKey;
+    return;
+  }
+  lastHtml = html;
+  lastAnimKey = animKey;
   // a live update must not steal the keyboard mid-typing
   const active = document.activeElement;
   const focusId = active && active.id && /INPUT|TEXTAREA/.test(active.tagName) ? active.id : "";
   const caret = focusId && typeof active.selectionStart === "number" ? active.selectionStart : null;
   root.innerHTML = html;
   bindSecretBox();
-  const scrollKey = ui.session
-    ? [ui.session.phase, ui.session.data && ui.session.data.phase, num(ui.session.round), ui.session.gameId,
-       ui.session.device === "one" ? ui.passKey + "|" + (ui.pendingPassKey || "") : ""].join("-")
-    : ui.screen;
   if (ui.scrollKey && scrollKey !== ui.scrollKey) window.scrollTo(0, 0);
   ui.scrollKey = scrollKey;
   if (focusId) {
@@ -1300,6 +1329,7 @@ function bindSecretBox() {
 }
 
 function resetToHome() {
+  lastGuestStamp = "";
   const code = ui.session && ui.session.code;
   clearSeat(code);
   transport.clearPresence();
@@ -1330,6 +1360,10 @@ function attachGuest(code) {
   transport.listen(code, guestOnState, null, ui.myId, onSyncStatus);
 }
 
+// stamp of the last guest state we actually painted.
+// the poller hands us the same room every 1.5s; identical
+// state needs no repaint, no seat rewrite, nothing
+let lastGuestStamp = "";
 // every public state the host publishes lands here
 function guestOnState(state) {
   if (ui.isHost || !state) return; // host keeps its own full copy
@@ -1339,6 +1373,9 @@ function guestOnState(state) {
   if (state.data && state.data.mySecret) {
     state.data.secrets = { ...(state.data.secrets || {}), [ui.myId]: state.data.mySecret };
   }
+  const stamp = JSON.stringify(state);
+  if (stamp === lastGuestStamp && ui.session) return;
+  lastGuestStamp = stamp;
   ui.session = state;
   const stillIn = state.players.some((p) => p.id === ui.myId);
   if (wasIn && !stillIn) {
@@ -1560,6 +1597,7 @@ async function restoreSeat() {
       armBackGuard();
       requestWakeLock();
       render();
+      toast(L("rejoin"));
       return;
     }
     if (one) localStorage.removeItem("pd_one_session");
@@ -1824,6 +1862,17 @@ const ACTIONS = {
     return ACTIONS.leaveYes();
   },
   stay() { ui.confirmLeave = false; render(); },
+  updateNow() {
+    // the player tapped, so reloading now is their call.
+    // the seat restore walks them straight back in
+    updateTapped = true;
+    if (waitingWorker) {
+      waitingWorker.postMessage({ type: "SKIP_WAITING" });
+      setTimeout(() => location.reload(), 2000);
+    } else {
+      location.reload();
+    }
+  },
   async leaveYes() {
     ui.confirmLeave = false;
     const session = ui.session;
@@ -2085,8 +2134,38 @@ window.addEventListener("beforeinstallprompt", (event) => {
   render();
 });
 
+// updates: a new service worker installs and waits.
+// we show a tap-to-update banner and only reload when
+// the player taps it, never mid-game on our own
+let waitingWorker = null;
+let updateTapped = false;
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("sw.js").catch(() => {});
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (updateTapped) location.reload();
+  });
+  navigator.serviceWorker.register("sw.js").then((reg) => {
+    const offer = (worker) => {
+      if (!worker) return;
+      waitingWorker = worker;
+      if (!ui.updateReady) { ui.updateReady = true; render(); }
+    };
+    if (reg.waiting && hadController) offer(reg.waiting);
+    reg.addEventListener("updatefound", () => {
+      const worker = reg.installing;
+      if (!worker) return;
+      worker.addEventListener("statechange", () => {
+        if (worker.state === "installed" && navigator.serviceWorker.controller) offer(worker);
+      });
+    });
+    // a phone can keep this page open for days. check for
+    // a new version now and then, and on coming back
+    const check = () => reg.update().catch(() => {});
+    setInterval(check, 30 * 60 * 1000);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") check();
+    });
+  }).catch(() => {});
 }
 
 // counters: visited counts each device once, presence is the

@@ -700,9 +700,34 @@ check("unique name with number fits cap",
   check("csp allows token refresh", index.includes("securetoken.googleapis.com"));
   check("safe area insets", css.includes("env(safe-area-inset-bottom)") && css.includes("env(safe-area-inset-top)"));
   check("dvh viewport", css.includes("100dvh"));
-  check("overscroll guarded", css.includes("overscroll-behavior-y: none"));
+  check("overscroll guarded in room", css.includes("html.in-room, body.in-room { overscroll-behavior-y: none; }"));
   check("tap targets 48", css.includes(".pill { min-height: 48px"));
-  check("assets v9", index.includes("?v=9"));
+  check("assets v10", index.includes("?v=10"));
+}
+
+// v10: flicker guard, pull-refresh scope, update banner, restore toast
+{
+  const fs = await import("node:fs");
+  const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  const css = fs.readFileSync(new URL("../css/styles.css", import.meta.url), "utf8");
+  const sw = fs.readFileSync(new URL("../sw.js", import.meta.url), "utf8");
+  check("render guard skips same html", app.includes("if (html === lastHtml)"));
+  check("guest poll dedupes same state", app.includes("stamp === lastGuestStamp"));
+  check("entrance anim once per screen", css.includes(".no-anim .reveal") && app.includes("lastAnimKey"));
+  check("pull refresh free outside room", !/^html \{[^}]*overscroll/m.test(css) && app.includes('classList.toggle("in-room", !!ui.session)'));
+  check("update banner tap only", app.includes("updateNow") && app.includes("SKIP_WAITING") && sw.includes("SKIP_WAITING"));
+  check("sw waits for tap", !sw.includes(".then(() => self.skipWaiting())"));
+  check("sw cache v10 purge old", sw.includes('partydoor-v10') && sw.includes("caches.delete"));
+  check("update check periodic", app.includes("reg.update()") && app.includes("30 * 60 * 1000"));
+  check("no forced reload on update", app.includes("if (updateTapped) location.reload()"));
+  check("restore toast wording en", STRINGS.en.rejoin === "You're back — still in the room");
+  check("restore toast wording bn", STRINGS.bn.rejoin === "ফিরে এসেছো — তুমি এখনো রুমেই আছো");
+  check("update strings both langs", !!STRINGS.en.updateReady && !!STRINGS.bn.updateReady && !!STRINGS.en.updateBtn && !!STRINGS.bn.updateBtn);
+  check("no beforeunload popup", !app.includes("beforeunload"));
+  const modules = ["app", "games", "transport"].map((n) =>
+    fs.readFileSync(new URL("../js/" + n + ".js", import.meta.url), "utf8")).join("\n");
+  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=10"'));
+  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=10") && sw.includes("js/transport.js?v=10"));
 }
 
 console.log("\n" + pass + " passed, " + fail + " failed");

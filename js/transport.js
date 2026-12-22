@@ -1,6 +1,6 @@
 // room sync. demo = tabs on one device. firebase = real separate phones.
-import { FIREBASE_CONFIG } from "./firebase-config.js";
-import { freshPresenceCount, sanitizeSessionNumbers } from "./logic.js";
+import { FIREBASE_CONFIG } from "./firebase-config.js?v=10";
+import { freshPresenceCount, sanitizeSessionNumbers } from "./logic.js?v=10";
 
 export const IS_LIVE = !!FIREBASE_CONFIG;
 

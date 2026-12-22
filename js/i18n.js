@@ -163,7 +163,7 @@ export const STRINGS = {
     minPlayers: "Need at least {n} players to start.",
     leave: "Leave",
     closeRoom: "Close room",
-    rejoin: "Rejoined the room",
+    rejoin: "You're back — still in the room",
     tooManyTries: "Too many wrong codes. Wait a minute.",
     syncError: "Could not reach the room service. Check your internet and try again.",
     youAreHost: "You are the host now.",
@@ -238,6 +238,8 @@ export const STRINGS = {
     sessionExpired: "Your seat expired. Join again with the code.",
     waitingFor: "Waiting for",
     yourTurnBuzz: "Your turn!",
+    updateReady: "A new version of PartyDoor is ready.",
+    updateBtn: "Tap to update",
   },
   bn: {
     tagline: "এক কোডেই সব পার্টি গেম",
@@ -402,7 +404,7 @@ export const STRINGS = {
     minPlayers: "শুরু করতে কমপক্ষে {n} জন লাগবে।",
     leave: "বের হও",
     closeRoom: "রুম বন্ধ করো",
-    rejoin: "আবার রুমে ঢুকেছে",
+    rejoin: "ফিরে এসেছো — তুমি এখনো রুমেই আছো",
     tooManyTries: "অনেকবার ভুল কোড। এক মিনিট অপেক্ষা করো।",
     syncError: "রুম সার্ভিসে পৌঁছানো যাচ্ছে না। ইন্টারনেট দেখে আবার চেষ্টা করো।",
     youAreHost: "এখন তুমিই হোস্ট।",
@@ -477,6 +479,8 @@ export const STRINGS = {
     sessionExpired: "তোমার সিটের সময় শেষ। কোড দিয়ে আবার জয়েন করো।",
     waitingFor: "অপেক্ষা চলছে",
     yourTurnBuzz: "তোমার পালা!",
+    updateReady: "PartyDoor-এর নতুন ভার্সন এসেছে।",
+    updateBtn: "আপডেট করতে ট্যাপ করো",
   },
 };
 

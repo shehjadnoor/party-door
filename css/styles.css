@@ -459,16 +459,33 @@ button.card:active { transform: translate(4px, 4px); box-shadow: 2px 2px 0 var(-
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
-  overscroll-behavior-y: none;
 }
 body {
   min-height: 100svh;
   min-height: 100dvh;
-  overscroll-behavior-y: none;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
 button, a, input, select, textarea { touch-action: manipulation; }
+/* pull-to-refresh works on home and setup. only inside a
+   room is it blocked, where a stray pull breaks the round */
+html.in-room, body.in-room { overscroll-behavior-y: none; }
+/* same-screen rebuilds keep entrance animations finished */
+.no-anim .reveal, .no-anim .modal { animation: none; }
+/* new version banner, tap to update */
+.update-banner {
+  position: sticky; top: 0; z-index: 20;
+  background: var(--marigold); color: var(--ink);
+  font-weight: 800; font-size: 15px; line-height: 1.5;
+  display: flex; align-items: center; justify-content: center;
+  gap: 12px; flex-wrap: wrap; padding: 10px 16px;
+  border-bottom: 3px solid var(--ink);
+}
+.update-banner button {
+  min-height: 48px; padding: 8px 18px; border-radius: 999px;
+  border: 3px solid var(--ink); background: var(--paper);
+  color: var(--ink); font: inherit; font-weight: 800; cursor: pointer;
+}
 .topbar {
   padding-top: calc(10px + env(safe-area-inset-top));
   padding-left: calc(16px + env(safe-area-inset-left));

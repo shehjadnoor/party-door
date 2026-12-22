@@ -1,8 +1,8 @@
 // game list + round engine. host (or the one phone) runs this.
-import { CONTENT } from "./content.js";
+import { CONTENT } from "./content.js?v=10";
 import {
   addScore, guessMatches, normalize, num, parseCustomWords, pick, shuffle, survivingClues, topVoted, uniqueName,
-} from "./logic.js";
+} from "./logic.js?v=10";
 
 export const AVATARS = ["🦊", "🐼", "🦁", "🐸", "🦉", "🐯", "🐰", "🦄", "🐙", "🦋", "🐢", "🦩"];
 

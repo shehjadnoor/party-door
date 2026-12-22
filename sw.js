@@ -1,14 +1,21 @@
 // cache the app shell so one-phone mode works offline
-const CACHE = "partydoor-v9";
+const CACHE = "partydoor-v10";
 const FONT_CACHE = "partydoor-fonts-v1";
 const FILES = [
-  ".", "index.html", "css/styles.css?v=9", "js/app.js?v=9",
-  "js/content.js", "js/games.js", "js/i18n.js", "js/logic.js",
-  "js/transport.js", "js/firebase-config.js", "assets/logo.svg",
+  ".", "index.html", "css/styles.css?v=10", "js/app.js?v=10",
+  "js/content.js?v=10", "js/games.js?v=10", "js/i18n.js?v=10",
+  "js/logic.js?v=10", "js/transport.js?v=10",
+  "js/firebase-config.js?v=10", "assets/logo.svg",
   "assets/icon-192.png", "assets/icon-512.png", "manifest.webmanifest",
 ];
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // no skipWaiting here: the new version waits until the
+  // player taps update, so a game in progress is never
+  // swapped or reloaded from under them
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)));
+});
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
 });
 self.addEventListener("activate", (event) => {
   event.waitUntil(
