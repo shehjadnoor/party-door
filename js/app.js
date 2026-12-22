@@ -3,7 +3,7 @@ import { CONTENT } from "./content.js";
 import { AVATARS, COMING_SOON, GAMES, applyAction, gameById, minPlayers, newPlayer, newSession } from "./games.js";
 import { STRINGS, pickText, t } from "./i18n.js";
 import {
-  checkActionSender, cleanName, compatibility, escapeHtml, formatCode, isValidCode, makeRoomCode,
+  checkActionSender, cleanName, compatibility, escapeHtml, formatCode, formatCount, isValidCode, makeRoomCode,
   normalize, num, parseCustomWords, roomExpired, sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName,
 } from "./logic.js";
 import { IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js";
@@ -31,6 +31,7 @@ const ui = {
   busy: "",
   scrollKey: "",
   installPrompt: null,
+  stats: null,
 };
 
 const L = (key, vars) => t(ui.lang, key, vars);
@@ -43,6 +44,7 @@ const MARK = {
   soundOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l6 5V4L8 9H4z" fill="currentColor" stroke="none"/><path d="M17 9l5 6M22 9l-5 6"/></svg>',
   phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M10.5 18.5h3" stroke-linecap="round"/></svg>',
   phones: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2.5" y="6" width="8" height="15" rx="2"/><rect x="13.5" y="2.5" width="8" height="15" rx="2"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.5l-5.9 3.1 1.2-6.5L2.5 9.5l6.6-.9z" fill="currentColor"/></svg>',
   door: '<svg viewBox="0 0 24 24"><path d="M6 22V3h12v19z" fill="currentColor" opacity="0.35"/><path d="M12 3l6 19h-6z" fill="currentColor"/><circle cx="15.6" cy="12.5" r="1.4" fill="#fff7e8"/></svg>',
 };
 function gameMark(game, i = 0) {
@@ -184,10 +186,47 @@ function header() {
   </header>`;
 }
 
+function footer() {
+  return `
+  <footer class="footer">
+    <div class="footer-in">
+      <div class="footer-brand">
+        <img src="assets/logo.svg" alt="">
+        <div>
+          <span class="wordmark">PartyDoor<span class="dot">.</span></span>
+          <p>${esc(L("footer"))}</p>
+        </div>
+      </div>
+      <div class="footer-star">
+        <p>${esc(L("starText"))}</p>
+        <a class="star-btn" href="https://github.com/shehjadnoor/party-door" target="_blank" rel="noopener">${MARK.star}<span>${esc(L("starBtn"))}</span></a>
+      </div>
+      <nav class="footer-links">
+        <a href="https://shehjadnoor.github.io/party-door/">${esc(L("liveSite"))}</a>
+        <a href="https://github.com/shehjadnoor/party-door" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </footer>`;
+}
+
 function shell(inner) {
-  return header() + `<main class="wrap">${inner}</main>
-    <footer class="footer">${esc(L("footer"))}</footer>
-    ${ui.toast ? `<div class="toast">${esc(ui.toast)}</div>` : ""}`;
+  return header() + `<main class="wrap">${inner}</main>` + footer() +
+    (ui.toast ? `<div class="toast">${esc(ui.toast)}</div>` : "");
+}
+
+// visited / games started / now playing, words not icons
+function statsStrip() {
+  const st = ui.stats || {};
+  const cell = (value, label, tone) => `
+    <div class="stat ${tone}">
+      <strong>${formatCount(value, ui.lang)}</strong>
+      <span>${esc(L(label))}</span>
+    </div>`;
+  return `<section class="stats" aria-label="PartyDoor stats">
+    ${cell(st.visited, "statVisited", "")}
+    ${cell(st.played, "statPlayed", "coral")}
+    ${cell(st.now, "statNow", "paper")}
+  </section>`;
 }
 
 function syncBadge() {
@@ -205,6 +244,7 @@ function renderHome() {
       <p>${esc(L("tagline"))}</p>
       <p class="games-line">${GAMES.length} ${ui.lang === "bn" ? "টা গেম, একটা কোডেই সবাই ঢুকে যাবে" : "games, everyone in with one code"}</p>
     </section>
+    ${statsStrip()}
     <h2 class="section">${esc(L("whoPlaying"))}</h2>
     <div class="seg-home" role="tablist">
       <button class="${path === "friends" ? "sel" : ""}" data-act="homePath" data-v="friends">${esc(L("friends"))}</button>
@@ -1150,6 +1190,7 @@ function bindSecretBox() {
 }
 
 function resetToHome() {
+  transport.clearPresence();
   transport.close();
   ui.session = null;
   ui.myId = "";
@@ -1191,6 +1232,7 @@ async function createRoom() {
     transport.listen(session.code, null, hostOnAction, host.id);
     sessionStorage.setItem("pd_identity_" + session.code, JSON.stringify({ playerId: host.id, name }));
     saveHostSession();
+    transport.heartbeat(session.players.length);
     blip(880); buzz(60);
   } catch (err) {
     console.error(err);
@@ -1484,6 +1526,10 @@ const ACTIONS = {
     ui.passKey = "";
     ui.emojiTurn = 0;
     myAction("config", cfg);
+    if (ui.session && ui.session.phase === "play") {
+      transport.bumpStat("played");
+      transport.heartbeat(ui.session.players.length);
+    }
     buzz(70);
   },
   passReady() { ui.passKey = ui.pendingPassKey; blip(700); render(); },
@@ -1681,6 +1727,30 @@ window.addEventListener("beforeinstallprompt", (event) => {
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+
+// counters: visited counts each device once, presence is the
+// host reporting how many are in the room. all fail-soft
+async function loadStats() {
+  const st = await transport.fetchStats();
+  if (st) {
+    ui.stats = st;
+    if (!ui.session && ui.screen === "home") render();
+  }
+}
+if (IS_LIVE) {
+  if (!localStorage.getItem("pd_visited_counted")) {
+    transport.bumpStat("visited").then((ok) => {
+      if (ok) localStorage.setItem("pd_visited_counted", "1");
+      loadStats();
+    });
+  }
+  loadStats();
+  setInterval(() => { if (!ui.session && ui.screen === "home") loadStats(); }, 30000);
+  setInterval(() => {
+    const s = ui.session;
+    if (s && (s.device === "one" || ui.isHost)) transport.heartbeat(s.players.length);
+  }, 45000);
 }
 
 render();

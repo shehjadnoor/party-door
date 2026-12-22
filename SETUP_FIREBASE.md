@@ -48,6 +48,13 @@ What the rules enforce:
   through `rooms/{code}/handover/{uid}`, readable only by that
   player, and the rules let that player take over as host.
 - Rooms cannot be listed, so codes cannot be harvested.
+- `stats/global` holds the visited / games-started counters.
+  Anyone signed in can read it, but writes may only add exactly
+  1 to one counter — nobody can set it to a fake number.
+- `presence/{uid}` is the now-playing heartbeat: the host writes
+  how many players are in the room, never the room code. Only
+  the owner can write or delete their own doc; readers count
+  docs fresher than about 100 seconds, stale ones are ignored.
 
 ## 5. Register the web app and copy the config
 
@@ -174,6 +181,45 @@ service cloud.firestore {
         allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
       }
 
+    }
+
+    match /stats/global {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['visited', 'played'])
+        && request.resource.data.visited is int
+        && request.resource.data.played is int
+        && ((request.resource.data.visited == 1 && request.resource.data.played == 0)
+          || (request.resource.data.visited == 0 && request.resource.data.played == 1));
+      // exactly +1 on one counter, the other untouched
+      allow update: if signedIn()
+        && request.resource.data.keys().hasOnly(['visited', 'played'])
+        && request.resource.data.visited is int
+        && request.resource.data.played is int
+        && ((request.resource.data.visited == resource.data.visited + 1
+              && request.resource.data.played == resource.data.played)
+          || (request.resource.data.played == resource.data.played + 1
+              && request.resource.data.visited == resource.data.visited));
+      allow delete: if false;
+    }
+
+    match /presence/{uid} {
+      // now-playing heartbeat, no room code in here
+      allow get, list: if signedIn();
+      allow create, update: if signedIn()
+        && uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['n', 'at'])
+        && request.resource.data.n is int
+        && request.resource.data.n >= 1
+        && request.resource.data.n <= 12
+        && request.resource.data.at is int
+        && request.resource.data.at > request.time.toMillis() - 120000
+        && request.resource.data.at < request.time.toMillis() + 60000;
+      allow delete: if signedIn() && uid == request.auth.uid;
+    }
+
+    match /rooms/{code} {
       match /actions/{actionId} {
         allow create: if signedIn()
           && request.resource.data.fromUid == request.auth.uid

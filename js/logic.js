@@ -205,3 +205,20 @@ export function addScore(players, playerId, points) {
 export function sortedPlayers(players) {
   return [...players].sort((a, b) => num(b.score, 0) - num(a.score, 0));
 }
+
+// now playing: sum fresh presence docs, stale ones ignored.
+// each doc is one room reported by its host, n = players in it
+export function freshPresenceCount(docs, now = Date.now()) {
+  let total = 0;
+  for (const d of docs || []) {
+    const at = num(d && d.at);
+    const n = Math.round(num(d && d.n));
+    if (at > now - 100000 && at < now + 60000 && n >= 1 && n <= 12) total += n;
+  }
+  return total;
+}
+
+export function formatCount(value, lang) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
+  return Math.max(0, Math.round(Number(value))).toLocaleString(lang === "bn" ? "bn-BD" : "en-US");
+}

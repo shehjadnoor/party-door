@@ -3,7 +3,7 @@ import { CONTENT } from "../js/content.js";
 import { GAMES, applyAction, cleanConfig, gameById, minPlayers, newPlayer, newSession } from "../js/games.js";
 import { STRINGS } from "../js/i18n.js";
 import {
-  checkActionSender, compatibility, escapeHtml, formatCode, guessMatches, isValidCode, makeRoomCode,
+  checkActionSender, compatibility, escapeHtml, formatCode, formatCount, freshPresenceCount, guessMatches, isValidCode, makeRoomCode,
   parseCustomWords, roomExpired, sanitizeSessionNumbers, survivingClues, topVoted, uniqueName,
 } from "../js/logic.js";
 import { adoptHandover, needsPrivate, publicSession } from "../js/transport.js";
@@ -623,6 +623,28 @@ check("unique name with number fits cap",
   check("minPlayers partner is 2", minPlayers({ path: "partner", gameId: "knowme" }) === 2);
 }
 
+
+// counters + presence
+{
+  const now = 1000000000000;
+  check("presence sums fresh rooms", freshPresenceCount([
+    { n: 4, at: now - 10000 }, { n: 2, at: now - 99000 },
+  ], now) === 6);
+  check("presence ignores stale", freshPresenceCount([{ n: 8, at: now - 200000 }], now) === 0);
+  check("presence ignores crazy counts", freshPresenceCount([
+    { n: 999, at: now }, { n: 0, at: now }, { n: "x", at: now }, null,
+  ], now) === 0);
+  check("count formats en", formatCount(1234, "en") === "1,234");
+  check("count formats bn digits", formatCount(1234, "bn") === "১,২৩৪");
+  check("count missing is dash", formatCount(null, "en") === "—");
+  const fs = await import("node:fs");
+  const setup = fs.readFileSync(new URL("../SETUP_FIREBASE.md", import.meta.url), "utf8");
+  check("rules cap counter step at +1", setup.includes("resource.data.visited + 1"));
+  check("rules presence owner only", setup.includes("uid == request.auth.uid"));
+  const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  check("footer star link present", app.includes("https://github.com/shehjadnoor/party-door"));
+  check("stats strip on home", app.includes("statsStrip()"));
+}
 
 console.log("\n" + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

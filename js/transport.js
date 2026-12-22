@@ -1,6 +1,6 @@
 // room sync. demo = tabs on one device. firebase = real separate phones.
 import { FIREBASE_CONFIG } from "./firebase-config.js";
-import { sanitizeSessionNumbers } from "./logic.js";
+import { freshPresenceCount, sanitizeSessionNumbers } from "./logic.js";
 
 export const IS_LIVE = !!FIREBASE_CONFIG;
 
@@ -146,6 +146,11 @@ class DemoTransport {
     }
     if (this.channel) this.channel.postMessage({ kind: "action", action });
   }
+
+  async fetchStats() { return null; }
+  async bumpStat() {}
+  async heartbeat() {}
+  async clearPresence() {}
 
   close() {
     if (this.channel) this.channel.close();
@@ -410,6 +415,90 @@ class FirebaseTransport {
     };
     tick();
     this.timer = setInterval(tick, 1500);
+  }
+
+  // counters + presence. every call fails soft: until the new
+  // rules are pasted these just return null and games never notice
+  async fetchStats() {
+    try {
+      const doc = await this.getStatus("stats/global");
+      const nowRes = await this.listPresence();
+      if (!doc.ok && nowRes === null) return null;
+      return {
+        visited: doc.ok && doc.doc ? Number(doc.doc.visited) || 0 : null,
+        played: doc.ok && doc.doc ? Number(doc.doc.played) || 0 : null,
+        now: nowRes,
+      };
+    } catch { return null; }
+  }
+
+  async listPresence() {
+    try {
+      await this.auth();
+      const res = await fetch(this.base() + "/presence?pageSize=100", { headers: this.headers() });
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => ({}));
+      const docs = (data.documents || []).map((d) => this.unfields(d.fields));
+      return freshPresenceCount(docs);
+    } catch { return null; }
+  }
+
+  // read, add one, write back guarded by the doc version so a
+  // clash retries instead of overwriting someone else's count.
+  // the rules only ever allow exactly +1 on one field
+  async bumpStat(field) {
+    try {
+      await this.auth();
+      for (let i = 0; i < 3; i++) {
+        const res = await fetch(this.base() + "/stats/global", { headers: this.headers() });
+        if (res.status === 404) {
+          const first = { visited: 0, played: 0, [field]: 1 };
+          const made = await fetch(this.base() + "/stats/global?currentDocument.exists=false", {
+            method: "PATCH", headers: this.headers(),
+            body: JSON.stringify({ fields: this.fields(first) }),
+          });
+          if (made.ok) return true;
+          continue;
+        }
+        if (!res.ok) return false;
+        const data = await res.json().catch(() => ({}));
+        const cur = this.unfields(data.fields);
+        const next = {
+          visited: Number(cur.visited) || 0,
+          played: Number(cur.played) || 0,
+        };
+        next[field] += 1;
+        const url = this.base() + "/stats/global?currentDocument.updateTime=" +
+          encodeURIComponent(data.updateTime || "");
+        const put = await fetch(url, {
+          method: "PATCH", headers: this.headers(),
+          body: JSON.stringify({ fields: this.fields(next) }),
+        });
+        if (put.ok) return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  // one doc per room, written by the host, no room code in it.
+  // readers only count docs fresher than ~100 seconds
+  async heartbeat(players) {
+    try {
+      await this.auth();
+      await this.put("presence/" + this.uid, {
+        n: Math.max(1, Math.min(12, Math.round(players) || 1)),
+        at: Date.now(),
+      });
+    } catch {}
+  }
+
+  async clearPresence() {
+    try {
+      await this.auth();
+      await fetch(this.base() + "/presence/" + this.uid, {
+        method: "DELETE", headers: this.headers(),
+      });
+    } catch {}
   }
 
   close() {
