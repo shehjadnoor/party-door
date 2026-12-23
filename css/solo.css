@@ -623,3 +623,18 @@
   }
 }
 .solo-groups-actions .solo-btn { white-space: nowrap; font-size: 14.5px; }
+
+/* daily end state: share grid is the loudest thing here */
+.solo-daily-end {
+  margin-top: 16px; padding: 18px; text-align: center;
+  background: var(--solo-paper); color: #141b4d;
+  border: 3px solid var(--solo-ink); box-shadow: 6px 6px 0 var(--solo-ink);
+}
+.solo-daily-end-big { font-size: 26px; font-weight: 800; margin: 0 0 6px; }
+.solo-daily-end p { margin: 6px 0; font-weight: 700; overflow-wrap: anywhere; }
+.solo-daily-pct { color: #b3261e; }
+.solo-share-loud {
+  display: block; width: 100%; margin-top: 14px;
+  font-size: 20px; padding: 16px 18px;
+}
+.solo-daily-end .solo-btn-paper { margin-top: 10px; }

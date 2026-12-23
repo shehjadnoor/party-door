@@ -1,6 +1,7 @@
 // run: node tests/run.mjs
 import { CONTENT } from "../js/content.js";
-import { CUSTOM_GAMES, GAMES, applyAction, cleanConfig, deckInfo, gameById, minPlayers, newPlayer, newSession } from "../js/games.js";
+import { CUSTOM_GAMES, GAMES, NO_POINT_GAMES, applyAction, cleanConfig, deckInfo, gameById, minPlayers, newPlayer, newSession, setContent } from "../js/games.js";
+setContent(CONTENT);
 import { STRINGS } from "../js/i18n.js";
 import {
   PACK_GAMES, checkActionSender, cleanPack, cleanPairDoc, cleanReveal, comebackTarget,
@@ -73,7 +74,7 @@ check("deep talk 30+", CONTENT.deepTalk.length >= 30);
 check("who am i 24", CONTENT.whoAmI.length >= 24 && CONTENT.whoAmI.every((x) => bilingual(x) && bilingual(x.tag)));
 
 // game catalogue coverage
-check("16 games", GAMES.length === 16);
+check("18 games", GAMES.length === 18);
 check("friends games exist", GAMES.filter((g) => g.paths.includes("friends")).length >= 10);
 check("partner games exist", GAMES.filter((g) => g.paths.includes("partner")).length >= 7);
 check("every game has how key", GAMES.every((g) => STRINGS.en[g.how] && STRINGS.bn[g.how]));
@@ -648,7 +649,7 @@ check("unique name with number fits cap",
   check("count missing is dash", formatCount(null, "en") === "—");
   const fs = await import("node:fs");
   const setup = fs.readFileSync(new URL("../SETUP_FIREBASE.md", import.meta.url), "utf8");
-  check("rules cap counter step at +1", setup.includes("resource.data.visited + 1"));
+  check("rules cap counter step at +1", setup.includes("resource.data.get('visited', 0) + 1"));
   check("rules presence owner only", setup.includes("uid == request.auth.uid"));
   const app = fs.readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
   check("footer star link present", app.includes("https://github.com/shehjadnoor/party-door"));
@@ -711,7 +712,7 @@ check("unique name with number fits cap",
   check("dvh viewport", css.includes("100dvh"));
   check("overscroll guarded in room", css.includes("html.in-room, body.in-room { overscroll-behavior-y: none; }"));
   check("tap targets 48", css.includes(".pill { min-height: 48px"));
-  check("assets v23 in index", index.includes("?v=23"));
+  check("assets v25 in index", index.includes("?v=25"));
 }
 
 // v10: flicker guard, pull-refresh scope, update banner, restore toast
@@ -726,7 +727,7 @@ check("unique name with number fits cap",
   check("pull refresh free outside room", !/^html \{[^}]*overscroll/m.test(css) && app.includes('classList.toggle("in-room", !!ui.session)'));
   check("update banner tap only", app.includes("updateNow") && app.includes("SKIP_WAITING") && sw.includes("SKIP_WAITING"));
   check("sw waits for tap", !sw.includes(".then(() => self.skipWaiting())"));
-  check("sw cache purge old", sw.includes("partydoor-v23") && sw.includes("caches.delete"));
+  check("sw cache purge old", sw.includes("partydoor-v25") && sw.includes("caches.delete"));
   check("update check periodic", app.includes("reg.update()") && app.includes("30 * 60 * 1000"));
   check("no forced reload on update", app.includes("if (updateTapped) location.reload()"));
   check("restore toast wording en", STRINGS.en.rejoin === "You're back — still in the room");
@@ -735,8 +736,8 @@ check("unique name with number fits cap",
   check("no beforeunload popup", !app.includes("beforeunload"));
   const modules = ["app", "games", "transport"].map((n) =>
     fs.readFileSync(new URL("../js/" + n + ".js", import.meta.url), "utf8")).join("\n");
-  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=23"'));
-  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=23") && sw.includes("js/transport.js?v=23"));
+  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=25"'));
+  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=25") && sw.includes("js/transport.js?v=25"));
 }
 
 
@@ -751,9 +752,9 @@ check("unique name with number fits cap",
   const index = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const sw = fs.readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 
-  check("assets v23", index.includes("?v=23") && !index.includes("?v=10"));
-  check("sw cache v23", sw.includes("partydoor-v23") && sw.includes("js/app.js?v=23"));
-  check("module imports v23", app.includes('from "./i18n.js?v=23"') && !app.includes("?v=10"));
+  check("assets v25", index.includes("?v=25") && !index.includes("?v=10"));
+  check("sw cache v25", sw.includes("partydoor-v25") && sw.includes("js/app.js?v=25"));
+  check("module imports v25", app.includes('from "./i18n.js?v=25"') && !app.includes("?v=10"));
 
   // avatars
   check("poster avatars 24+", POSTER_AVATARS.length >= 24);
@@ -1065,7 +1066,7 @@ check("unique name with number fits cap",
   const rd = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8");
   const app = rd("js/app.js"), styles = rd("css/styles.css"), soloCss = rd("css/solo.css");
   const solo = rd("js/solo.js"), index = rd("index.html");
-  check("assets v23", index.includes("?v=23"));
+  check("assets v25", index.includes("?v=25"));
   check("chat fab lifts above footer", app.includes("positionChatFab") && app.includes("obstacles"));
   check("chat fab hidden while card in view", app.includes("fab-hidden") && app.includes("ui.chatInView = inView"));
   check("chat collapses in place", app.includes("chatCollapse") && app.includes("collapsed"));
@@ -1143,7 +1144,7 @@ function makeCfg(gameId, path, count, cfg = {}) {
 }
 {
   // custom content for every party game, stripped from guests
-  check("custom covers all 16 games", CUSTOM_GAMES.length === 16
+  check("custom covers all 18 games", CUSTOM_GAMES.length === 18
     && GAMES.every((g) => CUSTOM_GAMES.includes(g.id)));
   const cases = [
     ["lie", "friends", 3, "MyQ? | MyA", (s) => s.data.prompt.q.en === "MyQ?" && s.data.prompt.a.en === "MyA"],
@@ -1511,7 +1512,7 @@ function makeCfg(gameId, path, count, cfg = {}) {
   check("grouped bubbles", app.includes("grouped") && css.includes(".chat-msg.grouped"));
   check("desktop chat sticks in side rail", css.includes(".side-col .chat-card { position: sticky;"));
   check("mobile chat full width below feed", css.includes("height: min(46dvh, 460px)"));
-  check("assets v23", readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("?v=23"));
+  check("assets v25", readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("?v=25"));
 }
 
 {
@@ -1867,7 +1868,7 @@ function makeCfg(gameId, path, count, cfg = {}) {
     app.includes("function publishRoom(session)") && app.includes("function sendRoomAction(action)")
     && app.includes("res.ok === false"));
   check("clock in secret/whoami play + hostPick",
-    app.includes('"hostPick"].includes(d.phase)')
+    app.includes('"hostPick", "reveal"].includes(d.phase)')
     && app.includes('d.phase === "play" && ["secret", "whoami"].includes(session.gameId)'));
   check("solo seconds spelled out in bangla",
     solo.includes('"১০ সেকেন্ড"') && solo.includes('L("s", " সেকেন্ড")')
@@ -1969,6 +1970,171 @@ function makeCfg(gameId, path, count, cfg = {}) {
     && app2.includes("pointsMatter"));
   // solo help headings must show the game name, not the raw id
   check("solo help title wired", app2.includes("SOLO_GAMES.find((g) => g.id === ui.helpId)"));
+}
+
+// v24: seo, lazy chunks, funnel, a11y, coming-soon cut
+{
+  const index = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  const games = readFileSync(new URL("../js/games.js", import.meta.url), "utf8");
+  const soloSrc = readFileSync(new URL("../js/solo.js", import.meta.url), "utf8");
+  const transport = readFileSync(new URL("../js/transport.js", import.meta.url), "utf8");
+  const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
+  const setup = readFileSync(new URL("../SETUP_FIREBASE.md", import.meta.url), "utf8");
+  const manifest = JSON.parse(readFileSync(new URL("../manifest.webmanifest", import.meta.url), "utf8"));
+  check("og + twitter + canonical", index.includes('property="og:image" content="https://shehjadnoor.github.io/party-door/assets/og.png"')
+    && index.includes('name="twitter:card" content="summary_large_image"')
+    && index.includes('rel="canonical" href="https://shehjadnoor.github.io/party-door/"'));
+  check("robots + sitemap", readFileSync(new URL("../robots.txt", import.meta.url), "utf8").includes("Sitemap: https://shehjadnoor.github.io/party-door/sitemap.xml")
+    && readFileSync(new URL("../sitemap.xml", import.meta.url), "utf8").includes("<loc>https://shehjadnoor.github.io/party-door/</loc>"));
+  check("manifest screenshots", Array.isArray(manifest.screenshots) && manifest.screenshots.length >= 2);
+  check("no static heavy imports in app", !app.includes('from "./content.js') && !app.includes('from "./solo.js')
+    && !app.includes('from "./help.js') && !games.includes('from "./content.js')
+    && !soloSrc.includes('from "./solo-content.js') && !soloSrc.includes('from "./help.js'));
+  check("lazy chunks dynamic import", app.includes('import("./content.js?v=25")')
+    && app.includes('import("./solo.js?v=25")') && app.includes('import("./solo-content.js?v=25")')
+    && app.includes('import("./help.js?v=25")') && app.includes('css/solo.css?v=25'));
+  check("solo css not on home", !index.includes('rel="stylesheet" href="css/solo.css'));
+  check("sw precaches shell only", sw.includes("partydoor-v25") && !sw.includes("js/content.js")
+    && !sw.includes("js/solo.js") && !sw.includes("js/help.js") && sw.includes("cache.match"));
+  check("coming soon cut", !app.includes("COMING_SOON") && !games.includes("COMING_SOON")
+    && !STRINGS.en.comingSoon && !STRINGS.bn.comingSoon);
+  check("quick start home", app.includes("quickStartHtml(path)") && app.includes('data-act="quickGame"')
+    && !!STRINGS.en.quickStart && !!STRINGS.bn.quickStart);
+  check("funnel counters wired", app.includes('bumpStat("rooms")') && app.includes('bumpStat("shares")')
+    && app.includes('bumpStat("daily")') && app.includes('bumpStat("visited")') && app.includes('bumpStat("played")')
+    && transport.includes('"rooms", "shares", "daily"'));
+  check("funnel rules in setup", setup.includes("'visited', 'played', 'rooms', 'shares', 'daily'")
+    && setup.includes("hasOnly(['stateJson', 'hostUid', 'expiresAt', 'updatedAt'])"));
+  check("a11y live + trap + skip", app.includes('role="status" aria-live="polite"')
+    && app.includes('role="log" aria-live="polite"') && app.includes("skip-link")
+    && app.includes('event.key === "Tab"'));
+  check("loading strings both langs", !!STRINGS.en.loading && !!STRINGS.bn.loading);
+}
+
+
+// v25: red/green flag, mind match, new year pack, daily end
+{
+  const flagTotal = Object.values(CONTENT.redGreen).reduce((a, v) => a + v.length, 0);
+  check("redgreen 80+ scenarios", flagTotal >= 80
+    && Object.values(CONTENT.redGreen).flat().every(bilingual));
+  const mindTotal = Object.values(CONTENT.mindMatch).reduce((a, v) => a + v.length, 0);
+  check("mindmatch categories bilingual", mindTotal >= 50
+    && Object.values(CONTENT.mindMatch).flat().every(bilingual));
+  const nyeTotal = Object.values(CONTENT.nye).reduce((a, v) => a + v.length, 0);
+  check("nye pack 60+ items", nyeTotal >= 60
+    && CONTENT.nye.wouldrather.every((x) => bilingual(x.a) && bilingual(x.b))
+    && [...CONTENT.nye.truth, ...CONTENT.nye.dare, ...CONTENT.nye.caption, ...CONTENT.nye.mostlikely].every(bilingual));
+  // no exact dupes inside any new deck, either language
+  const dupFree = (pool, key) => new Set(pool.map(key)).size === pool.length;
+  check("new decks dup free", Object.values(CONTENT.redGreen).every((d) =>
+      dupFree(d, (x) => x.en.toLowerCase()) && dupFree(d, (x) => x.bn))
+    && Object.values(CONTENT.mindMatch).every((d) => dupFree(d, (x) => x.en.toLowerCase()))
+    && dupFree(CONTENT.nye.truth, (x) => x.en.toLowerCase())
+    && dupFree(CONTENT.nye.mostlikely, (x) => x.en.toLowerCase()));
+  check("no standalone roj in new bn", ![...Object.values(CONTENT.redGreen).flat(),
+    ...Object.values(CONTENT.mindMatch).flat(), ...CONTENT.nye.truth, ...CONTENT.nye.dare]
+    .some((x) => /(^|\s)রোজ(\s|$)/.test(x.bn)));
+
+  // friends: strict majority points, reveal talk, then result
+  const s = makeCfg("redgreen", "friends", 4, { deck: "family" });
+  check("redgreen family deck", s.data.deck === "family" && s.data.phase === "vote"
+    && CONTENT.redGreen.family.some((x) => x.en === s.data.prompt.en));
+  const pubVote = publicSession(s);
+  check("flag votes hidden pre-reveal", !pubVote.data.votes || !Object.values(pubVote.data.votes).includes("red"));
+  ["red", "red", "green", "red"].forEach((v, i) =>
+    applyAction(s, { type: "flagVote", playerId: s.players[i].id, value: v }));
+  check("redgreen reveal split", s.data.phase === "reveal" && s.data.reveal.red === 3 && s.data.reveal.green === 1);
+  check("redgreen majority pays 50", s.players[0].score === 50 && s.players[2].score === 0);
+  check("redgreen reveal public", publicSession(s).data.reveal.red === 3);
+  applyAction(s, { type: "flagDone", playerId: s.hostId });
+  check("redgreen result + history", s.data.phase === "roundEnd" && s.flagHistory.length === 1);
+  // tie pays nobody, discuss off goes straight to result
+  const tie = makeCfg("redgreen", "friends", 4, { flagDiscuss: "off" });
+  ["red", "red", "green", "green"].forEach((v, i) =>
+    applyAction(tie, { type: "flagVote", playerId: tie.players[i].id, value: v }));
+  check("redgreen tie no points", tie.data.phase === "roundEnd" && tie.players.every((p) => p.score === 0)
+    && tie.data.result.majority === "");
+  // deck leak guard: friends cannot pick flirty, partner cannot pick family
+  check("flag decks never leak", cleanConfig({ deck: "flirty" }, { gameId: "redgreen", path: "friends" }).deck === "friends"
+    && cleanConfig({ deck: "family" }, { gameId: "redgreen", path: "partner" }).deck === "dating");
+  // partner: compat + streak, zero points, flirty separated
+  const couple = makeCfg("redgreen", "partner", 2, { deck: "flirty", flagDiscuss: "off" });
+  check("redgreen flirty partner only", couple.data.deck === "flirty"
+    && CONTENT.redGreen.flirty.some((x) => x.en === couple.data.prompt.en));
+  for (const p of couple.players) applyAction(couple, { type: "flagVote", playerId: p.id, value: "green" });
+  check("redgreen partner compat no points", couple.compat.matches === 1 && couple.streak === 1
+    && couple.players.every((p) => p.score === 0));
+  check("redgreen help scoring honest", helpFor("redgreen").scoring.en.includes("50 points")
+    && helpFor("redgreen").scoring.en.includes("no points"));
+
+  // mind match separate phones: countdown, type, judged match
+  const m = makeCfg("mindmatch", "partner", 2, { mindCat: "food", mindSecs: 3 });
+  check("mindmatch countdown", m.data.phase === "countdown"
+    && CONTENT.mindMatch.food.some((x) => x.en === m.data.prompt.en));
+  check("mindmatch early countdown blocked",
+    applyAction(m, { type: "countdownDone", playerId: m.hostId }).error === "phase");
+  m.data.endsAt = Date.now() - 1;
+  applyAction(m, { type: "countdownDone", playerId: m.hostId });
+  check("mindmatch typed phase", m.data.phase === "input");
+  applyAction(m, { type: "submit", playerId: m.players[0].id, value: "Fuchka" });
+  check("mindmatch word hidden pre-reveal",
+    !JSON.stringify(publicSession(m)).includes("Fuchka"));
+  applyAction(m, { type: "submit", playerId: m.players[1].id, value: "fuchka" });
+  check("mindmatch match streak no points", m.data.phase === "roundEnd" && m.data.result.matched === true
+    && m.compat.matches === 1 && m.streak === 1 && m.players.every((p) => p.score === 0)
+    && m.mindHistory.length === 1);
+  check("mindmatch in no-point games", NO_POINT_GAMES.includes("mindmatch")
+    && helpFor("mindmatch").scoring.en.includes("No points"));
+  // one phone: spoken judge
+  const host1 = newPlayer("A", "", true);
+  const one = newSession({ path: "partner", device: "one", gameId: "mindmatch", hostPlayer: host1 });
+  one.players.push(newPlayer("B"));
+  one.phase = "config";
+  applyAction(one, { type: "config", playerId: host1.id, value: { rounds: 2 } });
+  one.data.endsAt = Date.now() - 1;
+  applyAction(one, { type: "countdownDone", playerId: host1.id });
+  check("mindmatch one-phone judge phase", one.data.phase === "judge");
+  applyAction(one, { type: "judge", playerId: host1.id, value: "missed" });
+  check("mindmatch spoken miss", one.data.phase === "roundEnd" && one.data.result.matched === false
+    && one.data.result.spoken === true && one.streak === 0);
+
+  // nye toggle swaps pools in fitting games only
+  const nyeWyr = makeCfg("wouldrather", "partner", 2, { nye: "on" });
+  check("nye wouldrather pool", CONTENT.nye.wouldrather.some((x) => x.a.en === nyeWyr.data.prompt.a.en));
+  const nyeCap = makeCfg("caption", "friends", 3, { nye: "on" });
+  check("nye caption pool", CONTENT.nye.caption.some((x) => x.en === nyeCap.data.prompt.en));
+  const nyeMost = makeCfg("mostlikely", "friends", 3, { nye: "on" });
+  check("nye mostlikely pool", CONTENT.nye.mostlikely.some((x) => x.en === nyeMost.data.prompt.en));
+  const nyeTd = makeCfg("truthdare", "friends", 3, { nye: "on", deck: "friends" });
+  applyAction(nyeTd, { type: "spin", playerId: nyeTd.hostId });
+  applyAction(nyeTd, { type: "bottleDone", playerId: nyeTd.hostId });
+  applyAction(nyeTd, { type: "choose", playerId: nyeTd.data.currentId, value: "truth" });
+  check("nye truth pool", CONTENT.nye.truth.some((x) => x.en === nyeTd.data.card.en));
+  check("nye deckInfo counts", deckInfo(nyeWyr, { nye: "on" }).size === CONTENT.nye.wouldrather.length
+    && deckInfo(m, { mindCat: "mix" }).size === mindTotal);
+
+  // daily percentile maths + countdown helpers
+  const soloMod = await import("../js/solo.js");
+  check("daily buckets", soloMod.dailyBucketForScore(0) === 0 && soloMod.dailyBucketForScore(75) === 1
+    && soloMod.dailyBucketForScore(120) === 2 && soloMod.dailyBucketForScore(175) === 3
+    && soloMod.dailyBucketForScore(250) === 4);
+  check("daily percentile hidden under 20",
+    soloMod.dailyPercentile({ b0: 5, b1: 5, b2: 5, b3: 2, b4: 2 }, 4) === null
+    && soloMod.dailyPercentile(null, 2) === null);
+  const pct = soloMod.dailyPercentile({ b0: 10, b1: 10, b2: 10, b3: 5, b4: 5 }, 3);
+  check("daily percentile real maths", pct && pct.total === 40 && pct.pct === 81);
+  const ms = soloMod.msToNextDhakaDay(new Date("2026-12-23T12:00:00Z"));
+  check("dhaka countdown maths", ms === 6 * 3600000);
+  const app = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  const soloSrc = readFileSync(new URL("../js/solo.js", import.meta.url), "utf8");
+  const setup = readFileSync(new URL("../SETUP_FIREBASE.md", import.meta.url), "utf8");
+  check("daily end wired", soloSrc.includes("solo-daily-end") && soloSrc.includes("data-daily-countdown")
+    && soloSrc.includes("solo-share-loud") && app.includes("dailyBucket"));
+  check("daily rules in setup", setup.includes("match /daily/{day}")
+    && setup.includes("hasOnly(['b0', 'b1', 'b2', 'b3', 'b4'])"));
+  check("assets v25", app.includes('import("./content.js?v=25")')
+    && !app.includes('from "./content.js') && !app.includes('from "./solo.js'));
 }
 
 console.log("\n" + pass + " passed, " + fail + " failed");

@@ -10,13 +10,19 @@ import {
   createMemoryDeck, flipMemory, closeMemoryMisses,
   checkHigherLower, pickChallenger, wyrPercent, rngFromSeed,
   streakBadge, nextStreakMilestone, graphemes, dailyWordForDate, scoreWordGuess,
+  dailyBucketForScore, dailyPercentile, msToNextDhakaDay,
   createBotRound, botVotes, leagueStandings, leagueAddScore, wrapCardLines,
 } from "../js/solo.js";
-import {
+import * as soloContent from "../js/solo-content.js";
+import { setSoloContent, setSoloHelp } from "../js/solo.js";
+import { helpFor } from "../js/help.js";
+setSoloContent(soloContent);
+setSoloHelp(helpFor);
+const {
   GROUP_CATEGORIES, RIDDLES, QUIZ, WYR,
   HIGHER_LOWER_ITEMS, HIGHER_LOWER_PAIRS, SOLO_CONTENT_COUNTS,
   BOT_PLAYERS, BOT_WORDS, DAILY_WORDS,
-} from "../js/solo-content.js";
+} = soloContent;
 import { readFileSync } from "node:fs";
 
 let passed = 0;
@@ -636,6 +642,41 @@ check("factual audit guards", () => {
     const answers = [...content.matchAll(new RegExp('em\\("' + clue + '",\\s*"([^"]+)"', "g"))].map((m) => m[1]);
     assert.ok(answers.length >= 2 && new Set(answers).size === 1, clue + " " + answers);
   }
+});
+
+
+// v25 daily end: come back tomorrow, loud share, real pct only
+check("daily end state + percentile honesty", async () => {
+  assert.equal(dailyBucketForScore(260), 4);
+  assert.equal(dailyPercentile({ b0: 1, b1: 1, b2: 1, b3: 1, b4: 1 }, 4), null);
+  assert.ok(msToNextDhakaDay(new Date("2026-12-23T00:00:00Z")) > 0);
+  // daily playthrough above finished today in this storage
+  let calls = 0;
+  const solo = createSolo({
+    lang: () => "en", cue() {}, toast() {}, rerender() {},
+    dailyBucket: async () => { calls++; return { b0: 10, b1: 10, b2: 10, b3: 5, b4: 5 }; },
+  });
+  assert.equal(solo.dailyStatus().allDone, true);
+  let shelf = solo.renderShelf();
+  assert.ok(shelf.includes("All 3 done today!"), shelf.slice(0, 600));
+  assert.ok(shelf.includes("Come back tomorrow"));
+  assert.ok(shelf.includes("data-daily-countdown"));
+  assert.ok(shelf.includes("solo-share-loud"));
+  await new Promise((r) => setTimeout(r, 20));
+  shelf = solo.renderShelf();
+  assert.ok(shelf.includes("Better than"), shelf.slice(0, 900));
+  assert.ok(calls >= 1);
+  // thin data: percentile disappears, nothing fake
+  const thin = createSolo({
+    lang: () => "bn", cue() {}, toast() {}, rerender() {},
+    dailyBucket: async () => ({ b0: 1, b1: 1, b2: 1, b3: 0, b4: 0 }),
+  });
+  thin.renderShelf();
+  await new Promise((r) => setTimeout(r, 20));
+  const bnShelf = thin.renderShelf();
+  assert.ok(bnShelf.includes("আজকের ৩টাই শেষ!"));
+  assert.ok(bnShelf.includes("কাল আবার এসো"));
+  assert.ok(!bnShelf.includes("চেয়ে ভালো"), bnShelf.slice(0, 900));
 });
 
 await Promise.all(pendingChecks);

@@ -1118,6 +1118,88 @@ HELP.pack = {
   },
 };
 
+HELP.redgreen = {
+  goal: {
+    en: "A scenario appears. Is it a red flag or a green flag? Vote in secret, then see how the room split.",
+    bn: "একটা ঘটনা আসবে। এটা রেড ফ্ল্যাগ নাকি গ্রিন ফ্ল্যাগ? গোপনে ভোট দাও, তারপর দেখো সবাই কীভাবে ভাগ হলো।",
+  },
+  steps: {
+    en: [
+      "Read the scenario and tap Red flag or Green flag. Nobody sees your vote yet.",
+      "When everyone has voted, the split opens: how many red, how many green, who picked what.",
+      "Talk it out. The fun is defending your flag, especially when you are the only one.",
+      "Friends and family decks stay clean. Partner decks are Dating, or Flirty if you both pick it.",
+    ],
+    bn: [
+      "ঘটনাটা পড়ে রেড ফ্ল্যাগ বা গ্রিন ফ্ল্যাগ চাপো। তোমার ভোট এখনো কেউ দেখবে না।",
+      "সবার ভোট হয়ে গেলে ভাগটা খুলবে: কয়টা রেড, কয়টা গ্রিন, কে কোনটা বেছেছে।",
+      "আড্ডায় বোঝাও। নিজের ফ্ল্যাগের পক্ষে কথা বলাটাই মজা, বিশেষ করে তুমি একা হলে।",
+      "বন্ধু আর পরিবারের ডেক পরিষ্কার থাকে। পার্টনারের ডেক ডেটিং, কিংবা দুইজনই চাইলে ফ্লার্টি।",
+    ],
+  },
+  controls: {
+    en: "Tap one flag to lock it. On one phone, pass it around. The host taps Done talking after the reveal.",
+    bn: "একটা ফ্ল্যাগ চেপে লক করো। এক ফোনে হাতে হাতে ঘোরাও। রিভিলের পর হোস্ট 'কথা শেষ' চাপবে।",
+  },
+  scoring: {
+    en: "Friends: the strict majority side gets 50 points each, a tie pays nobody — the room judged it, so points are fair. Partner: no points, because two people have no majority. Same flag builds your match % and streak instead.",
+    bn: "বন্ধুদের খেলায়: সংখ্যাগরিষ্ঠ পক্ষের সবাই ৫০ পয়েন্ট করে পাবে, টাই হলে কেউ পাবে না — ঘরই বিচার করেছে, তাই পয়েন্টটা ন্যায্য। পার্টনারের খেলায় পয়েন্ট নেই, কারণ দুইজনের সংখ্যাগরিষ্ঠ হয় না। একই ফ্ল্যাগ হলে মিলের % আর স্ট্রিক বাড়বে।",
+  },
+  example: {
+    en: "“They cancel plans but send biryani.” Three green, one red. The red voter now has to defend that in the adda.",
+    bn: "“প্ল্যান বাতিল করে, কিন্তু বিরিয়ানি পাঠায়।” তিনটা গ্রিন, একটা রেড। রেড দেওয়া জনকে এখন আড্ডায় সেটা বোঝাতে হবে।",
+  },
+  hint: {
+    en: "Vote what you honestly think, not what the room will pick. The split is the game.",
+    bn: "ঘর কী বাছবে সেটা না ভেবে, সত্যি যা মনে হয় তাই ভোট দাও। ভাগটাই খেলা।",
+  },
+  extra: {
+    en: "Host can turn the reveal talk time off, set an answer timer, or use your own scenarios, one per line.",
+    bn: "হোস্ট রিভিলের কথা বলার সময় বন্ধ করতে পারে, উত্তর দেওয়ার টাইমার সেট করতে পারে, কিংবা নিজের ঘটনা দিতে পারে, এক লাইনে একটা।",
+  },
+};
+HELP.mindmatch = {
+  goal: {
+    en: "A category appears. On zero, both of you say one word from it. Same word means your minds match.",
+    bn: "একটা ক্যাটাগরি আসবে। শূন্য গুনলেই দুইজন সেই ক্যাটাগরির একটা শব্দ বলবে। একই শব্দ মানেই মনের মিল।",
+  },
+  steps: {
+    en: [
+      "Read the category and think of one word. Do not say it yet.",
+      "Count down together. On zero, say your word out loud at the same time.",
+      "One phone: tap Matched or Missed honestly after you both shout.",
+      "Separate phones: type the word you would say and lock it. The match is judged for you.",
+    ],
+    bn: [
+      "ক্যাটাগরিটা পড়ে একটা শব্দ ভাবো। এখনই বলো না।",
+      "একসাথে উল্টা গুনো। শূন্যে দুইজন একই সময়ে শব্দটা মুখে বলো।",
+      "এক ফোনে: দুইজন বলার পর সত্যি করে 'মিলে গেছে' বা 'মিলল না' চাপো।",
+      "আলাদা ফোনে: যে শব্দটা বলতে সেটা লিখে লক করো। মিলটা বিচার হয়ে যাবে।",
+    ],
+  },
+  controls: {
+    en: "Separate phones type and lock. One phone shouts, then taps the judge buttons.",
+    bn: "আলাদা ফোনে লিখে লক করো। এক ফোনে মুখে বলে বিচারের বাটন চাপো।",
+  },
+  scoring: {
+    en: "No points. Nobody is right or wrong here, so match % and your streak are the result.",
+    bn: "পয়েন্ট নেই। এখানে কেউ ঠিক বা ভুল না, তাই মিলের % আর স্ট্রিকই রেজাল্ট।",
+  },
+  example: {
+    en: "Category: a street food. Three, two, one… both shout “fuchka”. That is a match.",
+    bn: "ক্যাটাগরি: স্ট্রিট ফুড। তিন, দুই, এক… দুইজনই বললে “ফুচকা”। মিলে গেছে!",
+  },
+  hint: {
+    en: "Pick the first word that comes to mind. Your partner probably thought of the same obvious one.",
+    bn: "মাথায় প্রথম যে শব্দটা আসে সেটাই নাও। পার্টনারও হয়তো ওই সহজটাই ভেবেছে।",
+  },
+  extra: {
+    en: "Pick a category — food, BD life, home, feelings, fun — or mix them. Countdown can be 3 or 5 seconds. Your own categories work too, one per line.",
+    bn: "ক্যাটাগরি বেছে নাও — খাবার, বাংলাদেশের জীবন, বাসা, অনুভূতি, মজা — কিংবা সব মিক্স। কাউন্টডাউন ৩ বা ৫ সেকেন্ড হতে পারে। নিজের ক্যাটাগরিও দেওয়া যায়, এক লাইনে একটা।",
+  },
+};
+
+
 // wave 1 depth notes, shown under the steps
 const EXTRA = {
   faking: { en: "New options: category is shown to everyone, speaking order is random and an impostor never speaks first. Host can add 2-3 impostors, give impostors a close word, turn on a hint, or add Mr. White (no word at all, guesses at the end if caught). Your own prompts work too, one word per line.", bn: "নতুন অপশন: ক্যাটাগরি সবাই দেখতে পায়, বলার পালা র‍্যান্ডম আর ফাঁকিবাজ কখনো প্রথমে বলে না। হোস্ট ২-৩ জন ফাঁকিবাজ, কাছাকাছি শব্দ, হিন্ট, কিংবা মিস্টার হোয়াইট (কোনো শব্দই নাই, ধরা পড়লে শেষে আন্দাজ) চালু করতে পারে। নিজের শব্দও দেওয়া যায়, এক লাইনে একটা।" },

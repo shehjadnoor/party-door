@@ -48,14 +48,25 @@ What the rules enforce:
   through `rooms/{code}/handover/{uid}`, readable only by that
   player, and the rules let that player take over as host.
 - Rooms cannot be listed, so codes cannot be harvested.
-- `stats/global` holds the visited / games-started counters.
-  Anyone signed in can read it, but writes may only add exactly
-  1 to one counter — nobody can set it to a fake number.
+- `stats/global` holds the funnel counters: visited, played
+  (games started), rooms (created), shares (share tapped),
+  daily (Daily 3 finished). Counts only, no room codes, no
+  names. Anyone signed in can read it, but writes may only add
+  exactly 1 to one counter — nobody can set it to a fake number.
+  Until the v24 rules below are pasted, visited/played keep
+  counting and the three new counters are refused quietly;
+  play is never blocked either way.
 - `wyr/{itemId}` holds the would-you-rather vote split
   (`a` / `b`). Anyone signed in can read one item, writes
   may only add exactly 1 to one side — nobody can set a
   fake percentage. Until these rules are pasted, the app
   shows this-phone-only votes and says so.
+- `daily/{date}` holds the Daily 3 score buckets
+  (`b0`..`b4`, score ranges only, no names). Anyone signed
+  in can read one day, writes may only add exactly 1 to one
+  bucket. The app shows a percentile only after 20 real
+  finishes that day. Until the v25 rules below are pasted,
+  no percentile is shown at all — never a fake one.
 - `pairs/{code}` is the async couples daily question. The
   public doc only holds names, who has locked an answer,
   a hash of each locked answer, and — once both are done —
@@ -165,6 +176,34 @@ above are what protect the data. Never share service-account keys.
   limit. If spam ever matters, that needs App Check or a
   backend, which this design deliberately avoids.
 
+## v24 note (funnel counters + tighter room docs)
+
+Paste the full rules below once. Changes from v23: `stats/global`
+grows rooms/shares/daily funnel counters (still exactly +1 per
+write, old doc migrates on first bump), and room/private/
+handover/action docs now reject extra fields and wrong types
+(`hasOnly` + int checks), so a tampered client cannot stash
+unbounded extra data in a room doc. Before that paste the app
+still plays fine: visited/played keep counting in the old shape,
+the three new counters are refused quietly, and room writes
+already match the tighter shape. Known limits that rules alone
+cannot fix, unchanged: a signed-in phone can bump a counter
+repeatedly (no rate limit without a backend), can probe 6-digit
+codes one by one, can drop action docs into a room it knows
+(host ignores non-players), and `presence` listing exposes
+anonymous uids with a player count (needed for now-playing).
+
+## v25 note (daily score buckets)
+
+Paste the full rules below once. The only rules change from
+v24 is the new `daily/{date}` block for Daily 3 score
+buckets (exactly +1 on one bucket per write, same trust
+model as `stats/global` and `wyr/{itemId}`). Before that
+paste everything still plays: the daily end screen simply
+shows no percentile. Red/Green Flag, Mind Match and the
+New Year pack need no rules change; they travel in the
+existing room state.
+
 ## Rules to paste
 
 ```
@@ -184,12 +223,18 @@ service cloud.firestore {
       allow get: if signedIn();
       allow list: if false;
       allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['stateJson', 'hostUid', 'expiresAt', 'updatedAt'])
         && request.resource.data.hostUid == request.auth.uid
         && request.resource.data.stateJson is string
-        && request.resource.data.stateJson.size() < 200000;
+        && request.resource.data.stateJson.size() < 200000
+        && request.resource.data.expiresAt is int
+        && request.resource.data.updatedAt is int;
       allow update: if signedIn()
+        && request.resource.data.keys().hasOnly(['stateJson', 'hostUid', 'expiresAt', 'updatedAt'])
         && request.resource.data.stateJson is string
         && request.resource.data.stateJson.size() < 200000
+        && request.resource.data.expiresAt is int
+        && request.resource.data.updatedAt is int
         && (
           (resource.data.hostUid == request.auth.uid
             && request.resource.data.hostUid == resource.data.hostUid)
@@ -205,7 +250,9 @@ service cloud.firestore {
         allow list: if false;
         allow create, update: if signedIn()
           && roomData(code).hostUid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['secretJson', 'ownerUid'])
           && request.resource.data.ownerUid is string
+          && request.resource.data.ownerUid.size() <= 128
           && request.resource.data.secretJson is string
           && request.resource.data.secretJson.size() < 10000;
         allow delete: if signedIn() && roomData(code).hostUid == request.auth.uid;
@@ -217,7 +264,9 @@ service cloud.firestore {
         allow list: if false;
         allow create, update: if signedIn()
           && roomData(code).hostUid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['stateJson', 'ownerUid'])
           && request.resource.data.ownerUid is string
+          && request.resource.data.ownerUid.size() <= 128
           && request.resource.data.stateJson is string
           && request.resource.data.stateJson.size() < 200000;
         allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
@@ -226,23 +275,51 @@ service cloud.firestore {
     }
 
     match /stats/global {
+      // funnel counters, counts only. exactly +1 on one
+      // counter per write, the rest untouched. a missing
+      // field counts as 0, so the old visited/played doc
+      // grows the new fields on their first bump
       allow get: if signedIn();
       allow list: if false;
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['visited', 'played'])
-        && request.resource.data.visited is int
-        && request.resource.data.played is int
-        && ((request.resource.data.visited == 1 && request.resource.data.played == 0)
-          || (request.resource.data.visited == 0 && request.resource.data.played == 1));
-      // exactly +1 on one counter, the other untouched
+        && request.resource.data.keys().hasOnly(['visited', 'played', 'rooms', 'shares', 'daily'])
+        && request.resource.data.get('visited', 0) is int
+        && request.resource.data.get('played', 0) is int
+        && request.resource.data.get('rooms', 0) is int
+        && request.resource.data.get('shares', 0) is int
+        && request.resource.data.get('daily', 0) is int
+        && request.resource.data.get('visited', 0) >= 0
+        && request.resource.data.get('played', 0) >= 0
+        && request.resource.data.get('rooms', 0) >= 0
+        && request.resource.data.get('shares', 0) >= 0
+        && request.resource.data.get('daily', 0) >= 0
+        && request.resource.data.get('visited', 0)
+          + request.resource.data.get('played', 0)
+          + request.resource.data.get('rooms', 0)
+          + request.resource.data.get('shares', 0)
+          + request.resource.data.get('daily', 0) == 1;
       allow update: if signedIn()
-        && request.resource.data.keys().hasOnly(['visited', 'played'])
-        && request.resource.data.visited is int
-        && request.resource.data.played is int
-        && ((request.resource.data.visited == resource.data.visited + 1
-              && request.resource.data.played == resource.data.played)
-          || (request.resource.data.played == resource.data.played + 1
-              && request.resource.data.visited == resource.data.visited));
+        && request.resource.data.keys().hasOnly(['visited', 'played', 'rooms', 'shares', 'daily'])
+        && request.resource.data.get('visited', 0) is int
+        && request.resource.data.get('played', 0) is int
+        && request.resource.data.get('rooms', 0) is int
+        && request.resource.data.get('shares', 0) is int
+        && request.resource.data.get('daily', 0) is int
+        && request.resource.data.get('visited', 0) >= resource.data.get('visited', 0)
+        && request.resource.data.get('visited', 0) <= resource.data.get('visited', 0) + 1
+        && request.resource.data.get('played', 0) >= resource.data.get('played', 0)
+        && request.resource.data.get('played', 0) <= resource.data.get('played', 0) + 1
+        && request.resource.data.get('rooms', 0) >= resource.data.get('rooms', 0)
+        && request.resource.data.get('rooms', 0) <= resource.data.get('rooms', 0) + 1
+        && request.resource.data.get('shares', 0) >= resource.data.get('shares', 0)
+        && request.resource.data.get('shares', 0) <= resource.data.get('shares', 0) + 1
+        && request.resource.data.get('daily', 0) >= resource.data.get('daily', 0)
+        && request.resource.data.get('daily', 0) <= resource.data.get('daily', 0) + 1
+        && (request.resource.data.get('visited', 0) - resource.data.get('visited', 0))
+          + (request.resource.data.get('played', 0) - resource.data.get('played', 0))
+          + (request.resource.data.get('rooms', 0) - resource.data.get('rooms', 0))
+          + (request.resource.data.get('shares', 0) - resource.data.get('shares', 0))
+          + (request.resource.data.get('daily', 0) - resource.data.get('daily', 0)) == 1;
       allow delete: if false;
     }
 
@@ -266,6 +343,54 @@ service cloud.firestore {
               && request.resource.data.b == resource.data.b)
           || (request.resource.data.b == resource.data.b + 1
               && request.resource.data.a == resource.data.a));
+      allow delete: if false;
+    }
+
+match /daily/{day} {
+      // daily 3 score buckets, exactly +1 on one bucket.
+      // counts only, the date is the doc name
+      allow get: if signedIn()
+        && day.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}');
+      allow list: if false;
+      allow create: if signedIn()
+        && day.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+        && request.resource.data.keys().hasOnly(['b0', 'b1', 'b2', 'b3', 'b4'])
+        && request.resource.data.b0 is int
+        && request.resource.data.b1 is int
+        && request.resource.data.b2 is int
+        && request.resource.data.b3 is int
+        && request.resource.data.b4 is int
+        && request.resource.data.b0 >= 0
+        && request.resource.data.b1 >= 0
+        && request.resource.data.b2 >= 0
+        && request.resource.data.b3 >= 0
+        && request.resource.data.b4 >= 0
+        && request.resource.data.b0 + request.resource.data.b1
+          + request.resource.data.b2 + request.resource.data.b3
+          + request.resource.data.b4 == 1;
+      allow update: if signedIn()
+        && day.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+        && request.resource.data.keys().hasOnly(['b0', 'b1', 'b2', 'b3', 'b4'])
+        && request.resource.data.b0 is int
+        && request.resource.data.b1 is int
+        && request.resource.data.b2 is int
+        && request.resource.data.b3 is int
+        && request.resource.data.b4 is int
+        && request.resource.data.b0 >= resource.data.b0
+        && request.resource.data.b0 <= resource.data.b0 + 1
+        && request.resource.data.b1 >= resource.data.b1
+        && request.resource.data.b1 <= resource.data.b1 + 1
+        && request.resource.data.b2 >= resource.data.b2
+        && request.resource.data.b2 <= resource.data.b2 + 1
+        && request.resource.data.b3 >= resource.data.b3
+        && request.resource.data.b3 <= resource.data.b3 + 1
+        && request.resource.data.b4 >= resource.data.b4
+        && request.resource.data.b4 <= resource.data.b4 + 1
+        && (request.resource.data.b0 - resource.data.b0)
+          + (request.resource.data.b1 - resource.data.b1)
+          + (request.resource.data.b2 - resource.data.b2)
+          + (request.resource.data.b3 - resource.data.b3)
+          + (request.resource.data.b4 - resource.data.b4) == 1;
       allow delete: if false;
     }
 
@@ -461,9 +586,11 @@ service cloud.firestore {
     match /rooms/{code} {
       match /actions/{actionId} {
         allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['actionJson', 'fromUid', 'at'])
           && request.resource.data.fromUid == request.auth.uid
           && request.resource.data.actionJson is string
-          && request.resource.data.actionJson.size() < 20000;
+          && request.resource.data.actionJson.size() < 20000
+          && request.resource.data.at is int;
         allow get, list, delete: if signedIn()
           && roomData(code).hostUid == request.auth.uid;
         allow update: if false;

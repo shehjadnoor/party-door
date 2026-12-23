@@ -1,6 +1,6 @@
 // room sync. demo = tabs on one device. firebase = real separate phones.
-import { FIREBASE_CONFIG } from "./firebase-config.js?v=23";
-import { REACTIONS, cleanAvatar, cleanChatList, freshPresenceCount, num, sanitizeSessionNumbers } from "./logic.js?v=23";
+import { FIREBASE_CONFIG } from "./firebase-config.js?v=25";
+import { REACTIONS, cleanAvatar, cleanChatList, freshPresenceCount, num, sanitizeSessionNumbers } from "./logic.js?v=25";
 
 export const IS_LIVE = !!FIREBASE_CONFIG;
 
@@ -253,6 +253,7 @@ export class DemoTransport {
   async fetchStats() { return null; }
   async bumpStat() {}
   async voteWyr() { return null; }
+  async dailyBucket() { return null; }
   async heartbeat() {}
   async clearPresence() {}
 
@@ -808,9 +809,14 @@ export class FirebaseTransport {
       const doc = await this.getStatus("stats/global");
       const nowRes = await this.listPresence();
       if (!doc.ok && nowRes === null) return null;
+      const numOrNull = (v) => doc.ok && doc.doc && v != null ? Number(v) || 0 : null;
       return {
-        visited: doc.ok && doc.doc ? Number(doc.doc.visited) || 0 : null,
-        played: doc.ok && doc.doc ? Number(doc.doc.played) || 0 : null,
+        visited: numOrNull(doc.doc && doc.doc.visited),
+        played: numOrNull(doc.doc && doc.doc.played),
+        // funnel fields stay internal, home strip is unchanged
+        rooms: numOrNull(doc.doc && doc.doc.rooms),
+        shares: numOrNull(doc.doc && doc.doc.shares),
+        daily: numOrNull(doc.doc && doc.doc.daily),
         now: nowRes,
       };
     } catch { return null; }
@@ -831,26 +837,41 @@ export class FirebaseTransport {
   // clash retries instead of overwriting someone else's count.
   // the rules only ever allow exactly +1 on one field
   async bumpStat(field) {
+    // only these counters exist, +1 each, nothing personal
+    if (!["visited", "played", "rooms", "shares", "daily"].includes(field)) return false;
     try {
       await this.auth();
       for (let i = 0; i < 3; i++) {
         const res = await this.fetchT(this.base() + "/stats/global", { headers: this.headers() });
         if (res.status === 404) {
-          const first = { visited: 0, played: 0, [field]: 1 };
+          const first = { visited: 0, played: 0, rooms: 0, shares: 0, daily: 0, [field]: 1 };
           const made = await this.fetchT(this.base() + "/stats/global?currentDocument.exists=false", {
             method: "PATCH", headers: this.headers(),
             body: JSON.stringify({ fields: this.fields(first) }),
           });
           if (made.ok) return true;
+          // old rules only know visited/played: fall back so a
+          // fresh project still counts those two
+          if (field === "visited" || field === "played") {
+            const oldShape = { visited: 0, played: 0, [field]: 1 };
+            const retry = await this.fetchT(this.base() + "/stats/global?currentDocument.exists=false", {
+              method: "PATCH", headers: this.headers(),
+              body: JSON.stringify({ fields: this.fields(oldShape) }),
+            });
+            if (retry.ok) return true;
+          }
           continue;
         }
         if (!res.ok) return false;
         const data = await res.json().catch(() => ({}));
         const cur = this.unfields(data.fields);
-        const next = {
-          visited: Number(cur.visited) || 0,
-          played: Number(cur.played) || 0,
-        };
+        // only fields already on the doc, plus the one being
+        // bumped. that keeps visited/played working before
+        // the v24 rules paste adds the funnel fields
+        const next = {};
+        for (const k of ["visited", "played", "rooms", "shares", "daily"]) {
+          if (k in cur || k === field) next[k] = Number(cur[k]) || 0;
+        }
         next[field] += 1;
         const url = this.base() + "/stats/global?currentDocument.updateTime=" +
           encodeURIComponent(data.updateTime || "");
@@ -901,6 +922,56 @@ export class FirebaseTransport {
         if (put.ok) return next;
         if (put.status === 403) return null;
         // version clash: someone voted at the same moment, retry
+      }
+    } catch {}
+    return null;
+  }
+
+  // daily score buckets: daily/{date} holds {b0..b4}, one
+  // +1 per finished Daily 3, same trust model as stats.
+  // submit=false only reads, for showing the percentile on
+  // a later visit without counting the same day twice.
+  // until the v25 rules are pasted this returns null and
+  // the ui shows no percentile at all, never a fake one
+  async dailyBucket(date, bucket, submit = true) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ""))) return null;
+    const field = "b" + bucket;
+    if (!["b0", "b1", "b2", "b3", "b4"].includes(field)) return null;
+    const shape = (doc) => ({
+      b0: Number(doc.b0) || 0, b1: Number(doc.b1) || 0,
+      b2: Number(doc.b2) || 0, b3: Number(doc.b3) || 0,
+      b4: Number(doc.b4) || 0,
+    });
+    try {
+      await this.auth();
+      for (let i = 0; i < 4; i++) {
+        const res = await this.fetchT(this.base() + "/daily/" + date, { headers: this.headers() });
+        if (res.status === 404) {
+          if (!submit) return null;
+          const first = { b0: 0, b1: 0, b2: 0, b3: 0, b4: 0, [field]: 1 };
+          const made = await this.fetchT(this.base() + "/daily/" + date + "?currentDocument.exists=false", {
+            method: "PATCH", headers: this.headers(),
+            body: JSON.stringify({ fields: this.fields(first) }),
+          });
+          if (made.ok) return first;
+          if (made.status === 403) return null;
+          continue;
+        }
+        if (res.status === 403) return null;
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => ({}));
+        const cur = shape(this.unfields(data.fields));
+        if (!submit) return cur;
+        const next = { ...cur, [field]: cur[field] + 1 };
+        const url = this.base() + "/daily/" + date + "?currentDocument.updateTime=" +
+          encodeURIComponent(data.updateTime || "");
+        const put = await this.fetchT(url, {
+          method: "PATCH", headers: this.headers(),
+          body: JSON.stringify({ fields: this.fields(next) }),
+        });
+        if (put.ok) return next;
+        if (put.status === 403) return null;
+        // version clash: someone finished at the same moment
       }
     } catch {}
     return null;

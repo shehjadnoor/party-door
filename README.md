@@ -6,7 +6,7 @@ One code. Every party game.
 
 **Play live: https://shehjadnoor.github.io/party-door/**
 
-16 party games for friends, cousins and couples, plus a solo shelf
+18 party games for friends, cousins and couples, plus a solo shelf
 for when you are alone. Host makes a room,
 everyone joins with a 6-digit code. No invite links, no signup,
 no install. Bangla first, English one tap away.
@@ -33,12 +33,14 @@ no install. Bangla first, English one tap away.
 
 Friends: Who's Faking?, Secret Missions, Lie & Vote, Two Truths & a Lie,
 Caption Clash, Most Likely To, Truth or Dare, Forehead Guess, Bomb Pass,
-Emoji Decode, Just One Clue, Who Am I? Duel.
+Emoji Decode, Just One Clue, Who Am I? Duel, Red or Green Flag?
 
 Partner: Know Me?, Would You Rather, Truth or Dare, Maybe Faking?,
-Who Am I? Duel, Secret Missions, Deep Talk, Two Truths & a Lie, Emoji Decode.
+Who Am I? Duel, Secret Missions, Deep Talk, Two Truths & a Lie, Emoji Decode,
+Red or Green Flag?, Mind Match.
 
-Coming soon: Code Duo, Draw Chain, Werewolf Night.
+Seasonal বছর শেষ / New Year pack toggles into Would You Rather,
+Truth or Dare, Caption Clash and Most Likely To.
 
 Solo (একা খেলো, no room needed): Daily Groups, Daily Riddle and
 Daily Quiz 10 — same puzzle for everyone each day, streak with a

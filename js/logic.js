@@ -430,7 +430,7 @@ export function buildShareText(lang, { game = "", rows = [], compat = null, url 
 // in games.js, kept here so pack cleaning stays pure
 export const PACK_GAMES = ["faking", "secret", "lie", "twotruths", "maybe", "caption",
   "mostlikely", "truthdare", "forehead", "bomb", "emoji", "justone", "knowme",
-  "wouldrather", "whoami", "deeptalk"];
+  "wouldrather", "whoami", "deeptalk", "redgreen", "mindmatch"];
 export const PACK_MAX_ITEMS = 40;
 export const PACK_MAX_CHARS = 140;
 export const PACK_MAX_JSON = 6000;

@@ -1,12 +1,14 @@
-// cache the app shell so one-phone mode works offline
-const CACHE = "partydoor-v23";
+// cache the app shell so one-phone mode works offline.
+// heavy chunks (content, solo, help) are not precached:
+// they runtime-cache on first use, so home stays light
+// and a game already opened still works offline after
+const CACHE = "partydoor-v25";
 const FONT_CACHE = "partydoor-fonts-v1";
 const FILES = [
-  ".", "index.html", "css/styles.css?v=23", "js/app.js?v=23",
-  "js/content.js?v=23", "js/games.js?v=23", "js/i18n.js?v=23",
-  "js/logic.js?v=23", "js/transport.js?v=23",
-  "js/firebase-config.js?v=23", "js/solo.js?v=23",
-  "js/solo-content.js?v=23", "js/help.js?v=23", "css/solo.css?v=23", "assets/logo.svg",
+  ".", "index.html", "css/styles.css?v=25", "js/app.js?v=25",
+  "js/games.js?v=25", "js/i18n.js?v=25",
+  "js/logic.js?v=25", "js/transport.js?v=25",
+  "js/firebase-config.js?v=25", "assets/logo.svg",
   "assets/icon-192.png", "assets/icon-512.png", "manifest.webmanifest",
 ];
 self.addEventListener("install", (event) => {
@@ -43,17 +45,20 @@ self.addEventListener("fetch", (event) => {
     );
     return;
   }
-  // room sync traffic is never cached, only our own files
+  // room sync traffic is never cached, only our own files.
+  // cache-first for our versioned files (shell + lazy chunks
+  // once seen), network refresh in the background
   if (url.origin !== self.location.origin) return;
   event.respondWith(
-    fetch(event.request)
-      .then((res) => {
-        if (res.ok) {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(event.request, copy)).catch(() => {});
-        }
-        return res;
-      })
-      .catch(() => caches.match(event.request))
+    caches.open(CACHE).then(async (cache) => {
+      const hit = await cache.match(event.request);
+      const net = fetch(event.request)
+        .then((res) => {
+          if (res.ok) cache.put(event.request, res.clone()).catch(() => {});
+          return res;
+        })
+        .catch(() => hit);
+      return hit || net;
+    })
   );
 });

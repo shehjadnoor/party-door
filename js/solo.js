@@ -1,12 +1,21 @@
 // solo mode: daily 3 plus anytime boredom games.
 // parent routes data-act="solo:..." to handle() and calls
 // mount(id) after each render, unmount() on the way out.
-import {
-  GROUP_CATEGORIES, RIDDLES, QUIZ, WYR,
-  HIGHER_LOWER_ITEMS, HIGHER_LOWER_PAIRS, MEMORY_SYMBOLS,
-  BOT_PLAYERS, BOT_WORDS, DAILY_WORDS,
-} from "./solo-content.js?v=23";
-import { helpFor } from "./help.js?v=23";
+// content + help load late (see app.js), solo entry only
+let GROUP_CATEGORIES = [], RIDDLES = [], QUIZ = [], WYR = [];
+let HIGHER_LOWER_ITEMS = [], HIGHER_LOWER_PAIRS = [], MEMORY_SYMBOLS = [];
+let BOT_PLAYERS = [], BOT_WORDS = [], DAILY_WORDS = [];
+let helpFor = () => null;
+export function setSoloContent(c) {
+  GROUP_CATEGORIES = c.GROUP_CATEGORIES || []; RIDDLES = c.RIDDLES || [];
+  QUIZ = c.QUIZ || []; WYR = c.WYR || [];
+  HIGHER_LOWER_ITEMS = c.HIGHER_LOWER_ITEMS || [];
+  HIGHER_LOWER_PAIRS = c.HIGHER_LOWER_PAIRS || [];
+  MEMORY_SYMBOLS = c.MEMORY_SYMBOLS || [];
+  BOT_PLAYERS = c.BOT_PLAYERS || []; BOT_WORDS = c.BOT_WORDS || [];
+  DAILY_WORDS = c.DAILY_WORDS || [];
+}
+export function setSoloHelp(fn) { helpFor = fn; }
 
 export const SOLO_GAMES = [
   { id: "daily-groups", kind: "daily", mins: 4, tone: "marigold", mark: "16",
@@ -365,6 +374,30 @@ export function wyrPercent(a, b) {
   if (!total) return { aPct: 0, bPct: 0, total: 0 };
   const aPct = Math.round(((Number(a) || 0) / total) * 100);
   return { aPct, bPct: 100 - aPct, total };
+}
+// daily score buckets for the real percentile. score is
+// quiz*10 + riddle points + 50 for groups, max about 250.
+// percentile is only shown with enough real finishes,
+// never invented: below the floor it returns null
+export const DAILY_PCT_MIN = 20;
+export function dailyBucketForScore(score) {
+  const n = Number(score) || 0;
+  return n >= 200 ? 4 : n >= 150 ? 3 : n >= 100 ? 2 : n >= 50 ? 1 : 0;
+}
+export function dailyPercentile(counts, bucket) {
+  if (!counts) return null;
+  const rows = [0, 1, 2, 3, 4].map((i) => Math.max(0, Number(counts["b" + i]) || 0));
+  const total = rows.reduce((a, b) => a + b, 0);
+  if (total < DAILY_PCT_MIN) return null;
+  const below = rows.slice(0, bucket).reduce((a, b) => a + b, 0);
+  const pct = Math.round(((below + rows[bucket] / 2) / total) * 100);
+  return { pct: Math.max(1, Math.min(99, pct)), total };
+}
+// dhaka is utc+6 all year, so next midnight is plain maths
+export function msToNextDhakaDay(now = new Date()) {
+  const dhaka = new Date(now.getTime() + 6 * 3600000);
+  const next = Date.UTC(dhaka.getUTCFullYear(), dhaka.getUTCMonth(), dhaka.getUTCDate() + 1);
+  return Math.max(0, next - 6 * 3600000 - now.getTime());
 }
 export function checkHigherLower(current, challenger, choice) {
   if (!current || !challenger || current.value === challenger.value) return false;
@@ -852,9 +885,15 @@ export function createSolo(ctx = {}) {
   }
 
   let celebrated = storeGet("pd_solo_milestone", "");
+  let dailyCounted = "";
   function saveDaily() {
     storeSet("pd_solo_daily", daily);
     const done = dailyDone();
+    // funnel: daily 3 finished, once per day per phone
+    if (done.count === 3 && dailyCounted !== daily.date) {
+      dailyCounted = daily.date;
+      try { ctx.onDailyDone && ctx.onDailyDone(daily.date); } catch {}
+    }
     if (done.count === 3) {
       streak = applyDailyCompletion(streak, daily.date);
       storeSet("pd_solo_streak", streak);
@@ -895,6 +934,79 @@ export function createSolo(ctx = {}) {
       badge: streakBadge(eff.count),
       nextMilestone: nextStreakMilestone(eff.count),
     };
+  }
+  // real percentile from score buckets. submit once per
+  // day (flag only set when the write lands), read after
+  // that. no rules pasted = null = nothing shown
+  let dailyPct = storeGet("pd_daily_pct", null);
+  let dailyPctTried = "";
+  function ensureDailyPercentile() {
+    const status = dailyStatus();
+    if (!status.allDone || typeof ctx.dailyBucket !== "function") return;
+    const key = status.date;
+    if (dailyPctTried === key) return;
+    dailyPctTried = key;
+    const bucket = dailyBucketForScore(dailyScore());
+    let submitted = false;
+    try { submitted = localStorage.getItem("pd_daily_bucket") === status.date; } catch {}
+    Promise.resolve(ctx.dailyBucket(status.date, bucket, !submitted))
+      .then((counts) => {
+        if (!counts) return;
+        if (!submitted) {
+          try { localStorage.setItem("pd_daily_bucket", status.date); } catch {}
+        }
+        const found = dailyPercentile(counts, bucket);
+        dailyPct = found ? { date: status.date, ...found } : null;
+        storeSet("pd_daily_pct", dailyPct);
+        if (found) rerender();
+      }).catch(() => {});
+  }
+  function dailyCountdownText() {
+    const ms = msToNextDhakaDay();
+    const totalSecs = Math.floor(ms / 1000);
+    const h = Math.floor(totalSecs / 3600);
+    const m = Math.floor((totalSecs % 3600) / 60);
+    const sec = totalSecs % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    const raw = h + ":" + pad(m) + ":" + pad(sec);
+    return lang() === "bn"
+      ? raw.replace(/[0-9]/g, (d) => "০১২৩৪৫৬৭৮৯"[Number(d)])
+      : raw;
+  }
+  let dailyTick = 0;
+  function startDailyTick() {
+    if (typeof document === "undefined" || dailyTick) return;
+    dailyTick = setInterval(() => {
+      const el = document.querySelector("[data-daily-countdown]");
+      if (!el) { clearInterval(dailyTick); dailyTick = 0; return; }
+      el.textContent = dailyCountdownText();
+      if (msToNextDhakaDay() < 1000) rerender();
+    }, 1000);
+  }
+  function dailyEndHtml(status) {
+    if (!status.allDone) return "";
+    ensureDailyPercentile();
+    startDailyTick();
+    const next = addDays(status.date, 1);
+    const pct = dailyPct && dailyPct.date === status.date ? dailyPct : null;
+    const marks = DAILY_IDS.map((id) => status.done[id] ? "🟩" : "⬜").join("");
+    return `<div class="solo-daily-end" role="status">
+      <p class="solo-daily-end-big">${esc(L("All 3 done today!", "আজকের ৩টাই শেষ!"))}</p>
+      <p class="solo-sharegrid" aria-hidden="true">${marks}</p>
+      <p>${esc(L(`Score ${fmt(dailyScore())} pts · Streak ${fmt(status.streak)} days`,
+        `স্কোর ${fmt(dailyScore())} পয়েন্ট · ধারা ${fmt(status.streak)} দিন`))}
+      ${status.freezeAvailable
+        ? " · " + esc(L("1 free freeze this week", "এই সপ্তাহে ১টা ফ্রি ফ্রিজ"))
+        : " · " + esc(L("Freeze used this week", "এই সপ্তাহের ফ্রিজ শেষ"))}</p>
+      ${pct ? `<p class="solo-daily-pct">${esc(L(
+        `Better than ${fmt(pct.pct)}% of today's ${fmt(pct.total)} finishers`,
+        `আজ শেষ করা ${fmt(pct.total)} জনের মধ্যে ${fmt(pct.pct)}%-এর চেয়ে ভালো`))}</p>` : ""}
+      <p>${esc(L("Come back tomorrow", "কাল আবার এসো"))} · ${esc(next)}
+        · ${esc(L("new Daily 3 in", "নতুন আজকের ৩টা আসবে"))}
+        <strong data-daily-countdown>${esc(dailyCountdownText())}</strong></p>
+      <button type="button" class="solo-btn solo-btn-coral solo-share-loud" data-act="solo:share" data-v="daily">${esc(L("Share today's grid", "আজকের গ্রিড শেয়ার করো"))}</button>
+      <button type="button" class="solo-btn solo-btn-paper" data-act="solo:shareCard" data-v="daily">${esc(L("PNG card", "ছবির কার্ড"))}</button>
+    </div>`;
   }
   let league = storeGet("pd_solo_league", {});
   function leagueHtml(status) {
@@ -1042,11 +1154,17 @@ export function createSolo(ctx = {}) {
         : (bn ? "বটদের ফাঁকিবাজটা পালিয়ে গেল" : "The bot impostor got away");
       return `${head}\n${line}`;
     }
-    // whole daily card
+    // whole daily card, spoiler free grid first
     const status = dailyStatus();
     const marks = DAILY_IDS.map((id) => status.done[id] ? "🟩" : "⬜").join("");
     const quizLine = daily.quiz.status !== "playing" ? ` · ${bn ? "কুইজ" : "Quiz"} ${fmt(quizScore())}/${fmt(10)}` : "";
-    return `${head}\n${marks} ${fmt(status.count)}/${fmt(3)}${quizLine}\n${bn ? `ধারা ${fmt(status.streak)} দিন` : `Streak ${status.streak} days`}`;
+    const grid = daily.groups.guesses && daily.groups.guesses.length
+      ? "\n" + groupsShareGrid(groupsBoardForDate(daily.date), daily.groups.guesses) : "";
+    const pct = dailyPct && dailyPct.date === daily.date ? dailyPct : null;
+    const pctLine = pct
+      ? "\n" + (bn ? `আজ শেষ করা ${fmt(pct.total)} জনের মধ্যে ${fmt(pct.pct)}%-এর চেয়ে ভালো`
+        : `Better than ${fmt(pct.pct)}% of today's ${fmt(pct.total)} finishers`) : "";
+    return `${head}\n${marks} ${fmt(status.count)}/${fmt(3)}${quizLine}${grid}\n${bn ? `স্কোর ${fmt(dailyScore())} · ধারা ${fmt(status.streak)} দিন` : `Score ${fmt(dailyScore())} · Streak ${status.streak} days`}${pctLine}`;
   }
   function shareTextFor(kind) {
     const raw = shareTextRaw(kind);
@@ -1241,7 +1359,8 @@ export function createSolo(ctx = {}) {
       <h3 class="solo-section">${esc(L("Daily 3", "আজকের ৩টা"))}</h3>
       <p class="solo-note">${esc(L("Same puzzles for everyone today. Finish all 3 to keep the streak.", "আজ সবার জন্য একই পাজল। ধারা ধরে রাখতে ৩টাই শেষ করো।"))}</p>
       <div class="solo-rows">${dailyRows}</div>
-      ${status.count ? `<div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-marigold" data-act="solo:share" data-v="daily">${esc(L("Share today's card", "আজকের কার্ড শেয়ার করো"))}</button></div>` : ""}
+      ${status.allDone ? dailyEndHtml(status)
+        : status.count ? `<div class="solo-btnrow"><button type="button" class="solo-btn solo-btn-marigold" data-act="solo:share" data-v="daily">${esc(L("Share today's card", "আজকের কার্ড শেয়ার করো"))}</button></div>` : ""}
       ${leagueHtml(status)}
       <h3 class="solo-section">${esc(L("Anytime", "যেকোনো সময়"))}</h3>
       <div class="solo-grid">${anytimeCards}</div>
@@ -2614,5 +2733,5 @@ export function createSolo(ctx = {}) {
     }
   }
 
-  return { renderShelf, renderGame, handle, mount, unmount, dailyStatus, shareTextFor };
+  return { renderShelf, renderGame, handle, mount, unmount, dailyStatus, dailyScore, shareTextFor };
 }

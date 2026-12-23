@@ -1,10 +1,14 @@
 // game list + round engine. host (or the one phone) runs this.
-import { CONTENT } from "./content.js?v=23";
+// content loads late (see app.js). the engine only needs
+// it when a round starts, not to show the home screen
+let CONTENT = null;
+export function setContent(c) { CONTENT = c; }
+export function contentReady() { return !!CONTENT; }
 import {
   CHAT_MAX_MSGS, CHAT_RATE_MS, POSTER_AVATARS, QUICK_PHRASES, REACTIONS,
   addScore, cleanAvatar, cleanChatText, comebackTarget, guessMatches, isAvatarValue, normalize, num,
   parseCustomWords, pick, shuffle, sortedPlayers, survivingClues, topVoted, uniqueName,
-} from "./logic.js?v=23";
+} from "./logic.js?v=25";
 
 export { POSTER_AVATARS, REACTIONS };
 
@@ -25,19 +29,19 @@ export const GAMES = [
   { id: "wouldrather", icon: "⚖️", mood: "know", paths: ["partner"], min: 2, max: 2, mins: 6, name: { en: "Would You Rather", bn: "কোনটা বেছে নেবে" }, how: "ratherHelp" },
   { id: "whoami", icon: "❓", mood: "know", paths: ["friends", "partner"], min: 2, max: 8, mins: 10, name: { en: "Who Am I? Duel", bn: "আমি কে? দ্বৈরথ" }, how: "whoAmIHelp" },
   { id: "deeptalk", icon: "🌙", mood: "know", paths: ["partner"], min: 2, max: 2, mins: 10, name: { en: "Deep Talk", bn: "গভীর কথা" }, how: "deepHelp" },
+  { id: "redgreen", icon: "🚩", mood: "know", paths: ["friends", "partner"], min: 2, max: 12, mins: 6, name: { en: "Red or Green Flag?", bn: "রেড নাকি গ্রিন ফ্ল্যাগ?" }, how: "redGreenHelp" },
+  { id: "mindmatch", icon: "🧠", mood: "quick", paths: ["partner"], min: 2, max: 2, mins: 5, name: { en: "Mind Match", bn: "মনের মিল" }, how: "mindMatchHelp" },
 ];
 
-export const COMING_SOON = [
-  { id: "codeduo", icon: "🧩", mood: "know", name: { en: "Code Duo", bn: "কোড ডুয়ো" } },
-  { id: "drawchain", icon: "🎨", mood: "laugh", name: { en: "Draw Chain", bn: "আঁকার চেইন" } },
-  { id: "werewolf", icon: "🐺", mood: "bluff", name: { en: "Werewolf Night", bn: "নেকড়ে রাত" } },
-];
 
 // no winner to judge here: match %, team score or the
 // talk itself is the result, so points would only tie
-export const NO_POINT_GAMES = ["wouldrather", "deeptalk", "justone"];
+export const NO_POINT_GAMES = ["wouldrather", "deeptalk", "justone", "mindmatch"];
 export function pointsMatter(session) {
   if (!session || NO_POINT_GAMES.includes(session.gameId)) return false;
+  // two people cannot have a majority: partner flags are
+  // compat + streak only, friends vote points are below
+  if (session.gameId === "redgreen" && session.path === "partner") return false;
   return ((session.data && session.data.config) || {}).scoring !== "off";
 }
 
@@ -70,7 +74,7 @@ export function newSession({ path, device, gameId, hostPlayer, code = "", maxPla
     hostId: hostPlayer ? hostPlayer.id : "",
     players: hostPlayer ? [hostPlayer] : [],
     phase: "lobby", round: 0, totalRounds: 3,
-    feed: [], data: {}, compat: { matches: 0, total: 0 }, streak: 0, wyrHistory: [], tdTurns: {},
+    feed: [], data: {}, compat: { matches: 0, total: 0 }, streak: 0, wyrHistory: [], flagHistory: [], mindHistory: [], tdTurns: {},
     createdAt: Date.now(), expiresAt: Date.now() + 2 * 60 * 60 * 1000,
     locked: false, joinLock: false, paused: false, pausedAt: 0,
     chat: [], chatOn: true, chatAt: {}, reactions: [], reactAt: {},
@@ -217,6 +221,10 @@ export function allowedDecks(session) {
     return session.path === "partner" ? ["sweet", "flirty", "bold"] : ["friends", "family", "cousin"];
   }
   if (session.gameId === "wouldrather") return ["sweet", "funny", "flirty", "tenBut", "redFlag", "bdLife"];
+  // flag decks never leak: flirty is partner-only, family clean
+  if (session.gameId === "redgreen") {
+    return session.path === "partner" ? ["dating", "flirty"] : ["friends", "family"];
+  }
   return DECKS;
 }
 
@@ -272,6 +280,11 @@ export function cleanConfig(config = {}, session = null) {
   out.secretSplit = onOff(config.secretSplit);
   out.secretReveal = onOff(config.secretReveal);
   out.bombMode = ["classic", "hearts", "teams"].includes(config.bombMode) ? config.bombMode : "classic";
+  out.flagDiscuss = config.flagDiscuss === "off" ? "off" : "on";
+  out.mindCat = ["mix", "food", "bd", "home", "feelings", "fun"].includes(config.mindCat) ? config.mindCat : "mix";
+  out.mindSecs = [3, 5].includes(Math.round(Number(config.mindSecs))) ? Math.round(Number(config.mindSecs)) : 3;
+  // seasonal pack toggle, only games with a nye pool use it
+  out.nye = onOff(config.nye);
   return out;
 }
 
@@ -291,6 +304,8 @@ export function applyConfig(session, config = {}) {
   session.compat = { matches: 0, total: 0 };
   session.streak = 0;
   session.wyrHistory = [];
+  session.flagHistory = [];
+  session.mindHistory = [];
   session.tdTurns = {};
   session.stats = {};
   session.againVotes = {};
@@ -334,6 +349,8 @@ export function rematch(session) {
   session.compat = { matches: 0, total: 0 };
   session.streak = 0;
   session.wyrHistory = [];
+  session.flagHistory = [];
+  session.mindHistory = [];
   session.tdTurns = {};
   session.stats = {};
   session.againVotes = {};
@@ -384,12 +401,14 @@ const CUSTOM_SHAPES = {
   whoami: (line) => { const [name, tag] = splitLine(line); return { en: name, bn: name, tag: { en: tag || "Custom", bn: tag || "নিজের" } }; },
   wouldrather: (line) => { const [a, b] = splitLine(line); return { a: { en: a, bn: a }, b: { en: b || a, bn: b || a } }; },
   maybe: (line) => ({ en: line, bn: line }),
+  redgreen: (line) => ({ en: line, bn: line }),
+  mindmatch: (line) => ({ en: line, bn: line }),
   twotruths: (line) => ({ en: line, bn: line }),
   faking: (line) => ({ en: line, bn: line }),
 };
 export const CUSTOM_GAMES = ["faking", "secret", "lie", "twotruths", "maybe", "caption",
   "mostlikely", "truthdare", "forehead", "bomb", "emoji", "justone", "knowme",
-  "wouldrather", "whoami", "deeptalk"];
+  "wouldrather", "whoami", "deeptalk", "redgreen", "mindmatch"];
 function customFor(session) {
   const shape = CUSTOM_SHAPES[session.gameId];
   return shape ? customPool(session, shape) : null;
@@ -403,6 +422,7 @@ export function deckInfo(session, config = {}) {
     const n = cfg.customPrompts.split("\n").filter(Boolean).length;
     return { size: n, remaining: n, custom: true };
   }
+  if (!CONTENT) return { size: 0, remaining: 0, custom: false, loading: true };
   let pool = [];
   switch (session && session.gameId) {
     case "faking":
@@ -415,9 +435,10 @@ export function deckInfo(session, config = {}) {
     case "secret": pool = session.path === "partner" ? CONTENT.secretMissions.couple : CONTENT.secretMissions.friends; break;
     case "lie": pool = cfg.lieDeck === "aboutUs" ? CONTENT.lieAboutUs : CONTENT.lie; break;
     case "twotruths": pool = CONTENT.twoTruthsStarters; break;
-    case "caption": pool = CONTENT.caption; break;
-    case "mostlikely": pool = CONTENT.mostLikely; break;
+    case "caption": pool = cfg.nye === "on" ? CONTENT.nye.caption : CONTENT.caption; break;
+    case "mostlikely": pool = cfg.nye === "on" ? CONTENT.nye.mostlikely : CONTENT.mostLikely; break;
     case "truthdare": {
+      if (cfg.nye === "on") { pool = [...CONTENT.nye.truth, ...CONTENT.nye.dare]; break; }
       const deck = CONTENT.truthDare[cfg.deck] || CONTENT.truthDare.friends;
       pool = [...deck.truth, ...deck.dare];
       break;
@@ -427,7 +448,16 @@ export function deckInfo(session, config = {}) {
     case "emoji": pool = cfg.emojiCat === "all" ? CONTENT.emoji : CONTENT.emojiDecks[cfg.emojiCat] || CONTENT.emoji; break;
     case "justone": pool = CONTENT.justOne; break;
     case "knowme": pool = cfg.knowStage === "mix" ? CONTENT.knowMe : CONTENT.knowMeDecks[cfg.knowStage] || CONTENT.knowMe; break;
-    case "wouldrather": pool = cfg.deck === "bdLife" ? CONTENT.wouldRatherBd : CONTENT.wouldRather[cfg.deck] || CONTENT.wouldRather.sweet; break;
+    case "wouldrather":
+      pool = cfg.nye === "on" ? CONTENT.nye.wouldrather
+        : cfg.deck === "bdLife" ? CONTENT.wouldRatherBd : CONTENT.wouldRather[cfg.deck] || CONTENT.wouldRather.sweet;
+      break;
+    case "redgreen": pool = CONTENT.redGreen[cfg.deck] || CONTENT.redGreen.friends; break;
+    case "mindmatch":
+      pool = cfg.mindCat === "mix"
+        ? Object.values(CONTENT.mindMatch).flat()
+        : CONTENT.mindMatch[cfg.mindCat] || [];
+      break;
     case "whoami": pool = CONTENT.whoAmI; break;
     case "deeptalk":
       pool = cfg.deepDeck === "light" ? CONTENT.deepTalkDecks.light
@@ -441,11 +471,13 @@ export function deckInfo(session, config = {}) {
   const keyByGame = {
     faking: cfg.mode === "location" ? "loc" : cfg.mode === "number" ? "num" : "fake" + cfg.pack,
     maybe: "maybe", secret: "mission", lie: "lie" + cfg.lieDeck, twotruths: "twoStarter",
-    caption: "caption", mostlikely: "most", forehead: "fore", bomb: "bomb",
+    caption: cfg.nye === "on" ? "nyeCaption" : "caption",
+    mostlikely: cfg.nye === "on" ? "nyeMost" : "most", forehead: "fore", bomb: "bomb",
     emoji: "emoji" + cfg.emojiCat, justone: "just", knowme: "know" + cfg.knowStage,
-    wouldrather: "rather" + cfg.deck, whoami: "who",
+    wouldrather: cfg.nye === "on" ? "nyeRather" : "rather" + cfg.deck, whoami: "who",
+    redgreen: "flag" + cfg.deck, mindmatch: "mind" + cfg.mindCat,
     deeptalk: "deep" + (cfg.deepDeck === "ladder" ? "light" : cfg.deepDeck),
-    truthdare: "td" + cfg.deck + "truth",
+    truthdare: cfg.nye === "on" ? "nyeTruth" : "td" + cfg.deck + "truth",
   };
   const usedList = session && session.used ? session.used[keyByGame[session.gameId]] : null;
   const usedCount = Array.isArray(usedList) ? usedList.length : 0;
@@ -461,7 +493,8 @@ function initRound(session) {
   // team games and two-player games sit this out
   if (config.comeback !== "off" && config.scoring !== "off"
     && session.totalRounds >= 2 && session.round >= session.totalRounds
-    && !["justone", "wouldrather", "deeptalk", "forehead", "whoami", "truthdare"].includes(session.gameId)) {
+    && !["justone", "wouldrather", "deeptalk", "forehead", "whoami", "truthdare", "mindmatch"].includes(session.gameId)
+    && !(session.gameId === "redgreen" && session.path === "partner")) {
     const target = comebackTarget(session.players);
     if (target) {
       d.comeback = { pid: target.id, earned: 0 };
@@ -658,7 +691,8 @@ function initRound(session) {
     }
     case "caption":
       d.crownVotes = {};
-      d.prompt = fresh(session, "caption", customPool(session, (t) => ({ en: t, bn: t })) || CONTENT.caption);
+      d.prompt = fresh(session, config.nye === "on" ? "nyeCaption" : "caption",
+        customPool(session, (t) => ({ en: t, bn: t })) || (config.nye === "on" ? CONTENT.nye.caption : CONTENT.caption));
       d.phase = "input";
       armAnswerTimer(session);
       break;
@@ -670,7 +704,8 @@ function initRound(session) {
       break;
     }
     case "mostlikely":
-      d.prompt = fresh(session, "most", customPool(session, (t) => ({ en: t, bn: t })) || CONTENT.mostLikely);
+      d.prompt = fresh(session, config.nye === "on" ? "nyeMost" : "most",
+        customPool(session, (t) => ({ en: t, bn: t })) || (config.nye === "on" ? CONTENT.nye.mostlikely : CONTENT.mostLikely));
       if (config.countdown === "on") {
         // 3-2-1 pointing countdown before anyone can vote
         d.phase = "countdown";
@@ -745,8 +780,9 @@ function initRound(session) {
       const decks = allowedDecks(session);
       const deck = decks.includes(config.deck) ? config.deck : "sweet";
       d.deck = deck;
-      d.prompt = fresh(session, "rather" + deck,
-        customFor(session) || (deck === "bdLife" ? CONTENT.wouldRatherBd : CONTENT.wouldRather[deck] || CONTENT.wouldRather.sweet));
+      d.prompt = fresh(session, config.nye === "on" ? "nyeRather" : "rather" + deck,
+        customFor(session) || (config.nye === "on" ? CONTENT.nye.wouldrather
+          : deck === "bdLife" ? CONTENT.wouldRatherBd : CONTENT.wouldRather[deck] || CONTENT.wouldRather.sweet));
       d.phase = "pick";
       armAnswerTimer(session);
       break;
@@ -767,6 +803,25 @@ function initRound(session) {
       }
       d.phase = "play";
       armAnswerTimer(session);
+      break;
+    }
+    case "redgreen": {
+      const decks = allowedDecks(session);
+      d.deck = decks.includes(config.deck) ? config.deck : decks[0];
+      d.prompt = fresh(session, "flag" + d.deck,
+        customFor(session) || CONTENT.redGreen[d.deck] || CONTENT.redGreen.friends);
+      d.phase = "vote";
+      armAnswerTimer(session);
+      break;
+    }
+    case "mindmatch": {
+      d.mindCat = config.mindCat || "mix";
+      const pool = customFor(session) || (d.mindCat === "mix"
+        ? Object.values(CONTENT.mindMatch).flat()
+        : CONTENT.mindMatch[d.mindCat] || CONTENT.mindMatch.food);
+      d.prompt = fresh(session, "mind" + d.mindCat, pool);
+      d.phase = "countdown";
+      d.endsAt = Date.now() + (num(config.mindSecs, 3) || 3) * 1000;
       break;
     }
     default:
@@ -1063,6 +1118,93 @@ function finishWouldRather(session) {
   endRound(session, result);
 }
 
+// flags: friends get majority-match points (the room judged
+// it, strict majority only, tie pays nobody). partner gets
+// compat + streak, no points: two people have no majority
+function finishRedGreen(session) {
+  const d = session.data;
+  const votes = { ...(d.votes || {}) };
+  const entries = Object.entries(votes).filter(([id]) => player(session, id));
+  if (!entries.length) { endRound(session, { skipped: true }); return; }
+  const red = entries.filter(([, v]) => v === "red").length;
+  const green = entries.filter(([, v]) => v === "green").length;
+  const majority = red > green ? "red" : green > red ? "green" : "";
+  const same = red === 0 || green === 0;
+  scoreOnce(session, () => {
+    if (session.path === "partner") {
+      session.compat = session.compat || { matches: 0, total: 0 };
+      session.compat.total += 1;
+      if (same) {
+        session.compat.matches += 1;
+        session.streak = num(session.streak, 0) + 1;
+      } else session.streak = 0;
+    } else if (majority) {
+      for (const [id, v] of entries) {
+        if (v === majority) { score(session, id, 50); bumpStat(session, id, "sharp"); }
+      }
+    }
+    session.flagHistory = session.flagHistory || [];
+    session.flagHistory.push({
+      round: session.round, prompt: d.prompt, votes, red, green,
+      majority, same, streak: num(session.streak, 0),
+      matches: session.compat ? num(session.compat.matches, 0) : 0,
+      total: session.compat ? num(session.compat.total, 0) : 0,
+    });
+  });
+  const result = {
+    prompt: d.prompt, votes, red, green, majority, same,
+    deck: d.deck, history: session.flagHistory,
+    matches: session.compat ? num(session.compat.matches, 0) : 0,
+    total: session.compat ? num(session.compat.total, 0) : 0,
+    streak: num(session.streak, 0),
+  };
+  // reveal + talk first, result card after. reveal is public
+  // on purpose, the split is the discussion starter
+  if ((d.config || {}).flagDiscuss === "on" && d.phase !== "reveal") {
+    d.reveal = result;
+    d.phase = "reveal";
+    d.endsAt = Date.now() + (num((d.config || {}).discussSecs, 60) || 60) * 1000;
+    feed(session, "🚩", "Flags revealed — talk it out", "ফ্ল্যাগ খুলেছে — আড্ডায় বোঝাও");
+    return;
+  }
+  endRound(session, result);
+}
+
+// mind match: no points, match % + streak is the result
+function finishMindMatch(session, judged) {
+  const d = session.data;
+  const subs = { ...(d.submissions || {}) };
+  const words = session.players.map((pl) => String(subs[pl.id] || ""));
+  let matched;
+  if (typeof judged === "boolean") matched = judged;
+  else {
+    if (words.length < 2 || !words[0] || !words[1]) { endRound(session, { skipped: true }); return; }
+    matched = normalize(words[0]) === normalize(words[1]) || guessMatches(words[0], [words[1]]);
+  }
+  scoreOnce(session, () => {
+    session.compat = session.compat || { matches: 0, total: 0 };
+    session.compat.total += 1;
+    if (matched) {
+      session.compat.matches += 1;
+      session.streak = num(session.streak, 0) + 1;
+      for (const pl of session.players) bumpStat(session, pl.id, "know");
+    } else session.streak = 0;
+    session.mindHistory = session.mindHistory || [];
+    session.mindHistory.push({
+      round: session.round, prompt: d.prompt, submissions: subs,
+      matched, streak: num(session.streak, 0),
+      matches: num(session.compat.matches, 0), total: num(session.compat.total, 0),
+    });
+  });
+  endRound(session, {
+    prompt: d.prompt, submissions: subs, matched,
+    spoken: typeof judged === "boolean",
+    history: session.mindHistory,
+    matches: num(session.compat.matches, 0), total: num(session.compat.total, 0),
+    streak: num(session.streak, 0),
+  });
+}
+
 function openJustOneGuess(session) {
   const d = session.data;
   const clues = Object.entries(d.submissions).map(([id, text]) => ({ id, text }));
@@ -1122,6 +1264,12 @@ function settleProgress(session) {
       break;
     case "wouldrather":
       if (d.phase === "pick" && session.players.length >= 2 && allIn(session, d.submissions)) finishWouldRather(session);
+      break;
+    case "redgreen":
+      if (d.phase === "vote" && allIn(session, d.votes)) finishRedGreen(session);
+      break;
+    case "mindmatch":
+      if (d.phase === "input" && session.players.length >= 2 && allIn(session, d.submissions)) finishMindMatch(session);
       break;
   }
 }
@@ -1299,8 +1447,21 @@ export function forceAdvance(session) {
   const endSkipped = () => endRound(session, { skipped: true });
   switch (d.phase) {
     case "countdown":
-      d.phase = session.device === "one" ? "hostPick" : "vote";
-      armAnswerTimer(session);
+      if (session.gameId === "mindmatch") {
+        // one phone shouts it, separate phones type it
+        if (session.device === "one") { d.phase = "judge"; dropDeadline(session); }
+        else { d.phase = "input"; armAnswerTimer(session); }
+      } else {
+        d.phase = session.device === "one" ? "hostPick" : "vote";
+        armAnswerTimer(session);
+      }
+      return true;
+    case "reveal":
+      endRound(session, d.reveal || { skipped: true });
+      delete d.reveal;
+      return true;
+    case "judge":
+      endSkipped();
       return true;
     case "revealCountdown":
       endRound(session, d.pendingResult || { skipped: true });
@@ -1354,7 +1515,8 @@ export function forceAdvance(session) {
       return true;
     case "input": {
       const count = Object.keys(d.submissions || {}).length;
-      if ((session.gameId === "caption" || session.gameId === "lie") && count >= 2) buildVoteOptions(session);
+      if (session.gameId === "mindmatch" && count >= 2) finishMindMatch(session);
+      else if ((session.gameId === "caption" || session.gameId === "lie") && count >= 2) buildVoteOptions(session);
       else if (session.gameId === "knowme" && count >= 2) finishKnowMe(session);
       else if (session.gameId === "deeptalk" && count >= 2) {
         endRound(session, { prompt: d.prompt, submissions: d.submissions });
@@ -1367,6 +1529,7 @@ export function forceAdvance(session) {
       else if (session.gameId === "caption") finishCaption(session);
       else if (session.gameId === "lie") finishLie(session);
       else if (session.gameId === "mostlikely") finishMostLikely(session);
+      else if (session.gameId === "redgreen") finishRedGreen(session);
       else if (session.gameId === "twotruths") finishTwoTruths(session);
       else endSkipped();
       return true;
@@ -1878,7 +2041,9 @@ export function applyAction(session, action) {
         const deck = CONTENT.truthDare[d.deck] || CONTENT.truthDare.friends;
         const nameCards = (CONTENT.tdNameCards[session.path === "partner" ? "partner" : "friends"] || {})[value] || [];
         let pool = customPool(session, (t) => ({ en: t, bn: t }))
-          || [...(deck[value] || deck.truth), ...nameCards];
+          || ((d.config || {}).nye === "on"
+            ? [...(CONTENT.nye[value] || CONTENT.nye.truth)]
+            : [...(deck[value] || deck.truth), ...nameCards]);
         if ((d.config || {}).tdHere === "on") {
           // doable right here: drop cards needing calls, props,
           // going outside, photos or singing to strangers
@@ -1888,7 +2053,8 @@ export function applyAction(session, action) {
             String(c.en).toLowerCase().includes(w) || String(c.bn).includes(w)));
           if (here.length >= 5) pool = here;
         }
-        const drawn = fresh(session, "td" + d.deck + value, pool);
+        const drawn = fresh(session,
+          (d.config || {}).nye === "on" ? "nye" + (value === "dare" ? "Dare" : "Truth") : "td" + d.deck + value, pool);
         const others = session.players.filter((pl) => pl.id !== d.currentId);
         const named = others.length ? pick(others).name : "";
         d.card = {
@@ -1962,6 +2128,34 @@ export function applyAction(session, action) {
         if (d.pendingResult) commitWouldRather(session, d.pendingResult);
         endRound(session, d.pendingResult || { skipped: true });
         delete d.pendingResult;
+      } else return { error: "phase" };
+      break;
+    }
+    case "redgreen": {
+      if (action.type === "flagVote" && d.phase === "vote"
+        && (value === "red" || value === "green") && d.votes[pid] === undefined) {
+        d.votes[pid] = value;
+        feed(session, "🔒", nameOf(session, pid) + " locked a flag", nameOf(session, pid) + " ফ্ল্যাগ লক করেছে");
+        if (allIn(session, d.votes)) finishRedGreen(session);
+      } else if (action.type === "flagDone" && d.phase === "reveal" && isHost) {
+        endRound(session, d.reveal || { skipped: true });
+        delete d.reveal;
+      } else return { error: "phase" };
+      break;
+    }
+    case "mindmatch": {
+      if (action.type === "countdownDone" && d.phase === "countdown" && isHost
+        && Date.now() >= num(d.endsAt, 0) - 250) {
+        if (session.device === "one") { d.phase = "judge"; dropDeadline(session); }
+        else { d.phase = "input"; armAnswerTimer(session); }
+      } else if (action.type === "submit" && d.phase === "input"
+        && session.device !== "one" && text(value, 60) && d.submissions[pid] === undefined) {
+        d.submissions[pid] = text(value, 60);
+        feed(session, "🔒", nameOf(session, pid) + " locked a word", nameOf(session, pid) + " শব্দ লক করেছে");
+        if (session.players.length >= 2 && allIn(session, d.submissions)) finishMindMatch(session);
+      } else if (action.type === "judge" && d.phase === "judge" && isHost
+        && (value === "matched" || value === "missed")) {
+        finishMindMatch(session, value === "matched");
       } else return { error: "phase" };
       break;
     }

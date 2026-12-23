@@ -1,10 +1,9 @@
 // partydoor ui. one phone runs locally, separate phones sync via transport.
-import { CONTENT } from "./content.js?v=23";
 import {
-  COMING_SOON, CUSTOM_GAMES, GAMES, POSTER_AVATARS, REACTIONS, applyAction, computeAwards, deckInfo,
-  NO_POINT_GAMES, gameById, minPlayers, newPlayer, newSession, pointsMatter,
-} from "./games.js?v=23";
-import { STRINGS, pickText, t } from "./i18n.js?v=23";
+  CUSTOM_GAMES, GAMES, POSTER_AVATARS, REACTIONS, applyAction, computeAwards, deckInfo,
+  NO_POINT_GAMES, contentReady, gameById, minPlayers, newPlayer, newSession, pointsMatter, setContent,
+} from "./games.js?v=25";
+import { STRINGS, pickText, t } from "./i18n.js?v=25";
 import {
   PHOTO_AVATAR_MAX, QUICK_PHRASES, buildShareText, chatUnread, checkActionSender, cleanAvatar, cleanName,
   cleanPack, cleanPairDoc, cleanPairText, cleanReveal, compatibility, dayKey, escapeHtml,
@@ -12,10 +11,8 @@ import {
   normalize, num, pairCommitment, pairQuestionIndex, pairStreakNext, parseCustomWords,
   parseSavedSession, pendingPlayers, pickSplit, posterAvatar, roomExpired,
   sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName, verifyReveal,
-} from "./logic.js?v=23";
-import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=23";
-import { SOLO_GAMES, createSolo } from "./solo.js?v=23";
-import { helpFor } from "./help.js?v=23";
+} from "./logic.js?v=25";
+import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=25";
 
 const $ = (sel) => document.querySelector(sel);
 const transport = makeTransport();
@@ -280,8 +277,96 @@ function retrySync() {
 }
 setInterval(retrySync, 6000);
 
+// heavy bits load on entry, not on home: party content at
+// game pick, solo at solo entry, help at first help tap.
+// the service worker runtime-caches each chunk, so one
+// phone still works offline after the first load
+let contentPromise = null;
+let CONTENT = null;
+function ensureContent() {
+  if (!contentPromise) {
+    contentPromise = import("./content.js?v=25").then((m) => {
+      CONTENT = m.CONTENT;
+      setContent(CONTENT);
+      buildPairPool();
+      render();
+      return CONTENT;
+    }).catch(() => { contentPromise = null; return null; });
+  }
+  return contentPromise;
+}
+let helpPromise = null;
+let helpFor = () => null;
+let SOLO_GAMES = [];
+function ensureHelp() {
+  if (!helpPromise) {
+    helpPromise = import("./help.js?v=25").then((m) => {
+      helpFor = m.helpFor;
+      if (soloMod) soloMod.setSoloHelp(helpFor);
+      render();
+      return helpFor;
+    }).catch(() => { helpPromise = null; return null; });
+  }
+  return helpPromise;
+}
+let soloMod = null;
+let soloPromise = null;
+let solo = null;
+function ensureSolo() {
+  if (!soloPromise) {
+    ui.loading = "solo";
+    soloPromise = Promise.all([
+      import("./solo.js?v=25"), import("./solo-content.js?v=25"),
+    ]).then(([mod, content]) => {
+      soloMod = mod;
+      SOLO_GAMES = mod.SOLO_GAMES;
+      mod.setSoloContent(content);
+      mod.setSoloHelp(helpFor);
+      if (!document.querySelector('link[href^="css/solo.css"]')) {
+        const link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.href = "css/solo.css?v=25";
+        document.head.appendChild(link);
+      }
+      solo = mod.createSolo(soloCtx());
+      ui.loading = "";
+      render();
+      return solo;
+    }).catch(() => { soloPromise = null; ui.loading = ""; render(); return null; });
+  }
+  return soloPromise;
+}
+// home only needs the daily count + streak. read the saved
+// solo record directly so solo.js stays off the home load
+function lightDailyStatus() {
+  try {
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Dhaka", year: "numeric", month: "2-digit", day: "2-digit",
+    }).format(new Date());
+    const daily = JSON.parse(localStorage.getItem("pd_solo_daily") || "null");
+    const streak = JSON.parse(localStorage.getItem("pd_solo_streak") || "null") || {};
+    let count = 0;
+    if (daily && daily.date === today) {
+      if (daily.groups && daily.groups.status !== "playing") count += 1;
+      if (daily.riddle && daily.riddle.status !== "playing") count += 1;
+      if (daily.quiz && daily.quiz.status !== "playing") count += 1;
+    }
+    const gap = streak.lastDate
+      ? Math.round((Date.parse(today) - Date.parse(streak.lastDate)) / 86400000) : 99;
+    const streakCount = gap <= 2 ? Number(streak.count) || 0 : 0;
+    const badge = [14, 7, 3].find((m) => streakCount >= m) || 0;
+    return { date: today, count, allDone: count === 3, streak: streakCount, badge };
+  } catch {
+    return { date: "", count: 0, allDone: false, streak: 0, badge: 0 };
+  }
+}
+function dailyStatus() {
+  return solo ? solo.dailyStatus() : lightDailyStatus();
+}
+
 // solo shelf lives in its own module, wired in here
 async function shareSoloText(text) {
+  transport.bumpStat("shares");
   try {
     if (navigator.share) { await navigator.share({ text }); return; }
     throw new Error("no share");
@@ -291,21 +376,34 @@ async function shareSoloText(text) {
     catch { toast(text); }
   }
 }
-const solo = createSolo({
-  lang: () => ui.lang, esc, cue, toast,
-  rerender: () => render(),
-  goHome: () => { solo.unmount(); ui.soloId = ""; ui.screen = "home"; render(); },
-  invite: () => { solo.unmount(); ui.soloId = ""; ui.screen = "home"; render(); toast(L("soloInvite")); },
-  shareText: shareSoloText,
-  siteUrl: () => location.origin + location.pathname,
-  voteWyr: (itemId, side) => (transport.voteWyr ? transport.voteWyr(itemId, side) : null),
-  openSolo: (id) => {
-    if (!id) solo.unmount();
-    ui.soloId = id || "";
-    ui.screen = id ? "soloGame" : "solo";
-    render();
-  },
-});
+function soloCtx() {
+  return {
+    lang: () => ui.lang, esc, cue, toast,
+    rerender: () => render(),
+    goHome: () => { if (solo) solo.unmount(); ui.soloId = ""; ui.screen = "home"; render(); },
+    invite: () => { if (solo) solo.unmount(); ui.soloId = ""; ui.screen = "home"; render(); toast(L("soloInvite")); },
+    shareText: shareSoloText,
+    siteUrl: () => location.origin + location.pathname,
+    voteWyr: (itemId, side) => (transport.voteWyr ? transport.voteWyr(itemId, side) : null),
+    dailyBucket: (date, bucket, submit) =>
+      (transport.dailyBucket ? transport.dailyBucket(date, bucket, submit) : null),
+    onDailyDone: (date) => {
+      // once per day per phone, and only if the bump lands
+      try {
+        if (localStorage.getItem("pd_daily_counted") === date) return;
+        transport.bumpStat("daily").then((ok) => {
+          if (ok) try { localStorage.setItem("pd_daily_counted", date); } catch {}
+        });
+      } catch {}
+    },
+    openSolo: (id) => {
+      if (!id && solo) solo.unmount();
+      ui.soloId = id || "";
+      ui.screen = id ? "soloGame" : "solo";
+      render();
+    },
+  };
+}
 
 function me() {
   return ui.session && ui.session.players.find((p) => p.id === ui.myId);
@@ -590,7 +688,11 @@ function helpBtn(id) {
 function helpModal() {
   if (!ui.helpId) return "";
   const h = helpFor(ui.helpId);
-  if (!h) return "";
+  if (!h) return `<div class="modal-back" data-act="helpClose">
+    <div class="modal help-modal" role="dialog" aria-modal="true" aria-label="${esc(L("helpBtn"))}">
+      ${loadingHtml()}
+      <button class="btn block" data-act="helpClose">${esc(L("helpClose"))}</button>
+    </div></div>`;
   // solo games are not in the party list, look there too
   // or the heading falls back to the raw id
   const game = gameById(ui.helpId) || SOLO_GAMES.find((g) => g.id === ui.helpId);
@@ -640,9 +742,9 @@ function shell(inner) {
     </div>` : "";
   const paused = ui.session && ui.session.paused
     ? `<div class="conn-banner paused-banner" role="status">${esc(L("pausedByHost"))}</div>` : "";
-  return header() + banner + paused + update + `<main class="wrap">${inner}</main>` + footer() + confirm + helpModal() +
+  return `<a class="skip-link" href="#main">${esc(L("pickGame"))}</a>` + header() + banner + paused + update + `<main class="wrap" id="main" tabindex="-1">${inner}</main>` + footer() + confirm + helpModal() +
     chatFab() + avatarModal() +
-    (ui.toast ? `<div class="toast">${esc(ui.toast)}</div>` : "");
+    (ui.toast ? `<div class="toast" role="status" aria-live="polite">${esc(ui.toast)}</div>` : "");
 }
 
 // room chat lives in the page, not over it: desktop puts
@@ -711,11 +813,11 @@ function chatCard(session) {
     ${secretPhase ? `<p class="chat-note">${esc(L("noHints"))}</p>` : ""}
     ${chatOff ? `<p class="chat-note">${esc(L("chatOffNote"))}</p>` : ""}
     <div class="chat-msgs-wrap">
-      <div class="chat-msgs" id="chatMsgs">${msgs || `<p class="muted center">${esc(L("chatEmpty"))}</p>`}</div>
+      <div class="chat-msgs" id="chatMsgs" role="log" aria-live="polite" aria-label="${esc(L("chat"))}">${msgs || `<p class="muted center">${esc(L("chatEmpty"))}</p>`}</div>
       ${ui.chatNewCount ? `<button class="chat-new-pill" data-act="chatJumpNew">↓ ${esc(L("chatNewCount", { n: ui.chatNewCount }))}</button>` : ""}
     </div>
     <div class="chat-reacts" aria-label="${esc(L("reactionsLabel"))}">
-      ${REACTIONS.map((e) => `<button data-act="react" data-v="${e}">${e}</button>`).join("")}
+      ${REACTIONS.map((e) => `<button data-act="react" data-v="${e}" aria-label="${esc(L("reactionsLabel"))} ${e}">${e}</button>`).join("")}
     </div>
     ${canChat ? `
     <div class="chat-quick">
@@ -767,6 +869,26 @@ function syncBadge() {
     : `<span class="badge">${esc(L("demoSync"))}</span>`;
 }
 
+function loadingHtml() {
+  return `<p class="muted center" role="status" aria-live="polite" style="padding:48px 0">${esc(L("loading"))}</p>`;
+}
+
+// three easy picks, one tap to the shelf flow for that game
+function quickStartHtml(path) {
+  const ids = path === "partner"
+    ? ["truthdare", "knowme", "wouldrather"]
+    : ["faking", "truthdare", "bomb"];
+  const picks = ids.map(gameById).filter(Boolean);
+  return `<h2 class="section">${esc(L("quickStart"))}</h2>
+    <p class="path-sub">${esc(L("quickStartSub"))}</p>
+    <div class="quick-row">${picks.map((g, i) => `
+      <button class="quick-card" data-act="quickGame" data-v="${g.id}">
+        ${gameMark(g, i)}<span>${X(g.name)}</span>
+        <small>${esc(L("minutes", { n: g.mins }))}</small>
+      </button>`).join("")}
+    </div>`;
+}
+
 function renderHome() {
   const path = ui.homePath || "friends";
   return shell(`
@@ -777,18 +899,19 @@ function renderHome() {
       <p class="games-line">${GAMES.length} ${ui.lang === "bn" ? "টা গেম, একটা কোডেই সবাই ঢুকে যাবে" : "games, everyone in with one code"}</p>
     </section>
     ${statsStrip()}
+    ${quickStartHtml(path)}
     <h2 class="section">${esc(L("playSolo"))}</h2>
     <button class="card join-card" data-act="goSolo">
       <span class="mark paper">${MARK.door}</span><h3>${esc(L("playSolo"))}</h3>
       <p>${esc(L("playSoloSub"))}</p>
-      <div class="meta"><span class="tag">${esc(L("soloDaily", { n: ui.lang === "bn" ? solo.dailyStatus().count.toLocaleString("bn-BD") : solo.dailyStatus().count }))}</span>
-      <span class="tag coral">${esc(L("soloStreak", { n: ui.lang === "bn" ? solo.dailyStatus().streak.toLocaleString("bn-BD") : solo.dailyStatus().streak }))}</span>
-      ${solo.dailyStatus().badge ? `<span class="tag">★ ${esc(ui.lang === "bn" ? solo.dailyStatus().badge.toLocaleString("bn-BD") : solo.dailyStatus().badge)} ${esc(L("soloBadge"))}</span>` : ""}</div>
+      <div class="meta"><span class="tag">${esc(L("soloDaily", { n: ui.lang === "bn" ? dailyStatus().count.toLocaleString("bn-BD") : dailyStatus().count }))}</span>
+      <span class="tag coral">${esc(L("soloStreak", { n: ui.lang === "bn" ? dailyStatus().streak.toLocaleString("bn-BD") : dailyStatus().streak }))}</span>
+      ${dailyStatus().badge ? `<span class="tag">★ ${esc(ui.lang === "bn" ? dailyStatus().badge.toLocaleString("bn-BD") : dailyStatus().badge)} ${esc(L("soloBadge"))}</span>` : ""}</div>
     </button>
     <h2 class="section">${esc(L("whoPlaying"))}</h2>
-    <div class="seg-home" role="tablist">
-      <button class="${path === "friends" ? "sel" : ""}" data-act="homePath" data-v="friends">${esc(L("friends"))}</button>
-      <button class="${path === "partner" ? "sel" : ""}" data-act="homePath" data-v="partner">${esc(L("partner"))}</button>
+    <div class="seg-home" role="group" aria-label="${esc(L("whoPlaying"))}">
+      <button class="${path === "friends" ? "sel" : ""}" data-act="homePath" data-v="friends" aria-pressed="${path === "friends"}">${esc(L("friends"))}</button>
+      <button class="${path === "partner" ? "sel" : ""}" data-act="homePath" data-v="partner" aria-pressed="${path === "partner"}">${esc(L("partner"))}</button>
     </div>
     <p class="path-sub">${esc(L(path === "partner" ? "partnerSub" : "friendsSub"))}</p>
     ${path === "partner" ? pairCard() : ""}
@@ -850,12 +973,6 @@ function renderShelf() {
     if (!list.length) continue;
     inner += `<h2 class="section">${esc(L(moodName[mood]))}</h2><div class="shelf">${list.map(gameCard).join("")}</div>`;
   }
-  inner += `<h2 class="section">${esc(L("comingSoon"))}</h2><div class="shelf">` +
-    COMING_SOON.map((g, i) => `
-      <div class="game-row soon">${gameMark(g, i + 1)}
-      <span class="grow"><h3>${X(g.name)}</h3></span>
-      <span class="tag coral">${esc(L("comingSoon"))}</span></div>`).join("") +
-    `</div>`;
   return shell(inner);
 }
 
@@ -1093,13 +1210,13 @@ function feedBox(session) {
   return `
     <div class="card">
       <h3 style="margin-top:0">${esc(L("feed"))}</h3>
-      <div class="feed">
+      <div class="feed" role="log" aria-live="polite" aria-label="${esc(L("feed"))}">
         ${items.length ? items.map((f) => `
           <div class="feed-item"><span>${esc(f.icon)}</span><span>${esc(ui.lang === "bn" ? f.bn : f.en)}</span></div>`).join("")
           : `<p class="muted">${esc(L("noFeed"))}</p>`}
       </div>
       <div class="reacts" aria-label="${esc(L("reactionsLabel"))}">
-        ${REACTIONS.map((e) => `<button data-act="react" data-v="${e}">${e}</button>`).join("")}
+        ${REACTIONS.map((e) => `<button data-act="react" data-v="${e}" aria-label="${esc(L("reactionsLabel"))} ${e}">${e}</button>`).join("")}
       </div>
     </div>`;
 }
@@ -1124,7 +1241,8 @@ function scoreBox(session) {
       ${session.path === "partner" && session.compat.total ? `
         <p class="center muted" style="margin-bottom:0">${esc(L("compatibility"))}: <b style="color:var(--marigold)">${compatibility(session.compat.matches, session.compat.total)}%</b>
         · ${esc(L("streak"))}: ${num(session.streak)}</p>` : ""}
-      ${!showPts && session.gameId !== "justone" ? `<p class="center muted" style="margin-bottom:0">${esc(L(NO_POINT_GAMES.includes(session.gameId) ? "noPointsGame" : "pointsOffNote"))}</p>` : ""}
+      ${!showPts && session.gameId !== "justone" ? `<p class="center muted" style="margin-bottom:0">${esc(L(session.gameId === "redgreen" && session.path === "partner" ? "flagCompatNote"
+        : NO_POINT_GAMES.includes(session.gameId) ? "noPointsGame" : "pointsOffNote"))}</p>` : ""}
     </div>`;
 }
 
@@ -1178,6 +1296,7 @@ function deckLabelKey(deck) {
     family: "deckFamily", friends: "deckFriends", cousin: "deckCousin",
     sweet: "deckSweet", flirty: "deckFlirty", bold: "deckBold",
     funny: "deckFunny", tenBut: "deckTenBut", redFlag: "deckRedFlag", bdLife: "deckBdLife",
+    dating: "deckDating",
   }[deck] || "deck";
 }
 
@@ -1233,7 +1352,7 @@ function renderConfig() {
     if (prev.scoring && !NO_POINT_GAMES.includes(s.gameId)) bits.push(esc(L(prev.scoring === "off" ? "scoringOff" : "scoringOn")));
     if (prev.useCustom === "yes") bits.push(esc(L("useCustom")));
     if (prev.comeback !== "off" && s.path !== "partner"
-      && !["justone", "forehead", "whoami", "truthdare"].includes(s.gameId)) bits.push(esc(L("comeback")));
+      && !["justone", "forehead", "whoami", "truthdare", "mindmatch"].includes(s.gameId)) bits.push(esc(L("comeback")));
     if (prev.impostors > 1) bits.push(esc(L("impostors")) + ": " + num(prev.impostors));
     for (const key of ["closeWord", "mrWhite", "hint", "maybeDiff", "maybeSeries", "storyReveal",
       "tdHere", "captionAudience", "countdown", "wyrPredict", "wyrDefend", "secretSplit", "secretReveal"]) {
@@ -1245,6 +1364,9 @@ function renderConfig() {
     if (prev.emojiCat && prev.emojiCat !== "all") bits.push(esc(L("cat" + prev.emojiCat[0].toUpperCase() + prev.emojiCat.slice(1))));
     if (prev.justTarget) bits.push(esc(L("justTarget")) + ": " + num(prev.justTarget));
     if (prev.bombMode && prev.bombMode !== "classic") bits.push(esc(L(prev.bombMode === "hearts" ? "bombHearts" : "bombTeams")));
+    if (prev.nye === "on") bits.push(esc(L("nyePack")));
+    if (prev.mindCat && prev.mindCat !== "mix") bits.push(esc(L("cat" + prev.mindCat[0].toUpperCase() + prev.mindCat.slice(1))));
+    if (prev.flagDiscuss === "off") bits.push(esc(L("flagDiscuss")) + ": " + esc(L("optOff")));
     if (prev.maxPlayers) bits.push(esc(L("maxPlayers")) + ": " + num(prev.maxPlayers));
     return shell(`<div class="layout"><div class="card center">
       ${gameMark(game)}
@@ -1291,13 +1413,32 @@ function renderConfig() {
       ${seg("deck", deckIds.map((id) => [id, L(deckLabelKey(id))]), deckIds.includes(cfg.deck) ? cfg.deck : "sweet")}</div>
       <p class="muted">${esc(L("spiceMid"))}</p>`;
   }
+  // new year pack defaults on around the year turn,
+  // host can still switch it off. saved choice wins
+  if (cfg.nye === undefined && ["wouldrather", "truthdare", "caption", "mostlikely"].includes(s.gameId)) {
+    const now = new Date();
+    const md = (now.getMonth() + 1) * 100 + now.getDate();
+    cfg.nye = md >= 1226 || md <= 102 ? "on" : "off";
+  }
+  if (s.gameId === "redgreen") {
+    const deckIds = s.path === "partner" ? ["dating", "flirty"] : ["friends", "family"];
+    extra += `<div class="field"><label>${esc(L("deck"))}</label>
+      ${seg("deck", deckIds.map((id) => [id, L(deckLabelKey(id))]), deckIds.includes(cfg.deck) ? cfg.deck : deckIds[0])}</div>
+      <p class="muted">${esc(L(s.path === "partner" ? "flagCompatNote" : "flagPointsNote"))}</p>`;
+  }
+  if (s.gameId === "mindmatch") {
+    extra += `<div class="field"><label>${esc(L("mindCat"))}</label>
+      ${seg("mindCat", [["mix", L("catMix")], ["food", L("catFood")], ["bd", L("catBd")], ["home", L("catHome")], ["feelings", L("catFeelings")], ["fun", L("catFun")]], cfg.mindCat || "mix")}</div>
+      <div class="field"><label>${esc(L("mindSecs"))}</label>
+      ${seg("mindSecs", [[3, L("seconds", { n: 3 })], [5, L("seconds", { n: 5 })]], cfg.mindSecs || 3)}</div>`;
+  }
   // timer controls, only the clock this game actually uses
   const secOpts = (list) => list.map((n) => [n, n === 0 ? L("timerOff") : L("seconds", { n })]);
-  if (s.gameId === "faking" || s.gameId === "maybe") {
+  if (s.gameId === "faking" || s.gameId === "maybe" || s.gameId === "redgreen") {
     extra += `<div class="field"><label>${esc(L("timerDiscuss"))}</label>
       ${seg("discussSecs", secOpts([30, 60, 90, 120]), cfg.discussSecs || 90)}</div>`;
   }
-  if (["caption", "lie", "knowme", "deeptalk", "justone", "secret"].includes(s.gameId)) {
+  if (["caption", "lie", "knowme", "deeptalk", "justone", "secret", "redgreen", "mindmatch"].includes(s.gameId)) {
     extra += `<div class="field"><label>${esc(L("timerAnswer"))}</label>
       ${seg("answerSecs", secOpts([0, 30, 60, 90]), cfg.answerSecs || 0)}</div>`;
   }
@@ -1349,6 +1490,15 @@ function renderConfig() {
       ${seg("deepDeck", [["ladder", L("deepLadder")], ["light", L("deepLight")], ["deep", L("deepDeep")], ["us", L("deepUs")]], cfg.deepDeck || "ladder")}</div>`;
   }
   if (s.gameId === "wouldrather") extra += onOff("wyrPredict", "wyrPredict") + onOff("wyrDefend", "wyrDefend");
+  if (s.gameId === "redgreen") {
+    extra += `<div class="field"><label>${esc(L("flagDiscuss"))}</label>
+      ${seg("flagDiscuss", [["off", L("optOff")], ["on", L("optOn")]], cfg.flagDiscuss || "on")}</div>`;
+  }
+  if (["wouldrather", "truthdare", "caption", "mostlikely"].includes(s.gameId)) {
+    extra += `<div class="field"><label>${esc(L("nyePack"))}</label>
+      ${seg("nye", [["off", L("optOff")], ["on", L("optOn")]], cfg.nye || "off")}
+      <p class="muted">${esc(L("nyePackSub"))}</p></div>`;
+  }
   // answer clock for the games that never had one
   if (["twotruths", "emoji", "mostlikely", "wouldrather", "whoami", "truthdare"].includes(s.gameId)) {
     extra += `<div class="field"><label>${esc(L("timerAnswer"))}</label>
@@ -1356,7 +1506,9 @@ function renderConfig() {
   }
   // deck size + unseen count, so the host sees what is left
   const info = deckInfo(s, cfg);
-  extra += `<p class="muted">${esc(L("deckSize", { n: info.size, r: info.remaining }))}</p>`;
+  extra += info.loading
+    ? `<p class="muted" role="status">${esc(L("loading"))}</p>`
+    : `<p class="muted">${esc(L("deckSize", { n: info.size, r: info.remaining }))}</p>`;
 
   // make it yours: presets first, then the tweaks that
   // actually fit this game. saved per game on this phone
@@ -1364,8 +1516,8 @@ function renderConfig() {
   let tweak = `<h3 style="margin:18px 0 4px">${esc(L("customize"))}</h3>
     <div class="field"><label>${esc(L("preset"))}</label>
       ${seg("preset", [["quick", L("presetQuick")], ["classic", L("presetClassic")], ["chaos", L("presetChaos")], ["custom", L("presetCustom")]], cfg.preset || "classic")}</div>`;
-  if (NO_POINT_GAMES.includes(s.gameId)) {
-    tweak += `<p class="muted">${esc(L("noPointsGame"))}</p>`;
+  if (NO_POINT_GAMES.includes(s.gameId) || (s.gameId === "redgreen" && s.path === "partner")) {
+    tweak += `<p class="muted">${esc(L(s.gameId === "redgreen" ? "flagCompatNote" : "noPointsGame"))}</p>`;
   } else {
     tweak += `<div class="field"><label>${esc(L("difficulty"))}</label>
       ${seg("difficulty", [["easy", L("diffEasy")], ["normal", L("diffNormal")], ["chaos", L("diffChaos")]], cfg.difficulty || "normal")}</div>
@@ -1388,7 +1540,7 @@ function renderConfig() {
         placeholder="${esc(L("customPromptsHint"))}">${esc(cfg.customPrompts || "")}</textarea>
       <p class="muted">${esc(L("customPromptsHint"))} ${esc(L("customHintSplit"))}</p></div>`;
   }
-  if (s.path !== "partner" && !["justone", "forehead", "whoami", "truthdare"].includes(s.gameId)) {
+  if (s.path !== "partner" && !["justone", "forehead", "whoami", "truthdare", "mindmatch"].includes(s.gameId)) {
     tweak += `<div class="field"><label>${esc(L("comeback"))}</label>
       ${seg("comeback", [["on", L("optOn")], ["off", L("optOff")]], cfg.comeback || "on")}
       <p class="muted">${esc(L("comebackHint"))}</p></div>`;
@@ -1492,7 +1644,7 @@ function roundHeader(session) {
   // play only for secret/whoami: forehead has its own big
   // timer and bomb hides its fuse on purpose. endsAt is
   // armed fresh entering each of these phases
-  const showClock = d.endsAt && (["input", "clues", "vote", "pick", "guess", "subjectInput", "card", "defend", "countdown", "revealCountdown", "hostPick"].includes(d.phase)
+  const showClock = d.endsAt && (["input", "clues", "vote", "pick", "guess", "subjectInput", "card", "defend", "countdown", "revealCountdown", "hostPick", "reveal"].includes(d.phase)
     || (d.phase === "play" && ["secret", "whoami"].includes(session.gameId)));
   const h = helpFor(session.gameId);
   const firstTime = h && !localStorage.getItem("pd_seen_" + session.gameId);
@@ -1557,7 +1709,7 @@ function fmtClock(endsAt) {
 function syncClocks() {
   const s = ui.session;
   if (!s || s.phase !== "play" || !s.data || !s.data.endsAt) return;
-  if (!["play", "discuss", "hostPick", "input", "clues", "vote", "pick", "guess", "subjectInput", "card", "defend", "countdown", "revealCountdown"].includes(s.data.phase)) return;
+  if (!["play", "discuss", "hostPick", "input", "clues", "vote", "pick", "guess", "subjectInput", "card", "defend", "countdown", "revealCountdown", "reveal"].includes(s.data.phase)) return;
   const left = clockLeft(s.data.endsAt);
   for (const id of ["#gameTimer", "#discussTimer", "#answerTimer"]) {
     const el = $(id);
@@ -1587,9 +1739,56 @@ function wyrHistoryHtml(session, history) {
     </div>`).join("") + `</div>`;
 }
 
+// flag + mind match history, same shape as wyr history
+function flagHistoryHtml(session, history) {
+  const rows = Array.isArray(history) && history.length ? history : (session.flagHistory || []);
+  if (!rows.length) return "";
+  return `<h3>${esc(L("roundHistory"))}</h3><div class="wyr-history">` + rows.map((entry) => `
+    <div class="wyr-row ${entry.same ? "same" : "diff"}">
+      <div class="wyr-row-head"><span>${esc(L("round"))} ${formatCount(num(entry.round), ui.lang)}</span>
+        <span class="tag ${entry.majority === "green" ? "solid" : entry.majority === "red" ? "coral" : ""}">${esc(L("flagSplit", { r: formatCount(num(entry.red), ui.lang), g: formatCount(num(entry.green), ui.lang) }))}</span></div>
+      <div class="wyr-pick"><span>${X(entry.prompt)}</span></div>
+      <div class="wyr-pick"><span>${session.players.map((pl) =>
+        esc(pl.name) + ": " + esc(L(entry.votes && entry.votes[pl.id] === "red" ? "redFlagVote" : "greenFlagVote"))).join(" · ")}</span></div>
+    </div>`).join("") + `</div>`;
+}
+function mindHistoryHtml(session, history) {
+  const rows = Array.isArray(history) && history.length ? history : (session.mindHistory || []);
+  if (!rows.length) return "";
+  return `<h3>${esc(L("roundHistory"))}</h3><div class="wyr-history">` + rows.map((entry) => `
+    <div class="wyr-row ${entry.matched ? "same" : "diff"}">
+      <div class="wyr-row-head"><span>${esc(L("round"))} ${formatCount(num(entry.round), ui.lang)}</span>
+        <span class="tag ${entry.matched ? "solid" : "coral"}">${entry.matched ? "✓ " + esc(L("matchedTag")) : "✕ " + esc(L("differentTag"))}</span>
+        <span class="muted">${formatCount(compatibility(entry.matches, entry.total), ui.lang)}%</span></div>
+      <div class="wyr-pick"><span>${X(entry.prompt)}</span></div>
+      ${Object.keys(entry.submissions || {}).length ? `<div class="wyr-pick"><span>${session.players.map((pl) =>
+        esc(pl.name) + ": " + esc((entry.submissions || {})[pl.id] || "—")).join(" · ")}</span></div>` : ""}
+    </div>`).join("") + `</div>`;
+}
+function flagResultHtml(session, r) {
+  const pct = (n, total) => total ? Math.round((n / total) * 100) : 0;
+  const total = num(r.red) + num(r.green);
+  const side = r.majority === "red" ? L("redFlagVote") : L("greenFlagVote");
+  return `<div class="prompt">${X(r.prompt)}<br><small>${session.path === "partner"
+      ? esc(L(r.same ? "flagSame" : "flagDiff"))
+      : esc(r.majority ? L("flagMajority", { side }) : L("flagTie"))}</small></div>
+    <div class="options">
+      <div class="option flag-red ${r.majority === "red" ? "sel" : ""}">🚩 ${esc(L("redFlagVote"))}<span class="sub">${formatCount(pct(num(r.red), total), ui.lang)}%</span>
+        <span class="split-bar"><span style="width:${pct(num(r.red), total)}%"></span></span></div>
+      <div class="option flag-green ${r.majority === "green" ? "sel" : ""}">🟢 ${esc(L("greenFlagVote"))}<span class="sub">${formatCount(pct(num(r.green), total), ui.lang)}%</span>
+        <span class="split-bar"><span style="width:${pct(num(r.green), total)}%"></span></span></div>
+    </div>
+    <p class="center muted">${esc(L("flagSplit", { r: formatCount(num(r.red), ui.lang), g: formatCount(num(r.green), ui.lang) }))}
+    <br>${session.players.map((pl) => esc(pl.name) + ": " + esc(L(r.votes && r.votes[pl.id] === "red" ? "redFlagVote" : "greenFlagVote"))).join(" · ")}
+    ${session.path === "partner" ? `<br>${esc(L("matchScore", { m: formatCount(num(r.matches, session.compat.matches), ui.lang), n: formatCount(num(r.total, session.compat.total), ui.lang) }))} · ${esc(L("streak"))}: ${formatCount(num(r.streak, session.streak), ui.lang)}` : ""}</p>`;
+}
+
 // what each player actually gained this round, so the
 // judging is never a mystery number on the scoreboard
 function earnedHtml(session) {
+  if (session.gameId === "redgreen" && session.path === "partner") {
+    return `<p class="center muted">${esc(L("flagCompatNote"))}</p>`;
+  }
   if (NO_POINT_GAMES.includes(session.gameId)) {
     return session.gameId === "justone"
       ? `<p class="center muted">${esc(L("teamScore"))}: <b style="color:var(--marigold)">${num(session.justScore)}</b></p>`
@@ -1715,6 +1914,19 @@ function resultHtml(session) {
         <br>${esc(L("matchScore", { m: formatCount(num(r.matches, session.compat.matches), ui.lang), n: formatCount(num(r.total, session.compat.total), ui.lang) }))}
         · ${esc(L("streak"))}: ${num(r.streak, session.streak)} · ${esc(L("compatibility"))}: ${compatibility(session.compat.matches, session.compat.total)}%</p>
         ${wyrHistoryHtml(session, r.history)}`;
+    }
+    case "redgreen":
+      return flagResultHtml(session, r) + flagHistoryHtml(session, r.history);
+    case "mindmatch": {
+      const subs = r.submissions || {};
+      return `<div class="prompt">${X(r.prompt)}<br><small>${esc(L(r.matched ? "mindSame" : "mindDiff"))}</small></div>
+        ${r.spoken ? `<p class="center muted">${esc(L("mindSpoken"))}</p>`
+          : session.players.map((pl) => `<div class="card" style="margin-bottom:10px"><b>${avatarHtml(pl.avatar, "av-inline")} ${esc(pl.name)}</b>
+             <p style="margin:8px 0 0;font-size:20px">${esc(subs[pl.id] || "—")}</p></div>`).join("")}
+        <p class="center muted">${esc(L("matchScore", { m: formatCount(num(r.matches, session.compat.matches), ui.lang), n: formatCount(num(r.total, session.compat.total), ui.lang) }))}
+        · ${esc(L("streak"))}: ${formatCount(num(r.streak, session.streak), ui.lang)}
+        · ${esc(L("compatibility"))}: ${formatCount(compatibility(session.compat.matches, session.compat.total), ui.lang)}%</p>
+        ${mindHistoryHtml(session, r.history)}`;
     }
     case "whoami":
       return `<div class="prompt">${r.right ? esc(L("correct")) : esc(L("wrongGuess"))}</div>
@@ -2162,6 +2374,48 @@ function renderGameBody(session) {
           <button class="option" data-act="ratherPick" data-v="b">B · ${X(d.prompt.b)}</button>
         </div>${lockedList(session, d.submissions)}</div>`;
     }
+    case "redgreen": {
+      if (d.phase === "reveal" && d.reveal) {
+        const canDone = session.device === "one" || ui.isHost;
+        return `<div class="card">${roundHeader(session)}
+          ${flagResultHtml(session, d.reveal)}
+          <p class="center muted">${esc(L("flagDiscussPrompt"))}</p>
+          <div class="timer" id="gameTimer">${fmtClock(d.endsAt)}</div>
+          ${canDone ? `<button class="btn block" data-act="flagDone">${esc(L("flagDone"))} →</button>`
+            : `<p class="center muted">${esc(L("waitingHost"))}</p>`}
+        </div>`;
+      }
+      if (submitted(d.votes)) return `<div class="card">${roundHeader(session)}<div class="prompt">${X(d.prompt)}</div>${waitingBlock(session, d.votes)}</div>`;
+      return `<div class="card">${roundHeader(session)}
+        <div class="prompt">${X(d.prompt)}<br><small>${esc(L("flagPrompt"))}</small></div>
+        <p class="center muted">${playerAvatar(actor)} ${esc(playerName(actor))}</p>
+        <div class="options">
+          <button class="option" data-act="flagVote" data-v="red">🚩 ${esc(L("redFlagVote"))}</button>
+          <button class="option" data-act="flagVote" data-v="green">🟢 ${esc(L("greenFlagVote"))}</button>
+        </div>${lockedList(session, d.votes)}</div>`;
+    }
+    case "mindmatch": {
+      if (d.phase === "countdown") {
+        return `<div class="card center">${roundHeader(session)}
+          <div class="prompt">${X(d.prompt)}</div>
+          <p class="muted">${esc(L("mindCountdown"))}</p>
+          <div class="timer" id="gameTimer">${fmtClock(d.endsAt)}</div></div>`;
+      }
+      if (d.phase === "judge") {
+        return `<div class="card center">${roundHeader(session)}
+          <div class="prompt">${X(d.prompt)}<br><small>${esc(L("mindJudge"))}</small></div>
+          <div class="btnrow">
+            <button class="btn marigold" data-act="mindJudge" data-v="matched">✓ ${esc(L("mindMatched"))}</button>
+            <button class="btn ghost" data-act="mindJudge" data-v="missed">✕ ${esc(L("mindMissed"))}</button>
+          </div></div>`;
+      }
+      if (submitted(d.submissions)) return `<div class="card">${roundHeader(session)}<div class="prompt">${X(d.prompt)}</div><p class="center muted">${esc(L("answerLocked"))}</p>${lockedList(session, d.submissions)}</div>`;
+      return `<div class="card">${roundHeader(session)}
+        <div class="prompt">${X(d.prompt)}</div>
+        <p class="center muted">${playerAvatar(actor)} ${esc(playerName(actor))}</p>
+        ${inputBlock("mindInput", L("mindType"), L("typeHere"), L("locked"), "mindSubmit")}
+        ${lockedList(session, d.submissions)}</div>`;
+    }
     case "whoami": {
       const turn = session.players.find((p) => p.id === d.turnId) || {};
       // only other phones privately get the turn card. on one phone
@@ -2236,7 +2490,7 @@ function renderResults() {
   const showPts = pointsMatter(s);
   const compat = s.path === "partner" && s.compat.total
     ? `<div class="compat-big">${compatibility(s.compat.matches, s.compat.total)}%</div>
-       <p class="center muted">${esc(L("compatibility"))}${s.gameId === "wouldrather"
+       <p class="center muted">${esc(L("compatibility"))}${["wouldrather", "mindmatch", "redgreen"].includes(s.gameId)
          ? " · " + esc(L("matchScore", { m: formatCount(num(s.compat.matches), ui.lang), n: formatCount(num(s.compat.total), ui.lang) }))
            + " · " + esc(L("streak")) + ": " + num(s.streak) : ""}</p>` : "";
   const headline = showPts
@@ -2245,10 +2499,11 @@ function renderResults() {
       ? `<p class="muted">${esc(L("teamScore"))}: <b style="color:var(--marigold)">${num(s.justScore)}</b></p>`
       : s.gameId === "deeptalk"
         ? `<p class="muted">${esc(L("talkResult"))}</p>`
-        : s.gameId === "wouldrather" ? ""
+        : ["wouldrather", "mindmatch"].includes(s.gameId)
+          || (s.gameId === "redgreen" && s.path === "partner") ? ""
         : `<p class="muted">${esc(L("pointsOffNote"))}</p>`;
   const votes = Object.values(s.againVotes || {});
-  const daily = solo.dailyStatus();
+  const daily = dailyStatus();
   let funnelDismissed = false;
   try { funnelDismissed = localStorage.getItem("pd_daily_funnel_dismiss") === daily.date; } catch {}
   const dailyFunnel = !daily.allDone && !funnelDismissed ? `
@@ -2275,6 +2530,8 @@ function renderResults() {
         ${headline}</div>
         ${compat}
         ${s.gameId === "wouldrather" ? wyrHistoryHtml(s, s.wyrHistory) : ""}
+        ${s.gameId === "redgreen" ? flagHistoryHtml(s, s.flagHistory) : ""}
+        ${s.gameId === "mindmatch" ? mindHistoryHtml(s, s.mindHistory) : ""}
         <h3>${esc(L("recap"))}</h3>
         <div class="podium">
           ${rows.map((r, i) => `<div class="player-row ${showPts && r.score === topScore ? "winner" : ""}">
@@ -2330,8 +2587,8 @@ function render() {
   else if (ui.screen === "create") html = renderCreate();
   else if (ui.screen === "join") html = renderJoin();
   else if (ui.screen === "pair") html = renderPair();
-  else if (ui.screen === "solo") html = shell(solo.renderShelf());
-  else if (ui.screen === "soloGame") html = shell(solo.renderGame(ui.soloId));
+  else if (ui.screen === "solo") html = shell(solo ? solo.renderShelf() : loadingHtml());
+  else if (ui.screen === "soloGame") html = shell(solo ? solo.renderGame(ui.soloId) : loadingHtml());
   else html = renderHome();
   // pull-to-refresh stays free on home and setup screens.
   // inside a room it is blocked, so a stray pull mid-game
@@ -2597,7 +2854,16 @@ function restoreChatScroll() {
   };
 }
 
+let lastModalKey = "";
 function afterRender() {
+  const modalKey = ui.helpId ? "help:" + ui.helpId
+    : ui.confirmLeave ? "leave"
+    : ui.avatarTarget || ui.crop ? "avatar" : "";
+  if (modalKey && modalKey !== lastModalKey) {
+    const btn = document.querySelector(".modal button, .modal input");
+    if (btn) btn.focus({ preventScroll: true });
+  }
+  lastModalKey = modalKey;
   syncClocks();
   wireChatFab();
   // one sticky action row only: the first row with a
@@ -2612,8 +2878,8 @@ function afterRender() {
   }
   positionChatFab();
   setTimeout(positionChatFab, 320);
-  if (ui.screen === "soloGame" && ui.soloId) solo.mount(ui.soloId);
-  else solo.unmount();
+  if (ui.screen === "soloGame" && ui.soloId && solo) solo.mount(ui.soloId);
+  else if (solo) solo.unmount();
   bindCrop();
   floatNewReactions();
   restoreChatScroll();
@@ -2802,6 +3068,7 @@ async function createRoom() {
     armBackGuard();
     requestWakeLock();
     transport.heartbeat(session.players.length);
+    transport.bumpStat("rooms");
     cue("join"); buzz(50);
   } catch (err) {
     console.error(err);
@@ -2912,6 +3179,11 @@ async function joinRoom() {
 // a dead room or a lost identity lands home with a clear word,
 // never a ghost seat and never someone else's seat
 async function restoreSeat() {
+  // a saved seat means a game may resume: warm content in
+  // the background. guests still join without waiting on it
+  try {
+    if (localStorage.getItem("pd_one_session") || localStorage.getItem("pd_session")) ensureContent();
+  } catch {}
   // one phone game first, it never leaves this device
   try {
     const one = JSON.parse(localStorage.getItem("pd_one_session") || "null");
@@ -3041,7 +3313,7 @@ function maybeCueReveal(state) {
   const key = [s.round, s.phase, s.data.phase].join("-");
   if (key === lastRevealKey) return;
   lastRevealKey = key;
-  if (s.data.phase === "roundEnd") cue("reveal");
+  if (s.data.phase === "roundEnd" || s.data.phase === "reveal") cue("reveal");
   if (s.data.phase === "choose" && s.gameId === "truthdare") cue("land");
   if (s.phase === "results") cue("win");
 }
@@ -3238,6 +3510,7 @@ function shareText() {
 }
 
 async function shareResults() {
+  transport.bumpStat("shares");
   const text = shareText();
   try {
     const canvas = await makeCardCanvas();
@@ -3275,7 +3548,9 @@ async function shareResults() {
 // changed after seeing the partner's. if live rules are
 // not pasted yet, everything falls back to a labelled
 // demo pair on this phone only
-const PAIR_POOL = (() => {
+let PAIR_POOL = [];
+function buildPairPool() {
+  if (!CONTENT || PAIR_POOL.length) return;
   const seen = new Set();
   const pool = [];
   const add = (list) => {
@@ -3289,11 +3564,12 @@ const PAIR_POOL = (() => {
   add(CONTENT.deepTalkDecks.us);
   add(CONTENT.knowMeDecks.longterm);
   add(CONTENT.deepTalkDecks.deep);
-  return pool;
-})();
+  PAIR_POOL = pool;
+}
 
 function pairQuestion(doc) {
   if (!doc) return null;
+  if (!PAIR_POOL.length) { ensureContent(); return null; }
   return PAIR_POOL[doc.qid % PAIR_POOL.length] || PAIR_POOL[0];
 }
 function pairTransport() {
@@ -3861,6 +4137,7 @@ const ACTIONS = {
   backShelf() { ui.screen = "shelf"; ui.error = ""; render(); },
   goJoin() { ui.screen = "join"; ui.error = ""; render(); },
   goPair() {
+    ensureContent();
     ui.screen = "pair"; ui.pairError = "";
     render(); refreshPair();
   },
@@ -3901,9 +4178,9 @@ const ACTIONS = {
       await navigator.clipboard.writeText(ui.packCode);
       toast(L("codeCopied"));    } catch { toast(formatCode(ui.packCode)); }
   },
-  goSolo() { ui.screen = "solo"; ui.soloId = ""; render(); },
+  goSolo() { ui.screen = "solo"; ui.soloId = ""; ensureSolo(); render(); },
   dismissDailyFunnel() {
-    try { localStorage.setItem("pd_daily_funnel_dismiss", solo.dailyStatus().date); } catch {}
+    try { localStorage.setItem("pd_daily_funnel_dismiss", dailyStatus().date); } catch {}
     render();
   },
   async goSoloFromResults() {
@@ -3911,9 +4188,17 @@ const ACTIONS = {
     await ACTIONS.leaveYes();
     ui.screen = "solo";
     ui.soloId = "";
+    ensureSolo();
     render();
   },
+  quickGame(el) {
+    // home pick: default one-phone setup, content loads now
+    ui.path = ui.homePath || "friends";
+    ui.device = "one";
+    ACTIONS.game(el);
+  },
   game(el) {
+    ensureContent();
     ui.gameId = el.dataset.v;
     ui.error = "";
     ui.form.config = {};
@@ -3982,6 +4267,7 @@ const ACTIONS = {
     resetToHome();
   },
   async copyCode() {
+    transport.bumpStat("shares");
     const code = ui.session && ui.session.code;
     if (!code) return;
     try {
@@ -4002,7 +4288,7 @@ const ACTIONS = {
     if (words) ui.form.config.customWords = words.value;
     const prompts = $("#customPrompts");
     if (prompts) ui.form.config.customPrompts = prompts.value;
-    const numeric = ["rounds", "answerSecs", "discussSecs", "foreheadSecs", "passLimit", "maxPlayers", "impostors", "justTarget"];
+    const numeric = ["rounds", "answerSecs", "discussSecs", "foreheadSecs", "passLimit", "maxPlayers", "impostors", "justTarget", "mindSecs"];
     ui.form.config[el.dataset.name] = numeric.includes(el.dataset.name)
       ? Number(el.dataset.v) : el.dataset.v;
     // presets set a bundle, any later tweak flips to custom
@@ -4023,7 +4309,12 @@ const ACTIONS = {
     }
     render();
   },
-  applyConfig() {
+  async applyConfig() {
+    if (!contentReady()) {
+      toast(L("loading"));
+      await ensureContent();
+      if (!contentReady()) { toast(L("syncError")); return; }
+    }
     const cfg = { ...(ui.form.config || {}) };
     cfg.rounds = cfg.rounds || 3;
     if ($("#customWords")) cfg.customWords = $("#customWords").value;
@@ -4048,6 +4339,7 @@ const ACTIONS = {
     buzz(70);
   },
   helpOpen(el) {
+    ensureHelp();
     ui.helpId = el.dataset.v;
     try { localStorage.setItem("pd_seen_" + ui.helpId, "1"); } catch {}
     // host / one phone: pause the clock while reading.
@@ -4265,6 +4557,15 @@ const ACTIONS = {
   hideCaption(el) { myAction("hideCaption", Number(el.dataset.v)); },
   chipAsk(el) { act({ type: "question", playerId: ui.session.data.turnId, value: L(el.dataset.v) }); },
   defendDone() { myAction("defendDone"); },
+  flagVote(el) { act({ type: "flagVote", playerId: actorId(ui.session), value: el.dataset.v }); },
+  flagDone() { myAction("flagDone"); },
+  mindSubmit() {
+    const value = ($("#mindInput")?.value || "").trim();
+    if (!value) return;
+    ui.form.mindInput = "";
+    act({ type: "submit", playerId: actorId(ui.session), value });
+  },
+  mindJudge(el) { myAction("judge", el.dataset.v); },
   submitKnow() {
     const answer = ($("#knowAnswer")?.value || "").trim();
     const guess = ($("#knowGuess")?.value || "").trim();
@@ -4311,7 +4612,7 @@ document.addEventListener("click", (event) => {
   if (el.classList.contains("modal-back") && event.target !== el) return;
   // a long-press on a who-am-i card crosses it out, not a guess
   if (el.dataset.act === "boardCard" && Date.now() - (ui.longPressAt || 0) < 400) return;
-  if (el.dataset.act.startsWith("solo:")) { solo.handle(el.dataset.act, el); return; }
+  if (el.dataset.act.startsWith("solo:")) { if (solo) solo.handle(el.dataset.act, el); return; }
   const fn = ACTIONS[el.dataset.act];
   if (fn) {
     // instant feedback: guest actions land after the next
@@ -4382,7 +4683,27 @@ document.addEventListener("keydown", (event) => {
     ACTIONS.chatSend();
   }
   if (event.key === "Escape" && ui.helpId) ACTIONS.helpClose();
+  else if (event.key === "Escape" && (ui.avatarTarget || ui.crop)) ACTIONS.avatarClose();
+  else if (event.key === "Escape" && ui.confirmLeave) ACTIONS.stay();
   else if (event.key === "Escape" && ui.chatOpen) ACTIONS.chatClose();
+  if (event.key === "Tab") {
+    const modal = document.querySelector(".modal");
+    if (modal) {
+      const focusable = [...modal.querySelectorAll("button, input, select, textarea, a[href], [tabindex]")]
+        .filter((el) => !el.disabled && el.offsetParent !== null);
+      if (focusable.length) {
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault(); last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault(); first.focus();
+        } else if (!modal.contains(document.activeElement)) {
+          event.preventDefault(); first.focus();
+        }
+      }
+    }
+  }
 });
 
 // timers: forehead, bomb, discuss and answer clocks all
@@ -4413,6 +4734,7 @@ setInterval(() => {
     }
     if (left <= 0 && hostSide) {
       if (d.phase === "countdown") myAction("countdownDone");
+      else if (d.phase === "reveal") myAction("flagDone");
       else if (d.phase === "revealCountdown") myAction("revealDone");
       else if (d.phase === "defend") myAction("defendDone");
       else {
