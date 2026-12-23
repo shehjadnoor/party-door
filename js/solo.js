@@ -5,8 +5,8 @@ import {
   GROUP_CATEGORIES, RIDDLES, QUIZ, WYR,
   HIGHER_LOWER_ITEMS, HIGHER_LOWER_PAIRS, MEMORY_SYMBOLS,
   BOT_PLAYERS, BOT_WORDS, DAILY_WORDS,
-} from "./solo-content.js?v=21";
-import { helpFor } from "./help.js?v=21";
+} from "./solo-content.js?v=23";
+import { helpFor } from "./help.js?v=23";
 
 export const SOLO_GAMES = [
   { id: "daily-groups", kind: "daily", mins: 4, tone: "marigold", mark: "16",
@@ -248,6 +248,11 @@ export function groupsBoardForDate(dateKey) {
   for (const cat of order) {
     if (picked.length === 4) break;
     if (picked.filter((p) => p.cat.scope === cat.scope).length >= wanted[cat.scope]) continue;
+    // near-duplicate categories (bd sweets vs sweets) would
+    // make grouping ambiguous, keep them off the same board
+    const overlap = picked.some((p) => p.cat.name.en === cat.name.en
+      || cat.words.en.filter((w) => p.cat.words.en.includes(w)).length >= 3);
+    if (overlap) continue;
     const wordOrder = seededShuffle(cat.words.en.map((_, i) => i), rand);
     const chosen = [];
     for (const wi of wordOrder) {

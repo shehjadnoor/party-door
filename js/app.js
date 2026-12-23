@@ -1,10 +1,10 @@
 // partydoor ui. one phone runs locally, separate phones sync via transport.
-import { CONTENT } from "./content.js?v=21";
+import { CONTENT } from "./content.js?v=23";
 import {
   COMING_SOON, CUSTOM_GAMES, GAMES, POSTER_AVATARS, REACTIONS, applyAction, computeAwards, deckInfo,
   NO_POINT_GAMES, gameById, minPlayers, newPlayer, newSession, pointsMatter,
-} from "./games.js?v=21";
-import { STRINGS, pickText, t } from "./i18n.js?v=21";
+} from "./games.js?v=23";
+import { STRINGS, pickText, t } from "./i18n.js?v=23";
 import {
   PHOTO_AVATAR_MAX, QUICK_PHRASES, buildShareText, chatUnread, checkActionSender, cleanAvatar, cleanName,
   cleanPack, cleanPairDoc, cleanPairText, cleanReveal, compatibility, dayKey, escapeHtml,
@@ -12,10 +12,10 @@ import {
   normalize, num, pairCommitment, pairQuestionIndex, pairStreakNext, parseCustomWords,
   parseSavedSession, pendingPlayers, pickSplit, posterAvatar, roomExpired,
   sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName, verifyReveal,
-} from "./logic.js?v=21";
-import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=21";
-import { createSolo } from "./solo.js?v=21";
-import { helpFor } from "./help.js?v=21";
+} from "./logic.js?v=23";
+import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=23";
+import { SOLO_GAMES, createSolo } from "./solo.js?v=23";
+import { helpFor } from "./help.js?v=23";
 
 const $ = (sel) => document.querySelector(sel);
 const transport = makeTransport();
@@ -591,7 +591,9 @@ function helpModal() {
   if (!ui.helpId) return "";
   const h = helpFor(ui.helpId);
   if (!h) return "";
-  const game = gameById(ui.helpId);
+  // solo games are not in the party list, look there too
+  // or the heading falls back to the raw id
+  const game = gameById(ui.helpId) || SOLO_GAMES.find((g) => g.id === ui.helpId);
   const title = game ? X(game.name)
     : esc(L(ui.helpId === "pair" ? "pairTitle" : ui.helpId === "pack" ? "packTitle" : ui.helpId));
   const pick = (v) => esc(ui.lang === "bn" ? v.bn : v.en);

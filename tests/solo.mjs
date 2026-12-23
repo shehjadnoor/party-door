@@ -137,7 +137,7 @@ check("quiz pool and cycle", () => {
   }
   const days = quizCycleDays();
   assert.ok(days >= 80, "quiz cycle " + days);
-  assert.equal(QUIZ.filter((q) => q.scope === "bd").length, 261);
+  assert.equal(QUIZ.filter((q) => q.scope === "bd").length, 253); // 8 self-answer district rows removed
   assert.equal(QUIZ.filter((q) => q.scope === "global").length, 594);
   // no duplicate questions in either language
   assert.equal(new Set(QUIZ.map((q) => q.q.en.toLowerCase())).size, QUIZ.length);
@@ -502,7 +502,7 @@ check("higher lower cricket prices followers", () => {
     assert.ok(metrics.has(m), m);
     const items = HIGHER_LOWER_ITEMS.filter((i) => i.metric === m);
     assert.ok(items.length >= 5, m + " count");
-    assert.ok(items.every((i) => i.asOf === "2025"), m + " date stamped");
+    assert.ok(items.every((i) => i.asOf === "2026"), m + " date stamped");
     assert.ok(items.some((i) => i.scope === "bd"), m + " has bd item");
   }
   const bdItems = HIGHER_LOWER_ITEMS.filter((i) => i.scope === "bd");
@@ -609,6 +609,34 @@ check("custom shelf and wyr aggregate wiring", () => {
   assert.ok(/timerSecs[^}]*def: 15/.test(soloSrc), "quiz timer default 15");
 });
 
+
+// factual audit guards: no self-answer or stale facts creep back
+check("factual audit guards", () => {
+  // sylhet class: district must not answer itself as division
+  for (const q of QUIZ) {
+    const m = q.q.en.match(/^(.+) district is in which division\?$/);
+    if (m) assert.notEqual(q.options.en[q.answer], m[1], q.q.en);
+    assert.equal(new Set(q.options.en.map((x) => x.toLowerCase())).size, 4, q.q.en);
+  }
+  const au = QUIZ.find((q) => q.q.en.includes("symbol Au"));
+  assert.equal(au.options.en[au.answer], "Gold");
+  assert.ok(!QUIZ.some((q) => q.options.en.includes("Lev")), "bulgaria lev is gone");
+  assert.ok(!QUIZ.some((q) => q.q.en.includes("Hook shot")), "hook shot is basketball");
+  const metrics = new Set(HIGHER_LOWER_PAIRS.map((pair) => pair.a.metric));
+  for (const metric of ["cricket-runs", "cricket-wickets", "price-taka", "followers"]) {
+    assert.ok(metrics.has(metric), metric + " pairs reachable");
+  }
+  assert.equal(new Set(RIDDLES.map((r) => r.answer.en.toLowerCase())).size, RIDDLES.length);
+  assert.equal(new Set(DAILY_WORDS.bn).size, DAILY_WORDS.bn.length);
+  assert.equal(new Set(WYR.map((w) => w.a.en + "|" + w.b.en)).size, WYR.length);
+  // same emoji clue must not teach two answers
+  const content = readFileSync(new URL("../js/content.js", import.meta.url), "utf8");
+  // these clues once taught two different answers
+  for (const clue of ["🥟🔥", "🕌🌙", "🥭👑"]) {
+    const answers = [...content.matchAll(new RegExp('em\\("' + clue + '",\\s*"([^"]+)"', "g"))].map((m) => m[1]);
+    assert.ok(answers.length >= 2 && new Set(answers).size === 1, clue + " " + answers);
+  }
+});
 
 await Promise.all(pendingChecks);
 console.log(`\n${passed} solo checks passed`);
