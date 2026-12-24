@@ -361,8 +361,11 @@ function quizFromTable(prefix, scope, cat, rows, make) {
   const made = rows.map((row, i) => ({ row, ...make(row, i) }));
   return made.map((item, i) => {
     const wrongs = [];
+    // exclude: wrong options that would also count as right
+    const skip = new Set(item.exclude || []);
     for (const step of [7, 13, 19, 3, 11, 23, 5, 17]) {
-      wrongs.push(made[(i + step) % made.length].correct);
+      const cand = made[(i + step) % made.length].correct;
+      if (!skip.has(cand.en)) wrongs.push(cand);
     }
     return makeQuiz(prefix + "-" + i, item.scope || scope, cat, item.q, item.correct, wrongs);
   });
@@ -1115,6 +1118,10 @@ export const QUIZ = [
   ...quizFromTable("bd-famous", "bd", pair("Bangladesh", "বাংলাদেশ"), BD_FAMOUS, (r) => ({
     q: pair(`${r[0]} is famous in which district?`, `${r[1]} কোন জেলায় বিখ্যাত?`),
     correct: pair(r[2], r[3]),
+    // neighbouring mango / jamdani districts would also be right
+    exclude: r[0] === "Himsagar mango" ? ["Rajshahi"]
+      : r[0] === "Langra mango" ? ["Chapainawabganj"]
+      : r[0] === "Jamdani saree" ? ["Dhaka"] : [],
   })),
   ...quizFromTable("bd-people", "bd", pair("Bangladesh", "বাংলাদেশ"), BD_PEOPLE, (r) => ({
     q: pair(`Who is known for ${r[0]}?`, `${bnGen(r[1])} জন্য কার নাম জড়িয়ে আছে?`),
@@ -1139,10 +1146,14 @@ export const QUIZ = [
   ...quizFromTable("sport-term-2", "global", pair("Sport", "খেলা"), SPORT_TERMS_2, (r) => ({
     q: pair(`The term "${r[0]}" belongs to which sport?`, `"${r[1]}" শব্দটা কোন খেলার?`),
     correct: pair(r[2], r[3]),
+    // backhand is in badminton too, hook is a cricket shot too
+    exclude: r[0] === "Backhand" ? ["Badminton"] : r[0] === "Hook" ? ["Cricket"] : [],
   })),
   ...quizFromTable("food-origin-2", "global", pair("Food", "খাবার"), FOOD_ORIGIN_2, (r) => ({
     q: pair(`${r[0]} comes from which place?`, `${r[1]} কোন জায়গার খাবার?`),
     correct: pair(r[2], r[3]),
+    // samosa answer already says middle east, so not as a wrong option
+    exclude: r[0] === "Samosa" ? ["Middle East"] : [],
   })),
   ...quizFromTable("animal-young-2", "global", pair("Animals", "প্রাণী"), ANIMAL_YOUNG_2, (r) => ({
     q: pair(`What is a baby ${r[0].toLowerCase()} called?`, `${bnGen(r[1])} বাচ্চাকে কী বলে?`),
@@ -1755,54 +1766,30 @@ const _wyrExtra = [
 WYR.push(..._wyrExtra.map((r, i) => ({ id: "wyr-v18-" + i, scope: r[0], a: { en: r[1], bn: r[2] }, b: { en: r[3], bn: r[4] } })));
 
 const _quizExtra = [
-["bd","Bangladesh","বাংলাদেশ","Which district is famous for Shat Gombuj Mosque area mosques?","ষাট গম্বুজ এলাকার মসজিদের জন্য বিখ্যাত জেলা কোনটা?","Bagerhat","বাগেরহাট",["Khulna","Barishal","Satkhira"],["খুলনা","বরিশাল","সাতক্ষীরা"]],
 ["bd","Food","খাবার","Which sweet is Bogura famous for?","বগুড়া কোন মিষ্টির জন্য বিখ্যাত?","Mishti doi","মিষ্টি দই",["Roshmalai","Chamcham","Sandesh"],["রসমালাই","চমচম","সন্দেশ"]],
 ["bd","Bangladesh","বাংলাদেশ","The Padma Bridge connects which two districts mainly?","পদ্মা সেতু মূলত কোন দুই জেলাকে জোড়ে?","Munshiganj and Shariatpur","মুন্সীগঞ্জ আর শরীয়তপুর",["Dhaka and Narayanganj","Khulna and Bagerhat","Sylhet and Moulvibazar"],["ঢাকা আর নারায়ণগঞ্জ","খুলনা আর বাগেরহাট","সিলেট আর মৌলভীবাজার"]],
 ["global","Science","বিজ্ঞান","Which planet has the shortest year?","কোন গ্রহের বছর সবচেয়ে ছোট?","Mercury","বুধ",["Venus","Mars","Earth"],["শুক্র","মঙ্গল","পৃথিবী"]],
 ["global","Geography","ভূগোল","Which Australian city hosts the Opera House sails?","অপেরা হাউসের পাল কোন অস্ট্রেলিয়ান শহরে?","Sydney","সিডনি",["Canberra","Melbourne","Perth"],["ক্যানবেরা","মেলবোর্ন","পার্থ"]],
-["global","Animals","প্রাণী","Which bird cannot fly but swims well?","কোন পাখি উড়তে পারে না, ভালো সাঁতার কাটে?","Penguin","পেঙ্গুইন",["Eagle","Owl","Crow"],["ঈগল","পেঁচা","কাক"]],
-["bd","Books","বই","Who wrote 'Padma Nadir Majhi'?","'পদ্মা নদীর মাঝি' কে লিখেছেন?","Manik Bandopadhyay","মানিক বন্দ্যোপাধ্যায়",["Humayun Ahmed","Zahir Raihan","Jasimuddin"],["হুমায়ূন আহমেদ","জহির রায়হান","জসীমউদ্দীন"]],
-["global","Science","বিজ্ঞান","At sea level, water boils at what temperature?","সমুদ্রপৃষ্ঠে পানি কত তাপমাত্রায় ফোটে?","100 degrees Celsius","১০০ ডিগ্রি সেলসিয়াস",["80 degrees","90 degrees","120 degrees"],["৮০ ডিগ্রি","৯০ ডিগ্রি","১২০ ডিগ্রি"]],
 ["bd","Sport","খেলা","How many players from one team are on a cricket field?","ক্রিকেট মাঠে এক দলের খেলোয়াড় কয়জন থাকে?","Eleven","এগারোজন",["Nine","Ten","Twelve"],["নয়জন","দশজন","বারোজন"]],
-["global","History","ইতিহাস","Which artist painted The Starry Night?","তারাভরা রাত কে এঁকেছেন?","Vincent van Gogh","ভিনসেন্ট ভ্যান গঘ",["Picasso","Monet","Rembrandt"],["পিকাসো","মোনে","রেমব্রান্ট"]],
 ["bd","Bangladesh","বাংলাদেশ","How many seasons does Bangladesh traditionally have?","বাংলাদেশে ঐতিহ্যগতভাবে ঋতু কয়টা?","Six","ছয়টা",["Four","Five","Seven"],["চারটা","পাঁচটা","সাতটা"]],
 ["global","Geography","ভূগোল","Egypt is mainly on which continent?","মিশর মূলত কোন মহাদেশে?","Africa","আফ্রিকা",["Asia","Europe","South America"],["এশিয়া","ইউরোপ","দক্ষিণ আমেরিকা"]],
 ["global","Tech","প্রযুক্তি","What does URL stand for?","URL-এর পূর্ণরূপ কী?","Uniform Resource Locator","ইউনিফর্ম রিসোর্স লোকেটর",["Universal Reference Link","Uniform Router Line","User Resource List"],["ইউনিভার্সাল রেফারেন্স লিংক","ইউনিফর্ম রাউটার লাইন","ইউজার রিসোর্স লিস্ট"]],
 ["bd","Bangladesh","বাংলাদেশ","Who was the first Prime Minister of Bangladesh?","বাংলাদেশের প্রথম প্রধানমন্ত্রী কে ছিলেন?","Tajuddin Ahmad","তাজউদ্দীন আহমদ",["Sheikh Mujibur Rahman","Ziaur Rahman","Hussain Muhammad Ershad"],["শেখ মুজিবুর রহমান","জিয়াউর রহমান","হুসেইন মুহম্মদ এরশাদ"]],
-["global","Science","বিজ্ঞান","Which organ beats about 100,000 times a day?","কোন অঙ্গ দিনে প্রায় এক লাখ বার ধড়ফড় করে?","Heart","হৃৎপিণ্ড",["Liver","Lung","Kidney"],["যকৃৎ","ফুসফুস","কিডনি"]],
 ["global","Animals","প্রাণী","Which animal is called the ship of the desert?","মরুভূমির জাহাজ কোন প্রাণীকে বলে?","Camel","উট",["Horse","Donkey","Elephant"],["ঘোড়া","গাধা","হাতি"]],
-["bd","Food","খাবার","Fuchka water is mainly tangy because of what?","ফুচকার পানি টক হয় মূলত কীসে?","Tamarind","তেঁতুল",["Sugar","Milk","Mustard oil"],["চিনি","দুধ","সরিষার তেল"]],
 ["global","General","সাধারণ","How many minutes are in three hours?","তিন ঘণ্টায় মিনিট কয়টা?","180","১৮০",["120","160","200"],["১২০","১৬০","২০০"]],
 ["global","Geography","ভূগোল","Which ocean touches Asia, Australia and the Americas?","কোন মহাসাগর এশিয়া, অস্ট্রেলিয়া আর আমেরিকা ছোঁয়?","Pacific Ocean","প্রশান্ত মহাসাগর",["Atlantic Ocean","Indian Ocean","Arctic Ocean"],["আটলান্টিক মহাসাগর","ভারত মহাসাগর","আর্কটিক মহাসাগর"]],
 ["bd","Bangladesh","বাংলাদেশ","Which river flows beside Chattogram city?","চট্টগ্রাম শহরের পাশ দিয়ে কোন নদী বয়ে গেছে?","Karnaphuli","কর্ণফুলী",["Padma","Jamuna","Meghna"],["পদ্মা","যমুনা","মেঘনা"]],
-["global","Science","বিজ্ঞান","For photosynthesis, plants absorb which gas?","সালোকসংশ্লেষণের জন্য গাছ কোন গ্যাস নেয়?","Carbon dioxide","কার্বন ডাই-অক্সাইড",["Oxygen","Nitrogen","Helium"],["অক্সিজেন","নাইট্রোজেন","হিলিয়াম"]],
 ["global","History","ইতিহাস","The Forbidden City is in which country?","নিষিদ্ধ নগরী কোন দেশে?","China","চীন",["Japan","Korea","Mongolia"],["জাপান","কোরিয়া","মঙ্গোলিয়া"]],
-["bd","Books","বই","Who is known as the rebel poet of Bangla?","বাংলার বিদ্রোহী কবি কাকে বলে?","Kazi Nazrul Islam","কাজী নজরুল ইসলাম",["Rabindranath Tagore","Jasimuddin","Sukanta"],["রবীন্দ্রনাথ ঠাকুর","জসীমউদ্দীন","সুকান্ত"]],
-["global","Sport","খেলা","In football, how many players per team on the field?","ফুটবলে মাঠে প্রতি দলে খেলোয়াড় কয়জন?","Eleven","এগারোজন",["Nine","Ten","Twelve"],["নয়জন","দশজন","বারোজন"]],
 ["global","Science","বিজ্ঞান","Which metal does a magnet attract strongly?","চুম্বক কোন ধাতুকে জোরে টানে?","Iron","লোহা",["Copper","Gold","Silver"],["তামা","সোনা","রুপা"]],
 ["bd","Bangladesh","বাংলাদেশ","Which division is most famous for mangoes?","আমের জন্য সবচেয়ে বিখ্যাত বিভাগ কোনটা?","Rajshahi","রাজশাহী",["Sylhet","Khulna","Barishal"],["সিলেট","খুলনা","বরিশাল"]],
 ["global","Geography","ভূগোল","Which Nepali city is famous for lakes and Annapurna views?","লেক আর অন্নপূর্ণার দৃশ্যের জন্য বিখ্যাত নেপালি শহর কোনটা?","Pokhara","পোখারা",["Kathmandu","Bhaktapur","Lalitpur"],["কাঠমান্ডু","ভক্তপুর","ললিতপুর"]],
 ["global","Animals","প্রাণী","Which animal has black and white stripes?","কোন প্রাণীর গায়ে কালো-সাদা ডোরা আছে?","Zebra","জেব্রা",["Tiger","Panda","Cow"],["বাঘ","পান্ডা","গরু"]],
-["bd","Bangladesh","বাংলাদেশ","Tea gardens are most famous in which district?","চা বাগানের জন্য বিখ্যাত জেলা কোনটা?","Moulvibazar","মৌলভীবাজার",["Dhaka","Rajshahi","Cumilla"],["ঢাকা","রাজশাহী","কুমিল্লা"]],
-["global","General","সাধারণ","A honeycomb cell usually has how many sides?","মৌচাকের কোষে সাধারণত বাহু কয়টা থাকে?","Six","ছয়টা",["Five","Seven","Eight"],["পাঁচটা","সাতটা","আটটা"]],
-["global","Science","বিজ্ঞান","What force pulls objects toward Earth?","কোন শক্তি জিনিসকে পৃথিবীর দিকে টানে?","Gravity","মাধ্যাকর্ষণ",["Magnetism","Friction","Pressure"],["চুম্বকত্ব","ঘর্ষণ","চাপ"]],
-["bd","Sport","খেলা","Kabaddi is the national game of which country?","কাবাডি কোন দেশের জাতীয় খেলা?","Bangladesh","বাংলাদেশ",["Nepal","Bhutan","Sri Lanka"],["নেপাল","ভুটান","শ্রীলঙ্কা"]],
-["global","History","ইতিহাস","Who wrote the play Romeo and Juliet?","রোমিও অ্যান্ড জুলিয়েট নাটক কে লিখেছেন?","William Shakespeare","উইলিয়াম শেক্সপিয়ার",["Charles Dickens","Jane Austen","Mark Twain"],["চার্লস ডিকেন্স","জেন অস্টেন","মার্ক টোয়াইন"]],
 ["global","Geography","ভূগোল","Which country is home to kangaroos?","ক্যাঙ্গারুর দেশ কোনটা?","Australia","অস্ট্রেলিয়া",["Brazil","Canada","India"],["ব্রাজিল","কানাডা","ভারত"]],
 ["bd","Food","খাবার","Which silvery fish is traditionally served with panta bhat on Pohela Boishakh?","পহেলা বৈশাখে পান্তা ভাতের সাথে ঐতিহ্যগতভাবে কোন রুপালি মাছ খায়?","Hilsa","ইলিশ",["Rui","Katla","Pangash"],["রুই","কাতলা","পাঙ্গাশ"]],
-["global","Science","বিজ্ঞান","ROYGBIV lists how many rainbow colours?","ROYGBIV-তে রংধনুর রঙ কয়টা ধরা হয়?","Seven","সাতটা",["Five","Six","Eight"],["পাঁচটা","ছয়টা","আটটা"]],
 ["global","Tech","প্রযুক্তি","Which company made the first iPhone?","প্রথম আইফোন কোন কোম্পানি বানিয়েছিল?","Apple","অ্যাপল",["Samsung","Nokia","Sony"],["স্যামসাং","নোকিয়া","সনি"]],
-["bd","Bangladesh","বাংলাদেশ","Which striped predator swims in Sundarbans creeks?","সুন্দরবনের খাঁড়িতে কোন ডোরাকাটা শিকারি সাঁতার কাটে?","Royal Bengal tiger","রয়েল বেঙ্গল টাইগার",["Elephant","Lion","Rhino"],["হাতি","সিংহ","গণ্ডার"]],
-["global","Animals","প্রাণী","Which animal has the longest neck on land?","স্থলে সবচেয়ে লম্বা গলা কোন প্রাণীর?","Giraffe","জিরাফ",["Elephant","Horse","Camel"],["হাতি","ঘোড়া","উট"]],
-["global","Geography","ভূগোল","Mount Everest lies on the border of Nepal and where?","এভারেস্ট নেপাল আর কোন দেশের সীমানায়?","China","চীন",["India","Bhutan","Pakistan"],["ভারত","ভুটান","পাকিস্তান"]],
-["bd","Bangladesh","বাংলাদেশ","Pohela Boishakh falls in which Bangla month?","পহেলা বৈশাখ কোন বাংলা মাসে পড়ে?","Boishakh","বৈশাখ",["Falgun","Choitro","Magh"],["ফাল্গুন","চৈত্র","মাঘ"]],
-["global","Science","বিজ্ঞান","The chemical symbol Au stands for which element?","Au সংকেত কোন মৌলের?","Gold","সোনা",["Silver","Iron","Lead"],["রূপা","লোহা","সীসা"]],
-["global","General","সাধারণ","How many days are in a leap year?","অধিবর্ষে দিন কয়টা?","366","৩৬৬",["365","364","367"],["৩৬৫","৩৬৪","৩৬৭"]],
-["bd","Books","বই","Who created the character Feluda?","ফেলুদা চরিত্র কে বানিয়েছেন?","Satyajit Ray","সত্যজিৎ রায়",["Humayun Ahmed","Sunil Gangopadhyay","Shirshendu"],["হুমায়ূন আহমেদ","সুনীল গঙ্গোপাধ্যায়","শীর্ষেন্দু"]],
-["global","History","ইতিহাস","The first human in space was who?","মহাকাশে প্রথম মানুষ কে ছিলেন?","Yuri Gagarin","ইউরি গ্যাগারিন",["Neil Armstrong","Buzz Aldrin","Valentina Tereshkova"],["নিল আর্মস্ট্রং","বাজ অলড্রিন","ভ্যালেন্তিনা তেরেশকোভা"]],
 ["global","Sport","খেলা","How many players of one volleyball team are on the court?","ভলিবলে এক দলের কয়জন কোর্টে থাকে?","Six","ছয়জন",["Five","Seven","Eleven"],["পাঁচজন","সাতজন","এগারোজন"]],
-["bd","Bangladesh","বাংলাদেশ","Which is the largest division by area?","আয়তনে সবচেয়ে বড় বিভাগ কোনটা?","Chattogram","চট্টগ্রাম",["Dhaka","Khulna","Rajshahi"],["ঢাকা","খুলনা","রাজশাহী"]],
 ["global","Science","বিজ্ঞান","Which part of the plant makes food?","গাছের কোন অংশ খাবার বানায়?","Leaf","পাতা",["Root","Stem","Flower"],["মূল","কাণ্ড","ফুল"]],
+
 ];
 QUIZ.push(..._quizExtra.map((r, i) => {
   const optsEn = [...r[7]]; const optsBn = [...r[8]];

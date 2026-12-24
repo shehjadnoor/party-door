@@ -197,7 +197,7 @@ button.card:active { transform: translate(4px, 4px); box-shadow: 2px 2px 0 var(-
   font-family: var(--display); font-size: 40px; letter-spacing: 12px;
   text-align: center; color: var(--cobalt); padding-left: 29px;
 }
-.code-input::placeholder { color: #b9c0e8; }
+.code-input::placeholder { color: #6f78ba; }
 
 .code-big {
   font-family: var(--display); font-size: clamp(50px, 13.5vw, 96px);
@@ -1012,8 +1012,24 @@ button, a { -webkit-tap-highlight-color: transparent; }
 /* v15 home alignment: cards center as blocks, header never clips */
 button.card { display: block; }
 @media (max-width: 520px) {
-  .topbar:has(.pill.solid) .brand > div { display: none; }
   .topbar .pill { flex: 0 0 auto; white-space: nowrap; }
+  /* install pill joins the bar: brand shrinks, tagline
+     drops, wordmark and install label ellipsize last */
+  .topbar:has(.pill.solid) { gap: 6px; }
+  .topbar:has(.pill.solid) .brand { flex: 1 1 auto; min-width: 0; gap: 7px; }
+  .topbar:has(.pill.solid) .brand > div { flex: 1 1 auto; min-width: 0; }
+  .topbar:has(.pill.solid) .brand small { display: none; }
+  .topbar:has(.pill.solid) .brand .wordmark {
+    font-size: 15px; overflow: hidden; text-overflow: ellipsis;
+  }
+  .topbar:has(.pill.solid) .spacer { flex: 0 0 0; }
+  .topbar .pill.solid { flex: 0 1 auto; min-width: 0; }
+  .install-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+}
+@media (max-width: 390px) {
+  .topbar:has(.pill.solid) .brand img { width: 30px; height: 30px; flex-basis: 30px; }
+  .topbar:has(.pill.solid) .brand .wordmark { font-size: 14px; }
+  .topbar:has(.pill.solid) .pill { padding: 8px 9px; font-size: 12.5px; }
 }
 
 /* tap feedback while a guest action waits for the poll */

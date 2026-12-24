@@ -1224,7 +1224,7 @@ for (const [id, extra] of Object.entries(EXTRA)) {
 }
 // comeback note only on games where last place can
 // actually score in the final round, announced not hidden
-const COMEBACK_GAMES = ["faking", "secret", "lie", "twotruths", "caption", "mostlikely", "bomb", "emoji"];
+const COMEBACK_GAMES = ["faking", "secret", "lie", "twotruths", "caption", "mostlikely", "bomb", "emoji", "redgreen"];
 for (const [id, h] of Object.entries(HELP)) {
   if (!COMEBACK_GAMES.includes(id)) continue;
   const note = {

@@ -2,8 +2,8 @@
 import {
   CUSTOM_GAMES, GAMES, POSTER_AVATARS, REACTIONS, applyAction, computeAwards, deckInfo,
   NO_POINT_GAMES, contentReady, gameById, minPlayers, newPlayer, newSession, pointsMatter, setContent,
-} from "./games.js?v=25";
-import { STRINGS, pickText, t } from "./i18n.js?v=25";
+} from "./games.js?v=26";
+import { STRINGS, pickText, t } from "./i18n.js?v=26";
 import {
   PHOTO_AVATAR_MAX, QUICK_PHRASES, buildShareText, chatUnread, checkActionSender, cleanAvatar, cleanName,
   cleanPack, cleanPairDoc, cleanPairText, cleanReveal, compatibility, dayKey, escapeHtml,
@@ -11,8 +11,8 @@ import {
   normalize, num, pairCommitment, pairQuestionIndex, pairStreakNext, parseCustomWords,
   parseSavedSession, pendingPlayers, pickSplit, posterAvatar, roomExpired,
   sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName, verifyReveal,
-} from "./logic.js?v=25";
-import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=25";
+} from "./logic.js?v=26";
+import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=26";
 
 const $ = (sel) => document.querySelector(sel);
 const transport = makeTransport();
@@ -77,6 +77,8 @@ const ui = {
 const L = (key, vars) => t(ui.lang, key, vars);
 const X = (item) => escapeHtml(pickText(ui.lang, item));
 const esc = escapeHtml;
+// display numbers in the ui language, sign kept
+const fmt = (n) => (num(n) < 0 ? "-" : "") + formatCount(Math.abs(num(n)), ui.lang);
 
 // poster marks, drawn not emoji
 const MARK = {
@@ -285,7 +287,7 @@ let contentPromise = null;
 let CONTENT = null;
 function ensureContent() {
   if (!contentPromise) {
-    contentPromise = import("./content.js?v=25").then((m) => {
+    contentPromise = import("./content.js?v=26").then((m) => {
       CONTENT = m.CONTENT;
       setContent(CONTENT);
       buildPairPool();
@@ -300,7 +302,7 @@ let helpFor = () => null;
 let SOLO_GAMES = [];
 function ensureHelp() {
   if (!helpPromise) {
-    helpPromise = import("./help.js?v=25").then((m) => {
+    helpPromise = import("./help.js?v=26").then((m) => {
       helpFor = m.helpFor;
       if (soloMod) soloMod.setSoloHelp(helpFor);
       render();
@@ -316,7 +318,7 @@ function ensureSolo() {
   if (!soloPromise) {
     ui.loading = "solo";
     soloPromise = Promise.all([
-      import("./solo.js?v=25"), import("./solo-content.js?v=25"),
+      import("./solo.js?v=26"), import("./solo-content.js?v=26"),
     ]).then(([mod, content]) => {
       soloMod = mod;
       SOLO_GAMES = mod.SOLO_GAMES;
@@ -325,7 +327,7 @@ function ensureSolo() {
       if (!document.querySelector('link[href^="css/solo.css"]')) {
         const link = document.createElement("link");
         link.rel = "stylesheet";
-        link.href = "css/solo.css?v=25";
+        link.href = "css/solo.css?v=26";
         document.head.appendChild(link);
       }
       solo = mod.createSolo(soloCtx());
@@ -353,7 +355,15 @@ function lightDailyStatus() {
     }
     const gap = streak.lastDate
       ? Math.round((Date.parse(today) - Date.parse(streak.lastDate)) / 86400000) : 99;
-    const streakCount = gap <= 2 ? Number(streak.count) || 0 : 0;
+    // same freeze rule as solo effectiveStreak: one missed
+    // day keeps the streak only if that week's freeze is free
+    const dayMs = (key) => { const [y, m, d] = key.split("-").map(Number); return Date.UTC(y, m - 1, d); };
+    const weekOf = (ms) => {
+      const dow = new Date(ms).getUTCDay();
+      return new Date(ms - ((dow + 6) % 7) * 86400000).toISOString().slice(0, 10);
+    };
+    const freezeFree = gap === 2 && (streak.freezeWeek || "") !== weekOf(dayMs(today) - 86400000);
+    const streakCount = gap <= 1 || freezeFree ? Number(streak.count) || 0 : 0;
     const badge = [14, 7, 3].find((m) => streakCount >= m) || 0;
     return { date: today, count, allDone: count === 3, streak: streakCount, badge };
   } catch {
@@ -366,14 +376,20 @@ function dailyStatus() {
 
 // solo shelf lives in its own module, wired in here
 async function shareSoloText(text) {
-  transport.bumpStat("shares");
   try {
-    if (navigator.share) { await navigator.share({ text }); return; }
+    if (navigator.share) {
+      await navigator.share({ text });
+      transport.bumpStat("shares");
+      return;
+    }
     throw new Error("no share");
   } catch (err) {
     if (err && err.name === "AbortError") return;
-    try { await navigator.clipboard.writeText(text); toast(L("shareCopied")); }
-    catch { toast(text); }
+    try {
+      await navigator.clipboard.writeText(text);
+      transport.bumpStat("shares");
+      toast(L("shareCopied"));
+    } catch { toast(text); }
   }
 }
 function soloCtx() {
@@ -657,8 +673,8 @@ function header() {
       <div><span class="wordmark">PartyDoor<span class="dot">.</span></span><small>${esc(L("tagline"))}</small></div>
     </div>
     <div class="spacer"></div>
-    ${ui.installPrompt ? `<button class="pill solid" data-act="install">${esc(L("install"))}</button>` : ""}
-    <button class="pill" data-act="sound" aria-label="${esc(L("sound"))}">${ui.sound ? MARK.soundOn : MARK.soundOff}</button>
+    ${ui.installPrompt ? `<button class="pill solid" data-act="install"><span class="install-label">${esc(L("install"))}</span></button>` : ""}
+    <button class="pill" data-act="sound" aria-label="${esc(L("sound"))}" aria-pressed="${ui.sound}">${ui.sound ? MARK.soundOn : MARK.soundOff}</button>
     <button class="pill" data-act="lang">${ui.lang === "bn" ? "EN" : "বাংলা"}</button>
   </header>`;
 }
@@ -700,8 +716,10 @@ function helpModal() {
     : esc(L(ui.helpId === "pair" ? "pairTitle" : ui.helpId === "pack" ? "packTitle" : ui.helpId));
   const pick = (v) => esc(ui.lang === "bn" ? v.bn : v.en);
   const steps = (ui.lang === "bn" ? h.steps.bn : h.steps.en)
-    .map((x, i) => `<li><b>${i + 1}.</b> ${esc(x)}</li>`).join("");
-  const timed = ui.session && ui.session.phase === "play" && ui.session.data && ui.session.data.endsAt;
+    .map((x, i) => `<li><b>${fmt(i + 1)}.</b> ${esc(x)}</li>`).join("");
+  const d0 = ui.session && ui.session.data;
+  const timed = ui.session && ui.session.phase === "play" && d0
+    && (d0.endsAt || d0.explodeAt || (d0.phase === "spin" && d0.bottle));
   const note = timed
     ? `<p class="chat-note">${esc(L(ui.helpPaused ? "helpPaused" : "helpClockRuns"))}</p>` : "";
   return `
@@ -766,7 +784,7 @@ function chatFab() {
   return `<button class="chat-fab" data-act="chatOpen" aria-label="${esc(L("chat"))}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg>
     <span class="chat-fab-label">${esc(L("chat"))}</span>
-    <span class="chat-badge" ${unread ? "" : 'style="display:none"'}>${unread > 9 ? "9+" : unread}</span>
+    <span class="chat-badge" ${unread ? "" : 'style="display:none"'}>${unread > 9 ? fmt(9) + "+" : fmt(unread)}</span>
   </button>`;
 }
 
@@ -803,7 +821,7 @@ function chatCard(session) {
   return `
   <section class="card chat-card${ui.chatOpen ? "" : " collapsed"}" id="chatCard" aria-label="${esc(L("chat"))}">
     <div class="chat-head">
-      <h3>${esc(L("chat"))}${unread && !ui.chatOpen ? ` <span class="chat-badge inline">${unread > 9 ? "9+" : unread}</span>` : ""}</h3>
+      <h3>${esc(L("chat"))}${unread && !ui.chatOpen ? ` <span class="chat-badge inline">${unread > 9 ? fmt(9) + "+" : fmt(unread)}</span>` : ""}</h3>
       ${ui.isHost ? `<button class="pill ${chatOff ? "" : "solid"}" data-act="chatToggle" aria-label="${esc(L("chatToggle"))}">${chatOff ? esc(L("chatOff")) : "✓ " + esc(L("chatOn"))}</button>` : ""}
       <button class="pill chat-collapse" data-act="${ui.chatOpen ? "chatClose" : "chatOpen"}"
         aria-expanded="${ui.chatOpen}" aria-label="${esc(L(ui.chatOpen ? "chatCollapse" : "chatExpand"))}">${ui.chatOpen ? "▾" : "▴"}</button>
@@ -814,7 +832,7 @@ function chatCard(session) {
     ${chatOff ? `<p class="chat-note">${esc(L("chatOffNote"))}</p>` : ""}
     <div class="chat-msgs-wrap">
       <div class="chat-msgs" id="chatMsgs" role="log" aria-live="polite" aria-label="${esc(L("chat"))}">${msgs || `<p class="muted center">${esc(L("chatEmpty"))}</p>`}</div>
-      ${ui.chatNewCount ? `<button class="chat-new-pill" data-act="chatJumpNew">↓ ${esc(L("chatNewCount", { n: ui.chatNewCount }))}</button>` : ""}
+      ${ui.chatNewCount ? `<button class="chat-new-pill" data-act="chatJumpNew">↓ ${esc(L("chatNewCount", { n: fmt(ui.chatNewCount) }))}</button>` : ""}
     </div>
     <div class="chat-reacts" aria-label="${esc(L("reactionsLabel"))}">
       ${REACTIONS.map((e) => `<button data-act="react" data-v="${e}" aria-label="${esc(L("reactionsLabel"))} ${e}">${e}</button>`).join("")}
@@ -884,7 +902,7 @@ function quickStartHtml(path) {
     <div class="quick-row">${picks.map((g, i) => `
       <button class="quick-card" data-act="quickGame" data-v="${g.id}">
         ${gameMark(g, i)}<span>${X(g.name)}</span>
-        <small>${esc(L("minutes", { n: g.mins }))}</small>
+        <small>${esc(L("minutes", { n: fmt(g.mins) }))}</small>
       </button>`).join("")}
     </div>`;
 }
@@ -896,7 +914,7 @@ function renderHome() {
       <h1>Party<br><span class="door-line">Door</span><span class="dot">.</span></h1>
       <img class="logo-big" src="assets/logo.svg" alt="">
       <p>${esc(L("tagline"))}</p>
-      <p class="games-line">${GAMES.length} ${ui.lang === "bn" ? "টা গেম, একটা কোডেই সবাই ঢুকে যাবে" : "games, everyone in with one code"}</p>
+      <p class="games-line">${fmt(GAMES.length)} ${ui.lang === "bn" ? "টা গেম, একটা কোডেই সবাই ঢুকে যাবে" : "games, everyone in with one code"}</p>
     </section>
     ${statsStrip()}
     ${quickStartHtml(path)}
@@ -904,9 +922,9 @@ function renderHome() {
     <button class="card join-card" data-act="goSolo">
       <span class="mark paper">${MARK.door}</span><h3>${esc(L("playSolo"))}</h3>
       <p>${esc(L("playSoloSub"))}</p>
-      <div class="meta"><span class="tag">${esc(L("soloDaily", { n: ui.lang === "bn" ? dailyStatus().count.toLocaleString("bn-BD") : dailyStatus().count }))}</span>
-      <span class="tag coral">${esc(L("soloStreak", { n: ui.lang === "bn" ? dailyStatus().streak.toLocaleString("bn-BD") : dailyStatus().streak }))}</span>
-      ${dailyStatus().badge ? `<span class="tag">★ ${esc(ui.lang === "bn" ? dailyStatus().badge.toLocaleString("bn-BD") : dailyStatus().badge)} ${esc(L("soloBadge"))}</span>` : ""}</div>
+      <div class="meta"><span class="tag">${esc(L("soloDaily", { n: fmt(dailyStatus().count) }))}</span>
+      <span class="tag coral">${esc(L("soloStreak", { n: fmt(dailyStatus().streak) }))}</span>
+      ${dailyStatus().badge ? `<span class="tag">★ ${fmt(dailyStatus().badge)} ${esc(L("soloBadge"))}</span>` : ""}</div>
     </button>
     <h2 class="section">${esc(L("whoPlaying"))}</h2>
     <div class="seg-home" role="group" aria-label="${esc(L("whoPlaying"))}">
@@ -951,13 +969,13 @@ function renderDevice() {
 function gameCard(game, i = 0) {
   const players = game.min === game.max
     ? L("partnerOnly")
-    : L("anyPlayers", { min: game.min, max: game.max });
+    : L("anyPlayers", { min: fmt(game.min), max: fmt(game.max) });
   return `
     <div class="game-row-wrap">
     <button class="game-row" data-act="game" data-v="${game.id}">
       ${gameMark(game, i)}
       <span class="grow"><h3>${X(game.name)}</h3><p>${esc(L(game.how))}</p></span>
-      <span class="row-meta"><span class="mins">${esc(L("minutes", { n: game.mins }))}</span><span class="players">${esc(players)}</span></span>
+      <span class="row-meta"><span class="mins">${esc(L("minutes", { n: fmt(game.mins) }))}</span><span class="players">${esc(players)}</span></span>
     </button>${helpBtn(game.id)}</div>`;
 }
 
@@ -1122,7 +1140,7 @@ function renderOneSetup() {
   const rows = ui.names.map((row, i) => `
     <div class="card" style="margin-bottom:12px">
       <div class="field" style="margin-top:0">
-        <label>${esc(L("yourName"))} ${i + 1}</label>
+        <label>${esc(L("yourName"))} ${fmt(i + 1)}</label>
         <input class="input" data-name-input="${i}" maxlength="18" value="${esc(row.name)}" placeholder="${esc(L("yourName"))}">
       </div>
       ${avatarPicker(row.avatar, "name", i)}
@@ -1132,7 +1150,7 @@ function renderOneSetup() {
     <button class="pill" data-act="backShelf">← ${esc(L("back"))}</button>
     <div class="form-col">
     <h2 class="section">${X(game.name)}</h2>
-    <p class="muted">${esc(L("addPlayers"))} · ${esc(L("needPlayers", { n: need }))}</p>
+    <p class="muted">${esc(L("addPlayers"))} · ${esc(L("needPlayers", { n: fmt(need) }))}</p>
     ${rows}
     ${ui.path !== "partner" && ui.names.length < game.max
       ? `<button class="btn ghost block" data-act="addName">+ ${esc(L("addPlayer"))}</button>` : ""}
@@ -1160,7 +1178,7 @@ function renderCreate() {
       <div class="field">
         <label>${esc(L("maxPlayers"))}</label>
         <select class="input" id="maxPlayers">
-          ${sizeOptions.map((n) => `<option ${n === pickedSize ? "selected" : ""}>${n}</option>`).join("")}
+          ${sizeOptions.map((n) => `<option value="${n}" ${n === pickedSize ? "selected" : ""}>${fmt(n)}</option>`).join("")}
         </select>
       </div>`}
       <button class="btn block" data-act="createRoom" ${ui.busy ? "disabled" : ""}>${esc(ui.busy === "create" ? L("creating") : L("createRoom"))}</button>
@@ -1199,7 +1217,7 @@ function playersList(session, showScore = false, showKick = false) {
       <span class="avatar">${avatarHtml(p.avatar)}</span>
       <span class="name">${esc(p.name)}${p.id === ui.myId && session.device === "separate" ? " (" + esc(L("you")) + ")" : ""}</span>
       ${p.host ? `<span class="tag solid">${esc(L("host"))}</span>` : ""}
-      ${showScore ? `<span class="score">${num(p.score)}</span>` : ""}
+      ${showScore ? `<span class="score">${fmt(p.score)}</span>` : ""}
       ${showKick && ui.isHost && !p.host ? `<button class="kick" data-act="makeHost" data-v="${esc(p.id)}">${esc(L("makeHost"))}</button>
       <button class="kick" data-act="kick" data-v="${esc(p.id)}">${esc(L("kick"))}</button>` : ""}
     </div>`).join("") + `</div>`;
@@ -1215,9 +1233,9 @@ function feedBox(session) {
           <div class="feed-item"><span>${esc(f.icon)}</span><span>${esc(ui.lang === "bn" ? f.bn : f.en)}</span></div>`).join("")
           : `<p class="muted">${esc(L("noFeed"))}</p>`}
       </div>
-      <div class="reacts" aria-label="${esc(L("reactionsLabel"))}">
+      ${session.device === "one" ? `<div class="reacts" aria-label="${esc(L("reactionsLabel"))}">
         ${REACTIONS.map((e) => `<button data-act="react" data-v="${e}" aria-label="${esc(L("reactionsLabel"))} ${e}">${e}</button>`).join("")}
-      </div>
+      </div>` : ""}
     </div>`;
 }
 
@@ -1231,16 +1249,16 @@ function scoreBox(session) {
         ${sorted.map((p) => `
           <div class="player-row"><span class="avatar">${avatarHtml(p.avatar)}</span>
           <span class="name">${esc(p.name)}${session.data && session.data.comeback && session.data.comeback.pid === p.id
-            ? ` <span class="tag coral">${esc(L("comebackTag"))}</span>` : ""}</span>${showPts ? `<span class="score">${num(p.score)}</span>` : ""}
+            ? ` <span class="tag coral">${esc(L("comebackTag"))}</span>` : ""}</span>${showPts ? `<span class="score">${fmt(p.score)}</span>` : ""}
           ${session.device === "separate" && ui.isHost && session.phase === "play" && !p.host && session.path !== "partner"
             ? `<button class="kick" data-act="makeHost" data-v="${esc(p.id)}">${esc(L("makeHost"))}</button>
                <button class="kick" data-act="kick" data-v="${esc(p.id)}">${esc(L("kick"))}</button>` : ""}</div>`).join("")}
       </div>
       ${session.gameId === "justone" ? `
-        <p class="center muted" style="margin-bottom:0">${esc(L("teamScore"))}: <b style="color:var(--marigold)">${num(session.justScore)}</b>${session.data && session.data.teamTarget ? " / " + num(session.data.teamTarget) : ""}</p>` : ""}
+        <p class="center muted" style="margin-bottom:0">${esc(L("teamScore"))}: <b style="color:var(--marigold)">${fmt(session.justScore)}</b>${session.data && session.data.teamTarget ? " / " + fmt(session.data.teamTarget) : ""}</p>` : ""}
       ${session.path === "partner" && session.compat.total ? `
-        <p class="center muted" style="margin-bottom:0">${esc(L("compatibility"))}: <b style="color:var(--marigold)">${compatibility(session.compat.matches, session.compat.total)}%</b>
-        · ${esc(L("streak"))}: ${num(session.streak)}</p>` : ""}
+        <p class="center muted" style="margin-bottom:0">${esc(L("compatibility"))}: <b style="color:var(--marigold)">${fmt(compatibility(session.compat.matches, session.compat.total))}%</b>
+        · ${esc(L("streak"))}: ${fmt(session.streak)}</p>` : ""}
       ${!showPts && session.gameId !== "justone" ? `<p class="center muted" style="margin-bottom:0">${esc(L(session.gameId === "redgreen" && session.path === "partner" ? "flagCompatNote"
         : NO_POINT_GAMES.includes(session.gameId) ? "noPointsGame" : "pointsOffNote"))}</p>` : ""}
     </div>`;
@@ -1270,12 +1288,12 @@ function renderLobby() {
         ${s.joinLock ? `<p class="muted" style="margin-top:10px">🔒 ${esc(L("roomLockedNote"))}</p>` : ""}
         ${me() ? `<div style="margin-top:14px">${avatarPicker(me().avatar, "self")}</div>` : ""}
         ${s.device === "separate" && !me() ? `<p class="error-box" style="margin-top:14px">${esc(L("waitingHost"))}</p>` : ""}
-        <h3 style="text-align:left">${esc(L("players"))} (${s.players.length}/${num(s.maxPlayers)})</h3>
+        <h3 style="text-align:left">${esc(L("players"))} (${fmt(s.players.length)}/${fmt(s.maxPlayers)})</h3>
         ${playersList(s, false, true)}
         <p class="muted">${s.path === "partner" && s.players.length < 2 ? esc(L("waitingPartner")) : esc(L("waitingPlayers"))}</p>
         ${ui.isHost
           ? `<button class="btn block" data-act="toConfig" ${canStart ? "" : "disabled"}>${esc(L("startGame"))}</button>
-             ${canStart ? "" : `<p class="muted">${esc(L("minPlayers", { n: s.path === "partner" ? 2 : game.min }))}</p>`}`
+             ${canStart ? "" : `<p class="muted lobby-hint">${esc(L("minPlayers", { n: fmt(s.path === "partner" ? 2 : game.min) }))}</p>`}`
           : `<p class="muted">${esc(L("hostStarts"))}</p>`}
         ${hostBar(s)}
         <div class="btnrow"><button class="btn ghost" data-act="leave">${esc(L("leave"))}</button></div>
@@ -1303,9 +1321,14 @@ function deckLabelKey(deck) {
 function saveGameConfig() {
   const s = ui.session;
   if (!s) return;
-  try { localStorage.setItem("pd_cfg_" + s.gameId, JSON.stringify(ui.form.config || {})); } catch {}
+  // auto nye is a season default, not a user choice:
+  // keep it out of storage so it re-derives next season
+  const cfg = { ...(ui.form.config || {}) };
+  if (ui.form.nyeAuto) delete cfg.nye;
+  try { localStorage.setItem("pd_cfg_" + s.gameId, JSON.stringify(cfg)); } catch {}
 }
 function loadGameConfig(gameId) {
+  ui.form.nyeAuto = false;
   try {
     const saved = JSON.parse(localStorage.getItem("pd_cfg_" + gameId) || "null");
     if (saved && typeof saved === "object") ui.form.config = saved;
@@ -1324,7 +1347,7 @@ function loadGameConfig(gameId) {
       }
       const game = gameById(gameId);
       ui.form.packNote = L("packLoaded", {
-        n: pending.items.length,
+        n: fmt(pending.items.length),
         game: game ? pickText(ui.lang, game.name) : gameId,
       });
     }
@@ -1339,13 +1362,13 @@ function renderConfig() {
   if (!canEdit) {
     const prev = s.configPreview || {};
     const bits = [];
-    if (prev.rounds) bits.push(esc(L("rounds")) + ": " + num(prev.rounds));
+    if (prev.rounds) bits.push(esc(L("rounds")) + ": " + fmt(prev.rounds));
     if (prev.deck) bits.push(esc(L(deckLabelKey(prev.deck))));
     if (prev.pack) bits.push(esc(L("pack")) + ": " + esc(prev.pack.toUpperCase()));
     if (prev.mode) bits.push(esc(L(prev.mode + "Mode")));
-    if (prev.discussSecs) bits.push(esc(L("timerDiscuss")) + ": " + esc(L("seconds", { n: num(prev.discussSecs) })));
-    if (prev.answerSecs) bits.push(esc(L("timerAnswer")) + ": " + esc(L("seconds", { n: num(prev.answerSecs) })));
-    if (prev.foreheadSecs) bits.push(esc(L("timerForehead")) + ": " + esc(L("seconds", { n: num(prev.foreheadSecs) })));
+    if (prev.discussSecs) bits.push(esc(L("timerDiscuss")) + ": " + esc(L("seconds", { n: fmt(prev.discussSecs) })));
+    if (prev.answerSecs) bits.push(esc(L("timerAnswer")) + ": " + esc(L("seconds", { n: fmt(prev.answerSecs) })));
+    if (prev.foreheadSecs) bits.push(esc(L("timerForehead")) + ": " + esc(L("seconds", { n: fmt(prev.foreheadSecs) })));
     if (prev.bombFuse) bits.push(esc(L("timerBomb")) + ": " + esc(L("fuse" + prev.bombFuse[0].toUpperCase() + prev.bombFuse.slice(1))));
     if (prev.preset) bits.push(esc(L("preset" + prev.preset[0].toUpperCase() + prev.preset.slice(1))));
     if (prev.difficulty && !NO_POINT_GAMES.includes(s.gameId)) bits.push(esc(L("diff" + prev.difficulty[0].toUpperCase() + prev.difficulty.slice(1))));
@@ -1353,7 +1376,7 @@ function renderConfig() {
     if (prev.useCustom === "yes") bits.push(esc(L("useCustom")));
     if (prev.comeback !== "off" && s.path !== "partner"
       && !["justone", "forehead", "whoami", "truthdare", "mindmatch"].includes(s.gameId)) bits.push(esc(L("comeback")));
-    if (prev.impostors > 1) bits.push(esc(L("impostors")) + ": " + num(prev.impostors));
+    if (prev.impostors > 1) bits.push(esc(L("impostors")) + ": " + fmt(prev.impostors));
     for (const key of ["closeWord", "mrWhite", "hint", "maybeDiff", "maybeSeries", "storyReveal",
       "tdHere", "captionAudience", "countdown", "wyrPredict", "wyrDefend", "secretSplit", "secretReveal"]) {
       if (prev[key] === "on") bits.push(esc(L(key === "hint" ? "hintOpt" : key)));
@@ -1362,12 +1385,12 @@ function renderConfig() {
     if (prev.knowStage && prev.knowStage !== "mix") bits.push(esc(L("stage" + prev.knowStage[0].toUpperCase() + prev.knowStage.slice(1))));
     if (prev.lieDeck === "aboutUs") bits.push(esc(L("lieAboutUs")));
     if (prev.emojiCat && prev.emojiCat !== "all") bits.push(esc(L("cat" + prev.emojiCat[0].toUpperCase() + prev.emojiCat.slice(1))));
-    if (prev.justTarget) bits.push(esc(L("justTarget")) + ": " + num(prev.justTarget));
+    if (prev.justTarget) bits.push(esc(L("justTarget")) + ": " + fmt(prev.justTarget));
     if (prev.bombMode && prev.bombMode !== "classic") bits.push(esc(L(prev.bombMode === "hearts" ? "bombHearts" : "bombTeams")));
     if (prev.nye === "on") bits.push(esc(L("nyePack")));
     if (prev.mindCat && prev.mindCat !== "mix") bits.push(esc(L("cat" + prev.mindCat[0].toUpperCase() + prev.mindCat.slice(1))));
     if (prev.flagDiscuss === "off") bits.push(esc(L("flagDiscuss")) + ": " + esc(L("optOff")));
-    if (prev.maxPlayers) bits.push(esc(L("maxPlayers")) + ": " + num(prev.maxPlayers));
+    if (prev.maxPlayers) bits.push(esc(L("maxPlayers")) + ": " + fmt(prev.maxPlayers));
     return shell(`<div class="layout"><div class="card center">
       ${gameMark(game)}
       <h2>${X(game.name)}</h2><p class="muted">${esc(L("waitingHost"))}</p>
@@ -1419,6 +1442,7 @@ function renderConfig() {
     const now = new Date();
     const md = (now.getMonth() + 1) * 100 + now.getDate();
     cfg.nye = md >= 1226 || md <= 102 ? "on" : "off";
+    ui.form.nyeAuto = true;
   }
   if (s.gameId === "redgreen") {
     const deckIds = s.path === "partner" ? ["dating", "flirty"] : ["friends", "family"];
@@ -1430,10 +1454,10 @@ function renderConfig() {
     extra += `<div class="field"><label>${esc(L("mindCat"))}</label>
       ${seg("mindCat", [["mix", L("catMix")], ["food", L("catFood")], ["bd", L("catBd")], ["home", L("catHome")], ["feelings", L("catFeelings")], ["fun", L("catFun")]], cfg.mindCat || "mix")}</div>
       <div class="field"><label>${esc(L("mindSecs"))}</label>
-      ${seg("mindSecs", [[3, L("seconds", { n: 3 })], [5, L("seconds", { n: 5 })]], cfg.mindSecs || 3)}</div>`;
+      ${seg("mindSecs", [[3, L("seconds", { n: fmt(3) })], [5, L("seconds", { n: fmt(5) })]], cfg.mindSecs || 3)}</div>`;
   }
   // timer controls, only the clock this game actually uses
-  const secOpts = (list) => list.map((n) => [n, n === 0 ? L("timerOff") : L("seconds", { n })]);
+  const secOpts = (list) => list.map((n) => [n, n === 0 ? L("timerOff") : L("seconds", { n: fmt(n) })]);
   if (s.gameId === "faking" || s.gameId === "maybe" || s.gameId === "redgreen") {
     extra += `<div class="field"><label>${esc(L("timerDiscuss"))}</label>
       ${seg("discussSecs", secOpts([30, 60, 90, 120]), cfg.discussSecs || 90)}</div>`;
@@ -1456,7 +1480,7 @@ function renderConfig() {
     ${seg(name, [["off", L("optOff")], ["on", L("optOn")]], cfg[name] || "off")}</div>`;
   if (s.gameId === "faking") {
     extra += `<div class="field"><label>${esc(L("impostors"))}</label>
-      ${seg("impostors", [[1, "1"], [2, "2"], [3, "3"]], cfg.impostors || 1)}</div>`
+      ${seg("impostors", [[1, fmt(1)], [2, fmt(2)], [3, fmt(3)]], cfg.impostors || 1)}</div>`
       + onOff("closeWord", "closeWord") + onOff("mrWhite", "mrWhite") + onOff("hint", "hintOpt");
   }
   if (s.gameId === "maybe") extra += onOff("maybeDiff", "maybeDiff") + onOff("maybeSeries", "maybeSeries");
@@ -1479,7 +1503,7 @@ function renderConfig() {
   }
   if (s.gameId === "justone") {
     extra += `<div class="field"><label>${esc(L("justTarget"))}</label>
-      ${seg("justTarget", [[0, L("targetNone")], [3, "3"], [5, "5"], [8, "8"]], cfg.justTarget || 0)}</div>`;
+      ${seg("justTarget", [[0, L("targetNone")], [3, fmt(3)], [5, fmt(5)], [8, fmt(8)]], cfg.justTarget || 0)}</div>`;
   }
   if (s.gameId === "knowme") {
     extra += `<div class="field"><label>${esc(L("knowStage"))}</label>
@@ -1508,7 +1532,7 @@ function renderConfig() {
   const info = deckInfo(s, cfg);
   extra += info.loading
     ? `<p class="muted" role="status">${esc(L("loading"))}</p>`
-    : `<p class="muted">${esc(L("deckSize", { n: info.size, r: info.remaining }))}</p>`;
+    : `<p class="muted">${esc(L("deckSize", { n: fmt(info.size), r: fmt(info.remaining) }))}</p>`;
 
   // make it yours: presets first, then the tweaks that
   // actually fit this game. saved per game on this phone
@@ -1526,12 +1550,12 @@ function renderConfig() {
   }
   if (s.gameId === "forehead") {
     tweak += `<div class="field"><label>${esc(L("passLimit"))}</label>
-      ${seg("passLimit", [[-1, L("passUnlimited")], [5, "5"], [3, "3"], [0, L("passNone")]], cfg.passLimit === undefined ? -1 : cfg.passLimit)}</div>`;
+      ${seg("passLimit", [[-1, L("passUnlimited")], [5, fmt(5)], [3, fmt(3)], [0, L("passNone")]], cfg.passLimit === undefined ? -1 : cfg.passLimit)}</div>`;
   }
   if (s.path !== "partner" && s.device === "separate") {
     const caps = [4, 6, 8, 10, 12].filter((n) => n <= game.max && n >= s.players.length);
     if (caps.length > 1) tweak += `<div class="field"><label>${esc(L("maxPlayers"))}</label>
-      ${seg("maxPlayers", caps.map((n) => [n, String(n)]), cfg.maxPlayers || s.maxPlayers)}</div>`;
+      ${seg("maxPlayers", caps.map((n) => [n, fmt(n)]), cfg.maxPlayers || s.maxPlayers)}</div>`;
   }
   if (promptGames.includes(s.gameId)) {
     tweak += `<div class="field"><label>${esc(L("customPrompts"))}</label>
@@ -1578,7 +1602,7 @@ function renderConfig() {
         <span class="badge">${esc(L(s.path === "partner" ? "partner" : "friends"))}</span>
         <p class="muted">${esc(L(game.how))}</p></div>
         <div class="field"><label>${esc(L("rounds"))}</label>
-          ${seg("rounds", [[1, "1"], [3, "3"], [5, "5"], [8, "8"]], cfg.rounds || 3)}</div>
+          ${seg("rounds", [[1, fmt(1)], [3, fmt(3)], [5, fmt(5)], [8, fmt(8)]], cfg.rounds || 3)}</div>
         ${extra}
         ${tweak}
         <button class="btn block" data-act="applyConfig">${esc(L("start"))} →</button>
@@ -1651,10 +1675,10 @@ function roundHeader(session) {
   const cb = d.comeback && session.players.find((p) => p.id === d.comeback.pid);
   return `<div class="center">
     ${cb ? `<div class="comeback-banner" role="status">🔥 ${esc(L("comebackBanner", { name: cb.name }))}
-      ${num(d.comeback.earned) > 0 ? `<small>${esc(L("comebackEarned", { n: num(d.comeback.earned) }))}</small>` : ""}</div>` : ""}
+      ${num(d.comeback.earned) > 0 ? `<small>${esc(L("comebackEarned", { n: fmt(d.comeback.earned) }))}</small>` : ""}</div>` : ""}
     <span class="badge">${X(game.name)}</span>${helpBtn(session.gameId)}
     ${firstTime ? `<p class="hint-line">${esc(ui.lang === "bn" ? h.hint.bn : h.hint.en)}</p>` : ""}
-    <span class="badge">${esc(L("round"))} ${num(session.round)} ${esc(L("of"))} ${num(session.totalRounds)}</span>
+    <span class="badge">${esc(L("round"))} ${fmt(session.round)} ${esc(L("of"))} ${fmt(session.totalRounds)}</span>
     ${session.device === "separate" ? `<span class="badge">${esc(L("roomCode"))} ${esc(formatCode(session.code))}</span>` : ""}
     ${showClock ? `<span class="badge live" id="answerTimer">${fmtClock(d.endsAt)}</span>` : ""}
   </div>`;
@@ -1678,7 +1702,7 @@ function bars(session, votes) {
   const max = Math.max(1, ...Object.values(tally).map((v) => num(v)));
   return session.players.map((p) => `
     <div class="bar-row">
-      <div class="bar-label"><span>${avatarHtml(p.avatar, "av-inline")} ${esc(p.name)}</span><span>${num(tally[p.id])}</span></div>
+      <div class="bar-label"><span>${avatarHtml(p.avatar, "av-inline")} ${esc(p.name)}</span><span>${fmt(tally[p.id])}</span></div>
       <div class="bar"><div style="width:${(num(tally[p.id]) / max) * 100}%"></div></div>
     </div>`).join("");
 }
@@ -1791,7 +1815,7 @@ function earnedHtml(session) {
   }
   if (NO_POINT_GAMES.includes(session.gameId)) {
     return session.gameId === "justone"
-      ? `<p class="center muted">${esc(L("teamScore"))}: <b style="color:var(--marigold)">${num(session.justScore)}</b></p>`
+      ? `<p class="center muted">${esc(L("teamScore"))}: <b style="color:var(--marigold)">${fmt(session.justScore)}</b></p>`
       : `<p class="center muted">${esc(L("noPointsGame"))}</p>`;
   }
   if (!pointsMatter(session)) return `<p class="center muted">${esc(L("pointsOffNote"))}</p>`;
@@ -1800,7 +1824,7 @@ function earnedHtml(session) {
   if (!rows.length) return `<p class="center muted">${esc(L("noPointsRound"))}</p>`;
   return `<h3>${esc(L("pointsThisRound"))}</h3><div class="locked-list">` + rows.map((pl) => {
     const n = num(earned[pl.id], 0);
-    return `<span class="tag ${n > 0 ? "solid" : "coral"}">${playerAvatar(pl.id)} ${esc(pl.name)} ${n > 0 ? "+" : ""}${n}</span>`;
+    return `<span class="tag ${n > 0 ? "solid" : "coral"}">${playerAvatar(pl.id)} ${esc(pl.name)} ${n > 0 ? "+" : ""}${fmt(n)}</span>`;
   }).join("") + `</div>`;
 }
 
@@ -1825,7 +1849,7 @@ function resultHtml(session) {
         <p class="center">${esc(L("wordWas"))}: <b style="color:var(--marigold)">${X(r.word)}</b>
         ${r.wordB ? " · <b style='color:var(--marigold)'>" + X(r.wordB) + "</b><br><span class='muted'>" + esc(L("diffQuestionsNote")) + "</span>" : ""}
         ${r.fakerId ? "<br>" + esc(L("fakerWas")) + ": <b>" + name(r.fakerId, r.fakerName) + "</b>" : ""}
-        ${r.series ? "<br>" + esc(L("seriesScore")) + ": " + session.players.map((pl) => esc(pl.name) + " " + num(r.series[pl.id])).join(" · ") : ""}</p>
+        ${r.series ? "<br>" + esc(L("seriesScore")) + ": " + session.players.map((pl) => esc(pl.name) + " " + fmt(r.series[pl.id])).join(" · ") : ""}</p>
         ${r.right ? `<div class="locked-list">` + session.players.map((pl) =>
           `<span class="tag ${r.right[pl.id] ? "solid" : "coral"}">${playerAvatar(pl.id)} ${esc(pl.name)} ${r.right[pl.id] ? "✓" : "✕"}</span>`).join("") + `</div>` : ""}`;
     }
@@ -1838,7 +1862,7 @@ function resultHtml(session) {
           <span>${claim ? (claim.counted ? "✅" : "❌") : "—"}</span></div>`;
       }).join("");
     case "forehead":
-      return `<div class="prompt">${name(r.holderId, r.holderName)}: ${num(r.correctCount)} ${esc(L("correct"))}</div>`;
+      return `<div class="prompt">${name(r.holderId, r.holderName)}: ${fmt(r.correctCount)} ${esc(L("correct"))}</div>`;
     case "bomb":
       return `<div class="prompt">${esc(L("exploded"))}</div>
         <p class="center"><b>${name(r.loserId, r.loserName)}</b> ${esc(L("bombHolder"))}<br><span class="muted">${X(r.category)}</span>
@@ -1849,7 +1873,7 @@ function resultHtml(session) {
       return `<div class="prompt">${r.right ? esc(L("correct")) : esc(L("miss"))}</div>
         <p class="center">${esc(L("wordWas"))}: <b style="color:var(--marigold)">${X(r.word)}</b><br>
         <span class="muted">${esc(L("yourGuess"))}: ${esc(r.guess || "")}</span>
-        <br>${esc(L("teamScore"))}: <b style="color:var(--marigold)">${num(r.teamScore)}</b>${r.teamTarget ? " / " + num(r.teamTarget) : ""}</p>`;
+        <br>${esc(L("teamScore"))}: <b style="color:var(--marigold)">${fmt(r.teamScore)}</b>${r.teamTarget ? " / " + fmt(r.teamTarget) : ""}</p>`;
     case "emoji":
       return `<div class="emoji-big">${esc((r.item && r.item.e) || "😀")}</div>
         <p class="center">${r.winnerId ? "<b>" + name(r.winnerId) + "</b> · " + esc(L("firstCorrect")) : esc(L("nobody"))}<br>
@@ -1858,14 +1882,14 @@ function resultHtml(session) {
       return `<div class="prompt">${X(r.prompt)}${r.tied ? " · " + esc(L("tie")) : ""}</div>` + (r.options || []).map((o) =>
         `<div class="player-row ${(r.winnerIds || []).includes(o.id) ? "winner" : ""}" style="margin-bottom:8px"><span class="avatar">${playerAvatar(o.id)}</span>
          <span class="name">${o.hidden ? esc(L("hiddenCaption")) : esc(o.text)}<span class="sub muted" style="display:block;font-size:13px">${name(o.id, o.name)}${(r.crownIds || []).includes(o.id) ? " · 👑 " + esc(L("crownWinner")) : ""}</span></span>
-         <span class="score">${num(tallyVotes(r.votes)[o.id])}</span></div>`).join("");
+         <span class="score">${fmt(tallyVotes(r.votes)[o.id])}</span></div>`).join("");
     case "lie":
       return `<div class="prompt">${X(r.prompt.q)}</div>
         <p class="center">${esc(L("realAnswer"))}: <b style="color:var(--marigold)">${X(r.prompt.a)}</b></p>` +
         (r.options || []).map((o) =>
           `<div class="player-row" style="margin-bottom:8px"><span class="avatar">${o.real ? "✓" : playerAvatar(o.id)}</span>
            <span class="name">${o.real ? X(r.prompt.a) : esc(o.text)}<span class="sub muted" style="display:block;font-size:13px">${o.real ? esc(L("real")) : name(o.id, o.name)}</span></span>
-           <span class="score">${num(tallyVotes(r.votes)[o.id])}</span></div>`).join("");
+           <span class="score">${fmt(tallyVotes(r.votes)[o.id])}</span></div>`).join("");
     case "mostlikely": {
       const winners = (r.winnerIds && r.winnerIds.length ? r.winnerIds : [r.winnerId]).filter(Boolean);
       return `<div class="prompt">${X(r.prompt)}${r.tied ? " · " + esc(L("tie")) : ""}</div>
@@ -1880,7 +1904,7 @@ function resultHtml(session) {
         ${r.story ? `<p class="center muted">${esc(r.story)}</p>` : ""}` + (r.statements || []).map((s, i) =>
         `<div class="player-row" style="margin-bottom:8px"><span class="avatar">${i === r.lieIndex ? "✕" : "✓"}</span>
          <span class="name">${esc(s)}</span>
-         <span class="score">${num(Object.values(r.votes || {}).filter((v) => v === i).length)}</span></div>`).join("");
+         <span class="score">${fmt(Object.values(r.votes || {}).filter((v) => v === i).length)}</span></div>`).join("");
     case "knowme": {
       const [a, b] = session.players;
       const sub = r.submissions || {};
@@ -1892,7 +1916,7 @@ function resultHtml(session) {
           <p class="muted" style="margin:2px 0">${esc(L("partnerAnswer"))}: <b style="color:var(--marigold)">${esc(sub[other.id]?.answer || "")}</b></p>
         </div>`;
       return `<div class="prompt">${X(r.prompt)}</div>${row(a, b)}${row(b, a)}
-        <p class="center muted">${esc(L("compatibility"))}: <b style="color:var(--marigold)">${compatibility(session.compat.matches, session.compat.total)}%</b></p>`;
+        <p class="center muted">${esc(L("compatibility"))}: <b style="color:var(--marigold)">${fmt(compatibility(session.compat.matches, session.compat.total))}%</b></p>`;
     }
     case "deeptalk":
       return `<div class="prompt">${X(r.prompt)}</div>` + session.players.map((p) =>
@@ -1912,7 +1936,7 @@ function resultHtml(session) {
         <p class="center muted">${session.players.map((p) => esc(p.name) + ": " + String(picks[p.id] || "").toUpperCase()).join(" · ")}
         ${r.predicts && Object.keys(r.predicts).length ? "<br>" + esc(L("wyrPredict")) + ": " + session.players.map((pl) => esc(pl.name) + " → " + String(r.predicts[pl.id] || "—").toUpperCase()).join(" · ") : ""}
         <br>${esc(L("matchScore", { m: formatCount(num(r.matches, session.compat.matches), ui.lang), n: formatCount(num(r.total, session.compat.total), ui.lang) }))}
-        · ${esc(L("streak"))}: ${num(r.streak, session.streak)} · ${esc(L("compatibility"))}: ${compatibility(session.compat.matches, session.compat.total)}%</p>
+        · ${esc(L("streak"))}: ${fmt(num(r.streak, session.streak))} · ${esc(L("compatibility"))}: ${fmt(compatibility(session.compat.matches, session.compat.total))}%</p>
         ${wyrHistoryHtml(session, r.history)}`;
     }
     case "redgreen":
@@ -1931,7 +1955,7 @@ function resultHtml(session) {
     case "whoami":
       return `<div class="prompt">${r.right ? esc(L("correct")) : esc(L("wrongGuess"))}</div>
         <p class="center">${name(r.turnId, r.turnName)} · ${esc(L("wordWas"))}: <b style="color:var(--marigold)">${X(r.card)}</b><br>
-        <span class="muted">${esc(L("questionsLeft"))}: ${num(r.questions)}</span></p>`;
+        <span class="muted">${esc(L("questionsLeft"))}: ${fmt(r.questions)}</span></p>`;
     default:
       return `<div class="prompt">${esc(L("results"))}</div>`;
   }
@@ -2098,7 +2122,7 @@ function renderGameBody(session) {
           ? `<div class="compat-big">?</div><p class="muted">${ui.lang === "bn" ? "কার্ডটা তোমার কপালে। বাকিরা ক্লু দিচ্ছে!" : "The card is on your forehead. Listen to the clues!"}</p>`
           : `<div class="prompt" style="font-size:clamp(36px,9vw,56px)">${word ? X(word) : "…"}</div>`}
         <div class="timer" id="gameTimer">${fmtClock(d.endsAt)}</div>
-        <p class="muted">${esc(L("correct"))}: <b style="color:var(--marigold)">${num(d.correctCount)}</b>${d.passesLeft > 0 ? ` · ${esc(L("passLimit"))}: <b>${num(d.passesLeft)}</b>` : ""}</p>
+        <p class="muted">${esc(L("correct"))}: <b style="color:var(--marigold)">${fmt(d.correctCount)}</b>${d.passesLeft > 0 ? ` · ${esc(L("passLimit"))}: <b>${fmt(d.passesLeft)}</b>` : ""}</p>
         ${session.device === "one" || ui.myId === (session.players.find((p) => p.id !== d.holderId) || {}).id ? `
         <div class="btnrow">
           <button class="btn marigold" data-act="foreCorrect">✓ ${esc(L("correct"))}</button>
@@ -2117,7 +2141,7 @@ function renderGameBody(session) {
         <p style="font-size:20px"><b>${avatarHtml(holder.avatar || "", "av-inline")} ${esc(holder.name || "")}</b> ${esc(L("bombHolder"))}</p>
         <p class="muted">${esc(L("bombHelp"))}</p>
         ${d.hearts ? `<p>${session.players.map((pl) => `${esc(pl.name)} ${"♥".repeat(Math.max(0, num(d.hearts[pl.id], 3)))}`).join(" · ")}</p>` : ""}
-        ${d.teams ? `<p>${session.players.map((pl) => `${esc(pl.name)} · ${esc(L("teamLabel"))} ${String(d.teams[pl.id] || "").toUpperCase()}`).join("<br>")}</p>` : ""}
+        ${d.teams ? `<p>${session.players.map((pl) => `${esc(pl.name)} · ${esc(L("teamLabel"))} ${esc(String(d.teams[pl.id] || "").toUpperCase())}`).join("<br>")}</p>` : ""}
         ${iHold ? `<button class="btn block" data-act="passBomb">${esc(L("passBomb"))}</button>` : `<p class="muted">${esc(L("waitingTurn"))}</p>`}
       </div>`;
     }
@@ -2129,7 +2153,7 @@ function renderGameBody(session) {
         if (submitted(d.submissions)) return `<div class="card">${roundHeader(session)}${waitingBlock(session, d.submissions, d.guesserId)}</div>`;
         const word = session.device === "one" || ui.isHost ? d.word : (mySecret(session, ui.myId) || {}).word;
         return `<div class="card">${roundHeader(session)}
-          ${d.teamTarget ? `<p class="center"><span class="badge gold">${esc(L("teamScore"))}: ${num(d.teamScore)} / ${num(d.teamTarget)}</span></p>` : ""}
+          ${d.teamTarget ? `<p class="center"><span class="badge gold">${esc(L("teamScore"))}: ${fmt(d.teamScore)} / ${fmt(d.teamTarget)}</span></p>` : ""}
           <p class="center muted">${esc(L("guesserIs"))}: <b>${esc(playerName(d.guesserId))}</b></p>
           <div class="prompt">${word ? X(word) : "…"}</div>
           ${inputBlock("clueInput", L("clueOneWord"), L("typeHere"), L("submitClue"), "sendClue")}
@@ -2138,7 +2162,7 @@ function renderGameBody(session) {
       if (d.phase === "guess") {
         const clues = (d.surviving || []).map((c) => `<span class="tag solid" style="font-size:16px;padding:8px 16px">${esc(c.text)}</span>`).join(" ");
         const cancelled = d.cancelledCount
-          ? `<p class="center muted">${esc(L("cluesCancelled"))}: ${num(d.cancelledCount)}</p>` : "";
+          ? `<p class="center muted">${esc(L("cluesCancelled"))}: ${fmt(d.cancelledCount)}</p>` : "";
         const amGuesser = session.device === "one" || ui.myId === d.guesserId;
         return `<div class="card">${roundHeader(session)}
           <div class="prompt">☝️ ${esc(L("guesserIs"))}: ${esc(playerName(d.guesserId))}</div>
@@ -2213,7 +2237,7 @@ function renderGameBody(session) {
       return `<div class="card">${roundHeader(session)}
         <div class="prompt">${X(d.prompt)}</div>
         <p class="center muted">${esc(L("voteMostLikely"))}</p>
-        ${voteOptions(session, "", session.players, "votePlayer")}
+        ${voteOptions(session, actor, session.players, "votePlayer")}
         ${lockedList(session, d.votes)}</div>`;
     }
     case "truthdare": {
@@ -2276,7 +2300,7 @@ function renderGameBody(session) {
           <p class="center muted">${esc(L("twoTruthsHelp"))}</p>
           ${d.starter ? `<p class="center"><span class="badge gold">${esc(L("starterLabel"))}: ${X(d.starter)}</span></p>` : ""}
           ${[0, 1, 2].map((i) => `
-            <div class="field"><label>${esc(L("statement"))} ${i + 1}</label>
+            <div class="field"><label>${esc(L("statement"))} ${fmt(i + 1)}</label>
               <input class="input" id="stmt${i}" maxlength="120" value="${esc(ui.form["stmt" + i] || "")}">
               <label class="checkline"><input type="radio" name="lieIndex" value="${i}" ${String(ui.form.lieIndex ?? "0") === String(i) ? "checked" : ""}> ${esc(L("thisIsLie"))}</label>
             </div>`).join("")}
@@ -2292,7 +2316,7 @@ function renderGameBody(session) {
           <div class="prompt">${esc(L("voteLie"))}</div>
           <p class="center muted">${esc(L("subjectIs"))} ${esc(playerName(d.subjectId))}</p>
           <div class="field"><label>${esc(L("confidenceBet"))}</label>
-            <div class="seg">${[[0, L("betNone")], [25, "25"], [50, "50"]].map(([v, label]) =>
+            <div class="seg">${[[0, L("betNone")], [25, fmt(25)], [50, fmt(50)]].map(([v, label]) =>
               `<button type="button" class="${num(ui.form.bet) === v ? "sel" : ""}" data-act="betPick" data-v="${v}">${esc(label)}</button>`).join("")}</div>
             <p class="muted">${esc(L("betNote"))}</p></div>
           <div class="options">${(d.statements || []).map((s, i) =>
@@ -2483,20 +2507,19 @@ function renderPlay() {
 function renderResults() {
   const s = ui.session;
   const rows = computeAwards(s);
-  const medals = ["1", "2", "3"];
   const topScore = rows.length ? rows[0].score : 0;
   const winners = rows.filter((r) => r.score === topScore);
   const short = s.players.length < minPlayers(s);
   const showPts = pointsMatter(s);
   const compat = s.path === "partner" && s.compat.total
-    ? `<div class="compat-big">${compatibility(s.compat.matches, s.compat.total)}%</div>
+    ? `<div class="compat-big">${fmt(compatibility(s.compat.matches, s.compat.total))}%</div>
        <p class="center muted">${esc(L("compatibility"))}${["wouldrather", "mindmatch", "redgreen"].includes(s.gameId)
          ? " · " + esc(L("matchScore", { m: formatCount(num(s.compat.matches), ui.lang), n: formatCount(num(s.compat.total), ui.lang) }))
-           + " · " + esc(L("streak")) + ": " + num(s.streak) : ""}</p>` : "";
+           + " · " + esc(L("streak")) + ": " + fmt(s.streak) : ""}</p>` : "";
   const headline = showPts
     ? `<p class="muted">${esc(L("winner"))}${winners.length > 1 ? " · " + esc(L("tie")) : ""}: <b style="color:var(--marigold)">${winners.map((r) => esc(r.name)).join(" · ")}</b></p>`
     : s.gameId === "justone"
-      ? `<p class="muted">${esc(L("teamScore"))}: <b style="color:var(--marigold)">${num(s.justScore)}</b></p>`
+      ? `<p class="muted">${esc(L("teamScore"))}: <b style="color:var(--marigold)">${fmt(s.justScore)}</b></p>`
       : s.gameId === "deeptalk"
         ? `<p class="muted">${esc(L("talkResult"))}</p>`
         : ["wouldrather", "mindmatch"].includes(s.gameId)
@@ -2508,7 +2531,7 @@ function renderResults() {
   try { funnelDismissed = localStorage.getItem("pd_daily_funnel_dismiss") === daily.date; } catch {}
   const dailyFunnel = !daily.allDone && !funnelDismissed ? `
     <div class="daily-funnel">
-      <span>${esc(L("dailyFunnel", { n: ui.lang === "bn" ? daily.count.toLocaleString("bn-BD") : daily.count }))}</span>
+      <span>${esc(L("dailyFunnel", { n: fmt(daily.count) }))}</span>
       <button class="btn marigold" data-act="goSoloFromResults">${esc(L("dailyFunnelBtn"))}</button>
       <button class="btn ghost" data-act="dismissDailyFunnel" aria-label="${esc(L("dailyFunnelDismiss"))}">✕</button>
     </div>` : "";
@@ -2535,10 +2558,10 @@ function renderResults() {
         <h3>${esc(L("recap"))}</h3>
         <div class="podium">
           ${rows.map((r, i) => `<div class="player-row ${showPts && r.score === topScore ? "winner" : ""}">
-            ${showPts ? `<span class="medal">${medals[i] || (i + 1)}</span>` : ""}
+            ${showPts ? `<span class="medal">${fmt(i + 1)}</span>` : ""}
             <span class="avatar">${avatarHtml(r.avatar)}</span>
             <span class="name">${esc(r.name)}<span class="sub" style="display:block;font-size:13px;font-weight:700;opacity:.85">${esc(L(r.titleKey))}</span></span>
-            ${showPts ? `<span class="score">${r.score} <span class="points-word">${esc(L("points"))}</span></span>` : ""}</div>`).join("")}
+            ${showPts ? `<span class="score">${fmt(r.score)} <span class="points-word">${esc(L("points"))}</span></span>` : ""}</div>`).join("")}
         </div>
         ${s.device === "separate" ? `
         <h3>${esc(L("playAgainQ"))}</h3>
@@ -2546,7 +2569,7 @@ function renderResults() {
           <button class="${myVote === "again" ? "sel" : ""}" data-act="againVote" data-v="again">${esc(L("voteAgain"))}</button>
           <button class="${myVote === "change" ? "sel" : ""}" data-act="againVote" data-v="change">${esc(L("voteChange"))}</button>
         </div>
-        ${votes.length ? `<p class="muted center">${esc(L("againVotes", { a: againCount, b: changeCount }))}</p>` : ""}` : ""}
+        ${votes.length ? `<p class="muted center">${esc(L("againVotes", { a: fmt(againCount), b: fmt(changeCount) }))}</p>` : ""}` : ""}
         <div class="btnrow">
           ${canHost ? `<button class="btn marigold" data-act="rematch">${esc(short ? L("backToLobby") : L("rematch"))}</button>
           <button class="btn paper" data-act="changeGameToggle">${esc(L("changeGame"))}</button>` : ""}
@@ -2680,7 +2703,7 @@ function updateChatFab() {
   const badge = fab.querySelector(".chat-badge");
   if (badge) {
     const unread = unreadChat(ui.session).count;
-    badge.textContent = unread > 9 ? "9+" : String(unread);
+    badge.textContent = unread > 9 ? fmt(9) + "+" : fmt(unread);
     badge.style.display = unread ? "" : "none";
   }
   if (inView && ui.chatOpen) {
@@ -2704,14 +2727,14 @@ function updateChatFab() {
   const cap = Math.round(window.innerHeight * 0.58);
   const obstacles = [document.querySelector(".footer"),
     ...document.querySelectorAll(
-      ".wrap button, .wrap a, .wrap input, .wrap select, .wrap textarea, .footer a, .footer button")];
+      ".wrap button, .wrap a, .wrap input, .wrap select, .wrap textarea, .wrap .lobby-hint, .wrap .hint-line, .footer a, .footer button")];
   let bottom = 16;
   for (let pass = 0; pass < 16; pass++) {
     const fabTop = window.innerHeight - bottom - fabH;
     const fabBottom = window.innerHeight - bottom;
     let lift = bottom;
     for (const el of obstacles) {
-      if (!el || el.disabled || el.closest(".chat-card")) continue;
+      if (!el || el.closest(".chat-card")) continue;
       const r = el.getBoundingClientRect();
       if (!r.width || !r.height) continue;
       if (r.right <= fabLeft - 8 || r.left >= fabRight + 8) continue;
@@ -2855,13 +2878,42 @@ function restoreChatScroll() {
 }
 
 let lastModalKey = "";
+let modalReturn = null;
+// remember the opener by its data attrs: the dom is rebuilt
+// on open and close, so the node itself will not survive
+function rememberModalOpener(el) {
+  if (!el || !el.dataset || !el.dataset.act) return;
+  const all = [...document.querySelectorAll("[data-act]")];
+  modalReturn = {
+    act: el.dataset.act, v: el.dataset.v || "",
+    kind: el.dataset.kind || "", i: el.dataset.i || "",
+    idx: all.indexOf(el),
+  };
+}
+function restoreModalFocus() {
+  if (!modalReturn) return;
+  const r = modalReturn;
+  modalReturn = null;
+  const all = [...document.querySelectorAll("[data-act]")];
+  const same = (x) => x && x.dataset.act === r.act && (x.dataset.v || "") === r.v
+    && (x.dataset.kind || "") === r.kind && (x.dataset.i || "") === r.i && !x.disabled;
+  const el = same(all[r.idx]) ? all[r.idx] : all.find(same);
+  (el || $("#main"))?.focus({ preventScroll: true });
+}
 function afterRender() {
   const modalKey = ui.helpId ? "help:" + ui.helpId
     : ui.confirmLeave ? "leave"
     : ui.avatarTarget || ui.crop ? "avatar" : "";
-  if (modalKey && modalKey !== lastModalKey) {
-    const btn = document.querySelector(".modal button, .modal input");
-    if (btn) btn.focus({ preventScroll: true });
+  if (modalKey) {
+    // first focus on open, and again if a rebuild (help
+    // content landing) dropped focus out of the modal
+    const modal = document.querySelector(".modal");
+    if (modal && !modal.contains(document.activeElement)) {
+      const btn = modal.querySelector("button:not(:disabled), input, select, textarea, a[href]");
+      if (btn) btn.focus({ preventScroll: true });
+    }
+  } else if (lastModalKey) {
+    restoreModalFocus();
   }
   lastModalKey = modalKey;
   syncClocks();
@@ -3337,7 +3389,7 @@ function startOne() {
   const game = gameById(ui.gameId);
   const need = ui.path === "partner" ? 2 : game.min;
   const rows = ui.names.map((r) => ({ name: cleanName(r.name), avatar: r.avatar })).filter((r) => r.name);
-  if (rows.length < need) { ui.error = L("needPlayers", { n: need }); render(); return; }
+  if (rows.length < need) { ui.error = L("needPlayers", { n: fmt(need) }); render(); return; }
   const players = [];
   for (const row of rows) {
     const p = newPlayer(uniqueName(row.name, players), row.avatar, players.length === 0);
@@ -3510,7 +3562,6 @@ function shareText() {
 }
 
 async function shareResults() {
-  transport.bumpStat("shares");
   const text = shareText();
   try {
     const canvas = await makeCardCanvas();
@@ -3519,12 +3570,14 @@ async function shareResults() {
       const file = new File([blob], "partydoor-result.png", { type: "image/png" });
       if (navigator.canShare({ files: [file] })) {
         await navigator.share({ files: [file], text });
+        transport.bumpStat("shares");
         cue("win");
         return;
       }
     }
     if (navigator.share) {
       await navigator.share({ text });
+      transport.bumpStat("shares");
       cue("win");
       return;
     }
@@ -3533,6 +3586,7 @@ async function shareResults() {
     if (err && err.name === "AbortError") return;
     try {
       await navigator.clipboard.writeText(text);
+      transport.bumpStat("shares");
       toast(L("shareCopied"));
     } catch {
       toast(text.split("\n")[0]);
@@ -3886,7 +3940,7 @@ function pairBadgeText() {
 function pairCard() {
   const badge = ui.pair ? pairBadgeText() : "";
   const streak = ui.pairDoc && ui.pairDoc.streak
-    ? `<span class="tag solid">${esc(L("pairStreak", { n: ui.pairDoc.streak }))}</span>` : "";
+    ? `<span class="tag solid">${esc(L("pairStreak", { n: fmt(ui.pairDoc.streak) }))}</span>` : "";
   return `<div class="card pair-card">
     <div class="pair-card-head"><h3>${esc(L("pairTitle"))}</h3>${helpBtn("pair")}</div>
     <p>${esc(L("pairSub"))}</p>
@@ -3933,7 +3987,7 @@ function renderPair() {
   inner += `<div class="card pair-main">
     <div class="pair-head">
       <span class="badge">${esc(L("pairCodeLabel"))} ${esc(formatCode(ui.pair.code))}</span>
-      ${doc.streak ? `<span class="badge live">${esc(L("pairStreak", { n: doc.streak }))}</span>` : ""}
+      ${doc.streak ? `<span class="badge live">${esc(L("pairStreak", { n: fmt(doc.streak) }))}</span>` : ""}
       ${ui.pair.demo ? `<span class="badge">${esc(L("demoSync"))}</span>` : syncBadge()}
     </div>`;
   if (ui.pair.demo) inner += `<p class="pair-demo-note">${esc(L("pairDemo"))}<br><small>${esc(L("pairDemoWhy"))}</small></p>`;
@@ -4100,8 +4154,8 @@ async function loadPack(code, fromConfig) {
     }
     applyPackToConfig(found.pack);
     ui.form.packNote = found.demo
-      ? L("packLoadedDemo", { n: found.pack.items.length })
-      : L("packLoaded", { n: found.pack.items.length, game: gameName });
+      ? L("packLoadedDemo", { n: fmt(found.pack.items.length) })
+      : L("packLoaded", { n: fmt(found.pack.items.length), game: gameName });
     cue("correct"); render();
     return;
   }
@@ -4211,6 +4265,7 @@ const ACTIONS = {
     render();
   },
   avatarOpen(el) {
+    rememberModalOpener(el);
     ui.avatarTarget = { kind: el.dataset.kind || "form", i: Number(el.dataset.i || 0) };
     render();
   },
@@ -4227,11 +4282,12 @@ const ACTIONS = {
   startOne,
   createRoom,
   joinRoom,
-  leave() {
+  leave(el) {
     const session = ui.session;
     const midGame = session && (session.phase === "play" || session.phase === "config" ||
       (ui.isHost && session.players.length > 1 && session.phase === "lobby"));
     if (midGame && !ui.confirmLeave) {
+      rememberModalOpener(el);
       ui.confirmLeave = true;
       render();
       return;
@@ -4267,11 +4323,11 @@ const ACTIONS = {
     resetToHome();
   },
   async copyCode() {
-    transport.bumpStat("shares");
     const code = ui.session && ui.session.code;
     if (!code) return;
     try {
       await navigator.clipboard.writeText(code);
+      transport.bumpStat("shares");
       toast(L("codeCopied"));
     } catch {
       // clipboard blocked (old ios): show the code plainly
@@ -4291,6 +4347,8 @@ const ACTIONS = {
     const numeric = ["rounds", "answerSecs", "discussSecs", "foreheadSecs", "passLimit", "maxPlayers", "impostors", "justTarget", "mindSecs"];
     ui.form.config[el.dataset.name] = numeric.includes(el.dataset.name)
       ? Number(el.dataset.v) : el.dataset.v;
+    // tapping nye makes it the user's own choice, saved as-is
+    if (el.dataset.name === "nye") ui.form.nyeAuto = false;
     // presets set a bundle, any later tweak flips to custom
     if (el.dataset.name === "preset") {
       const bundles = {
@@ -4339,6 +4397,7 @@ const ACTIONS = {
     buzz(70);
   },
   helpOpen(el) {
+    rememberModalOpener(el);
     ensureHelp();
     ui.helpId = el.dataset.v;
     try { localStorage.setItem("pd_seen_" + ui.helpId, "1"); } catch {}
@@ -4346,7 +4405,9 @@ const ACTIONS = {
     // guests cannot pause the room, the note says so
     const s = ui.session;
     ui.helpPaused = false;
-    if (s && s.phase === "play" && s.data && s.data.endsAt && !s.paused
+    const d = s && s.data;
+    if (s && s.phase === "play" && d && !s.paused
+      && (d.endsAt || d.explodeAt || (d.phase === "spin" && d.bottle))
       && (s.device === "one" || ui.isHost)) {
       ui.helpPaused = true;
       myAction("pause", true);
@@ -4468,7 +4529,14 @@ const ACTIONS = {
     cue("correct"); buzz(35);
   },
   async tiltPlay() {
-    if (ui.tiltOn) return;
+    if (ui.tiltOn) {
+      // toggle off: listener out, not just ignored
+      if (ui.tiltHandler) window.removeEventListener("deviceorientation", ui.tiltHandler);
+      ui.tiltHandler = null;
+      ui.tiltOn = false;
+      render();
+      return;
+    }
     try {
       const DOE = window.DeviceOrientationEvent;
       if (!DOE) throw new Error("no tilt");
@@ -4477,7 +4545,7 @@ const ACTIONS = {
         if (granted !== "granted") throw new Error("denied");
       }
       let armed = true;
-      window.addEventListener("deviceorientation", (event) => {
+      ui.tiltHandler = (event) => {
         if (!ui.tiltOn || !ui.session || ui.session.gameId !== "forehead") return;
         const beta = num(event.beta, 90);
         // phone held upright on the forehead: beta near 90.
@@ -4486,7 +4554,8 @@ const ACTIONS = {
         if (armed && beta < 55) { armed = false; ACTIONS.foreCorrect(); }
         else if (armed && beta > 125) { armed = false; ACTIONS.forePass(); }
         else if (beta > 75 && beta < 105) armed = true;
-      });
+      };
+      window.addEventListener("deviceorientation", ui.tiltHandler);
       ui.tiltOn = true;
       toast(L("tiltOn"));
     } catch {
@@ -4535,12 +4604,13 @@ const ACTIONS = {
     myAction("spin");
   },
   tdChoose(el) { act({ type: "choose", playerId: ui.session.data.currentId, value: el.dataset.v }); },
-  tdDone(el) { act({ type: "tdDone", playerId: ui.session.data.currentId, value: el.dataset.v === "1" }); },
+  tdDone(el) { act({ type: "tdDone", playerId: ui.session.device === "one" ? ui.session.data.currentId : ui.myId, value: el.dataset.v === "1" }); },
   submitStatements() {
     const texts = [0, 1, 2].map((i) => ($("#stmt" + i)?.value || "").trim());
     if (texts.some((x) => !x)) { toast(L("typeHere")); return; }
     const lieIndex = Number(document.querySelector("input[name=lieIndex]:checked")?.value || 0);
     ui.form.stmt0 = ui.form.stmt1 = ui.form.stmt2 = "";
+    ui.form.lieIndex = "0";
     act({ type: "statements", playerId: ui.session.data.subjectId, value: { texts, lieIndex } });
   },
   voteStatement(el) {

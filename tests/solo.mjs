@@ -143,8 +143,8 @@ check("quiz pool and cycle", () => {
   }
   const days = quizCycleDays();
   assert.ok(days >= 80, "quiz cycle " + days);
-  assert.equal(QUIZ.filter((q) => q.scope === "bd").length, 253); // 8 self-answer district rows removed
-  assert.equal(QUIZ.filter((q) => q.scope === "global").length, 594);
+  assert.equal(QUIZ.filter((q) => q.scope === "bd").length, 243); // 8 self-answer district rows removed
+  assert.equal(QUIZ.filter((q) => q.scope === "global").length, 579);
   // no duplicate questions in either language
   assert.equal(new Set(QUIZ.map((q) => q.q.en.toLowerCase())).size, QUIZ.length);
   assert.equal(new Set(QUIZ.map((q) => q.q.bn)).size, QUIZ.length);
@@ -624,8 +624,8 @@ check("factual audit guards", () => {
     if (m) assert.notEqual(q.options.en[q.answer], m[1], q.q.en);
     assert.equal(new Set(q.options.en.map((x) => x.toLowerCase())).size, 4, q.q.en);
   }
-  const au = QUIZ.find((q) => q.q.en.includes("symbol Au"));
-  assert.equal(au.options.en[au.answer], "Gold");
+  const au = QUIZ.find((q) => q.q.en.includes("symbol for Gold"));
+  assert.equal(au.options.en[au.answer], "Au");
   assert.ok(!QUIZ.some((q) => q.options.en.includes("Lev")), "bulgaria lev is gone");
   assert.ok(!QUIZ.some((q) => q.q.en.includes("Hook shot")), "hook shot is basketball");
   const metrics = new Set(HIGHER_LOWER_PAIRS.map((pair) => pair.a.metric));

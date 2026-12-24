@@ -200,13 +200,16 @@ export function quizCycleDays() {
   );
 }
 export function quizForDate(dateKey) {
-  const days = quizCycleDays();
   const n = dayNumber(dateKey);
-  const offset = ((n % days) + days) % days;
   const take = (scope, perDay, salt) => {
     const pool = QUIZ.filter((q) => q.scope === scope);
     const perm = seededShuffle(pool, salt);
-    return perm.slice(offset * perDay, offset * perDay + perDay);
+    // walk keeps going past the cycle end instead of
+    // resetting, so the leftover questions rotate in on
+    // later cycles instead of never showing. one cycle
+    // spans less than the pool, so still no repeat in it
+    const start = ((n * perDay) % perm.length + perm.length) % perm.length;
+    return Array.from({ length: perDay }, (_, i) => perm[(start + i) % perm.length]);
   };
   const block = [
     ...take("bd", QUIZ_BD_PER_DAY, "quiz-bd"),
@@ -802,6 +805,13 @@ export function createSolo(ctx = {}) {
     : (s) => String(s ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;")
       .replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
   const cue = (name) => { try { ctx.cue && ctx.cue(name); } catch { /* no sound */ } };
+  // same toggle as the cues, vibration obeys it too
+  const soundOn = () => {
+    if (typeof ctx.sound === "function") return !!ctx.sound();
+    if (typeof ctx.sound === "boolean") return ctx.sound;
+    try { return typeof localStorage === "undefined" || localStorage.getItem("pd_sound") !== "off"; }
+    catch { return true; }
+  };
   const toast = (msg) => { try { ctx.toast && ctx.toast(msg); } catch { /* ignore */ } };
   const L = (en, bn) => (lang() === "bn" ? bn : en);
   const fmt = (n) => formatSoloCount(n, lang());
@@ -940,17 +950,21 @@ export function createSolo(ctx = {}) {
   // that. no rules pasted = null = nothing shown
   let dailyPct = storeGet("pd_daily_pct", null);
   let dailyPctTried = "";
+  let dailyPctBusy = false;
   function ensureDailyPercentile() {
     const status = dailyStatus();
     if (!status.allDone || typeof ctx.dailyBucket !== "function") return;
     const key = status.date;
-    if (dailyPctTried === key) return;
-    dailyPctTried = key;
+    if (dailyPctTried === key || dailyPctBusy) return;
     const bucket = dailyBucketForScore(dailyScore());
     let submitted = false;
     try { submitted = localStorage.getItem("pd_daily_bucket") === status.date; } catch {}
-    Promise.resolve(ctx.dailyBucket(status.date, bucket, !submitted))
+    dailyPctBusy = true;
+    Promise.resolve()
+      .then(() => ctx.dailyBucket(status.date, bucket, !submitted))
       .then((counts) => {
+        // null or too thin yet: leave tried unset, so a
+        // later render retries instead of giving up today
         if (!counts) return;
         if (!submitted) {
           try { localStorage.setItem("pd_daily_bucket", status.date); } catch {}
@@ -958,8 +972,9 @@ export function createSolo(ctx = {}) {
         const found = dailyPercentile(counts, bucket);
         dailyPct = found ? { date: status.date, ...found } : null;
         storeSet("pd_daily_pct", dailyPct);
-        if (found) rerender();
-      }).catch(() => {});
+        if (found) { dailyPctTried = key; rerender(); }
+      }).catch(() => { /* retry on a later render */ })
+      .finally(() => { dailyPctBusy = false; });
   }
   function dailyCountdownText() {
     const ms = msToNextDhakaDay();
@@ -1039,7 +1054,32 @@ export function createSolo(ctx = {}) {
     });
   }
 
-  let wyrState = { order: seededShuffle(WYR.map((_, i) => i)), pos: 0, picked: "", counts: null, source: "", pending: false };
+  // wyr order is per phone per day, seed stored so a
+  // refresh keeps it. no seed meant hashing "undefined",
+  // so every phone got the same order every day
+  function freshWyrSeed() {
+    return "wyr:" + dateKeyDhaka() + ":" + Date.now().toString(36)
+      + ":" + Math.floor(Math.random() * 1e9).toString(36);
+  }
+  function wyrSeed() {
+    const saved = storeGet("pd_solo_wyr_seed", null);
+    if (saved && saved.date === dateKeyDhaka() && saved.seed) return saved.seed;
+    const seed = freshWyrSeed();
+    storeSet("pd_solo_wyr_seed", { date: dateKeyDhaka(), seed });
+    return seed;
+  }
+  function reshuffleWyr(avoidIdx) {
+    const seed = freshWyrSeed();
+    storeSet("pd_solo_wyr_seed", { date: dateKeyDhaka(), seed });
+    const order = seededShuffle(WYR.map((_, i) => i), seed);
+    // not the one just voted on, straight again
+    if (order.length > 1 && order[0] === avoidIdx) {
+      const swap = 1 + Math.floor(Math.random() * (order.length - 1));
+      [order[0], order[swap]] = [order[swap], order[0]];
+    }
+    return order;
+  }
+  let wyrState = { order: seededShuffle(WYR.map((_, i) => i), wyrSeed()), pos: 0, picked: "", counts: null, source: "", pending: false };
   let botState = null;
   let wordStore = storeGet("pd_solo_word", null);
   function wordState() {
@@ -1057,8 +1097,10 @@ export function createSolo(ctx = {}) {
   let customMsg = "";
   let higherState = runs.higher && runs.higher.current ? runs.higher : null;
   if (!higherState) {
-    const first = HIGHER_LOWER_ITEMS[Math.floor(Math.random() * HIGHER_LOWER_ITEMS.length)];
-    higherState = { current: first, challenger: pickChallenger(first), score: 0, status: "playing", reveal: null, recent: [first.id] };
+    const scope = tweakVal("higher-lower");
+    const pool = HIGHER_LOWER_ITEMS.filter((x) => scope === "all" || x.scope === scope);
+    const first = pool[Math.floor(Math.random() * pool.length)] || HIGHER_LOWER_ITEMS[0];
+    higherState = { current: first, challenger: pickChallenger(first, Math.random, [], scope), score: 0, status: "playing", reveal: null, recent: [first.id] };
   }
   let blockState = runs.block && Array.isArray(runs.block.grid) ? runs.block : null;
   if (!blockState) {
@@ -2104,7 +2146,7 @@ export function createSolo(ctx = {}) {
       } else if (act === "quiz:next") {
         if (state.idx >= 9) {
           state.status = "done";
-          cue("win");
+          if (quizScore() > 0) cue("win");
         } else {
           state.idx++;
         }
@@ -2161,15 +2203,16 @@ export function createSolo(ctx = {}) {
         return true;
       }
       if (act === "wyr:next") {
+        const lastIdx = wyrState.order[wyrState.pos % wyrState.order.length];
         wyrState.pos++;
         wyrState.roundPos = (wyrState.roundPos || 0) + 1;
         if (Number(tweakVal("wyr")) && wyrState.roundPos >= Number(tweakVal("wyr"))) {
           wyrState.roundPos = 0;
-          wyrState.order = seededShuffle(WYR.map((_, i) => i), "wyr:" + Date.now());
+          wyrState.order = reshuffleWyr(lastIdx);
           wyrState.pos = 0;
         }
         if (wyrState.pos >= wyrState.order.length) {
-          wyrState.order = seededShuffle(WYR.map((_, i) => i));
+          wyrState.order = reshuffleWyr(lastIdx);
           wyrState.pos = 0;
         }
         wyrState.picked = "";
@@ -2197,14 +2240,19 @@ export function createSolo(ctx = {}) {
           cue("error");
         }
       } else if (act === "hl:next") {
+        // only from a correct guess reveal, else nothing
+        // to carry forward (and reveal may not exist)
+        if (s.status !== "reveal" || !s.reveal || !s.reveal.item) return true;
         s.current = s.reveal.item;
         s.recent = [...(s.recent || []), s.current.id].slice(-6);
         s.challenger = pickChallenger(s.current, Math.random, s.recent, tweakVal("higher-lower"));
         s.reveal = null;
         s.status = "playing";
       } else if (act === "hl:restart") {
-        const first = HIGHER_LOWER_ITEMS[Math.floor(Math.random() * HIGHER_LOWER_ITEMS.length)];
-        higherState = { current: first, challenger: pickChallenger(first), score: 0, status: "playing", reveal: null, recent: [first.id] };
+        const scope = tweakVal("higher-lower");
+        const pool = HIGHER_LOWER_ITEMS.filter((x) => scope === "all" || x.scope === scope);
+        const first = pool[Math.floor(Math.random() * pool.length)] || HIGHER_LOWER_ITEMS[0];
+        higherState = { current: first, challenger: pickChallenger(first, Math.random, [], scope), score: 0, status: "playing", reveal: null, recent: [first.id] };
       } else return false;
       saveRuns();
       rerender();
@@ -2270,7 +2318,7 @@ export function createSolo(ctx = {}) {
         const dirs = { up: { x: 0, y: -1 }, down: { x: 0, y: 1 }, left: { x: -1, y: 0 }, right: { x: 1, y: 0 } };
         if (dirs[v]) {
           const next = setSnakeDirection(s, dirs[v]);
-          if (next !== s && typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(8);
+          if (next !== s && soundOn() && typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(8);
           snakeState = { ...next, status: s.status };
         }
         return true;
@@ -2302,7 +2350,9 @@ export function createSolo(ctx = {}) {
       } else if (act === "merge:move") {
         if (s.status !== "playing" || (s.won && !s.keepGoing)) return true;
         const moved = moveMerge(s.grid, v);
-        if (!moved.moved) { cue("error"); return true; }
+        // wall swipe: stay quiet, repeated error cues
+        // just buzz at the player for nothing
+        if (!moved.moved) return true;
         s.grid = spawnMergeTile(moved.grid);
         s.score += moved.gained;
         bumpBest("merge", s.score);
@@ -2361,11 +2411,20 @@ export function createSolo(ctx = {}) {
       if (act === "bots:start") { startBots(); rerender(); return true; }
       if (!botState) return true;
       const st = botState;
-      if (act === "bots:clues") { st.phase = "clues"; }
-      else if (act === "bots:clue") {
+      // phase guards: a stray or double tap must not
+      // rewind a result or count a win twice
+      if (act === "bots:clues") {
+        if (st.phase !== "card") return true;
+        st.phase = "clues";
+      } else if (act === "bots:clue") {
+        if (st.phase !== "clues") return true;
         st.yourClue = st.options[Number(v)] || st.options[0];
         st.phase = "vote";
       } else if (act === "bots:vote" || act === "bots:reveal") {
+        if (st.phase !== "vote") return true;
+        if (act === "bots:vote" && (st.round.youImpostor
+          || !st.round.bots.some((b) => b.id === v))) return true;
+        if (act === "bots:reveal" && !st.round.youImpostor) return true;
         st.yourVote = act === "bots:vote" ? v : "";
         st.votes = botVotes(st.round, st.yourClue ? st.yourClue.suspicion : 1);
         const tally = {};

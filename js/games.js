@@ -8,7 +8,7 @@ import {
   CHAT_MAX_MSGS, CHAT_RATE_MS, POSTER_AVATARS, QUICK_PHRASES, REACTIONS,
   addScore, cleanAvatar, cleanChatText, comebackTarget, guessMatches, isAvatarValue, normalize, num,
   parseCustomWords, pick, shuffle, sortedPlayers, survivingClues, topVoted, uniqueName,
-} from "./logic.js?v=25";
+} from "./logic.js?v=26";
 
 export { POSTER_AVATARS, REACTIONS };
 
@@ -418,12 +418,52 @@ function customFor(session) {
 // this room has not seen yet. shown in setup, never a secret
 export function deckInfo(session, config = {}) {
   const cfg = cleanConfig(config, session);
-  if (cfg.useCustom === "yes" && cfg.customPrompts) {
+  // pool keys exactly as initRound and the card draw use
+  // them, so remaining counts the same used lists
+  const fakingKey = cfg.mode === "location" ? "loc" : cfg.mode === "number" ? "num"
+    : cfg.pack === "custom" ? "custom:" + parseCustomWords(cfg.customWords).join("|")
+    : "fake" + cfg.pack;
+  const tdKeys = cfg.nye === "on" ? ["nyeTruth", "nyeDare"]
+    : ["td" + cfg.deck + "truth", "td" + cfg.deck + "dare"];
+  const keyByGame = {
+    faking: fakingKey, maybe: "maybe", secret: "mission", lie: "lie" + cfg.lieDeck,
+    twotruths: "twoStarter", caption: cfg.nye === "on" ? "nyeCaption" : "caption",
+    mostlikely: cfg.nye === "on" ? "nyeMost" : "most", forehead: "fore", bomb: "bomb",
+    emoji: "emoji" + cfg.emojiCat, justone: "just", knowme: "know" + cfg.knowStage,
+    wouldrather: cfg.nye === "on" ? "nyeRather" : "rather" + cfg.deck, whoami: "who",
+    redgreen: "flag" + cfg.deck, mindmatch: "mind" + cfg.mindCat,
+    deeptalk: "deep" + cfg.deepDeck, truthdare: tdKeys[0],
+  };
+  // a part is one sub-pool: its keys share indices, parts
+  // do not. only indices inside the part count, so a used
+  // list shared with another pool cannot over-subtract
+  const remainingOf = (size, parts) => {
+    const used = (session && session.used) || {};
+    let gone = 0;
+    for (const part of parts) {
+      const seen = new Set();
+      for (const key of part.keys) {
+        for (const i of Array.isArray(used[key]) ? used[key] : []) {
+          if (Number.isInteger(i) && i >= 0 && i < part.cap) seen.add(i);
+        }
+      }
+      gone += seen.size;
+    }
+    return Math.max(0, size - gone);
+  };
+  // faking location/number ignore custom prompts in initRound
+  if (cfg.useCustom === "yes" && cfg.customPrompts
+    && !(session && session.gameId === "faking" && cfg.mode !== "word")) {
     const n = cfg.customPrompts.split("\n").filter(Boolean).length;
-    return { size: n, remaining: n, custom: true };
+    // custom pools draw under the game's own key, except
+    // deeptalk ("deep") and truthdare (both card keys)
+    const customKeys = { ...keyByGame, deeptalk: "deep", truthdare: tdKeys };
+    const keys = [].concat(customKeys[session && session.gameId] || []);
+    return { size: n, remaining: remainingOf(n, [{ keys, cap: n }]), custom: true };
   }
   if (!CONTENT) return { size: 0, remaining: 0, custom: false, loading: true };
   let pool = [];
+  let parts = null;
   switch (session && session.gameId) {
     case "faking":
       pool = cfg.mode === "location" ? CONTENT.faking.locations
@@ -438,9 +478,19 @@ export function deckInfo(session, config = {}) {
     case "caption": pool = cfg.nye === "on" ? CONTENT.nye.caption : CONTENT.caption; break;
     case "mostlikely": pool = cfg.nye === "on" ? CONTENT.nye.mostlikely : CONTENT.mostLikely; break;
     case "truthdare": {
-      if (cfg.nye === "on") { pool = [...CONTENT.nye.truth, ...CONTENT.nye.dare]; break; }
+      // truth and dare draw under separate keys, count both.
+      // name-card indices sit past the deck cap, so they
+      // never eat into the deck's remaining count
+      if (cfg.nye === "on") {
+        pool = [...CONTENT.nye.truth, ...CONTENT.nye.dare];
+        parts = [{ keys: [tdKeys[0]], cap: CONTENT.nye.truth.length },
+          { keys: [tdKeys[1]], cap: CONTENT.nye.dare.length }];
+        break;
+      }
       const deck = CONTENT.truthDare[cfg.deck] || CONTENT.truthDare.friends;
       pool = [...deck.truth, ...deck.dare];
+      parts = [{ keys: [tdKeys[0]], cap: deck.truth.length },
+        { keys: [tdKeys[1]], cap: deck.dare.length }];
       break;
     }
     case "forehead": pool = CONTENT.forehead[cfg.pack] || CONTENT.forehead.bd; break;
@@ -464,24 +514,19 @@ export function deckInfo(session, config = {}) {
         : cfg.deepDeck === "deep" ? CONTENT.deepTalkDecks.deep
         : cfg.deepDeck === "us" ? CONTENT.deepTalkDecks.us
         : [...CONTENT.deepTalkDecks.light, ...CONTENT.deepTalkDecks.deep];
+      // ladder draws deeplight early, deepdeep late: both count
+      if (cfg.deepDeck === "ladder") {
+        parts = [{ keys: ["deeplight"], cap: CONTENT.deepTalkDecks.light.length },
+          { keys: ["deepdeep"], cap: CONTENT.deepTalkDecks.deep.length }];
+      }
       break;
     default: pool = [];
   }
-  // remaining counts only this deck's pool key, not every pool
-  const keyByGame = {
-    faking: cfg.mode === "location" ? "loc" : cfg.mode === "number" ? "num" : "fake" + cfg.pack,
-    maybe: "maybe", secret: "mission", lie: "lie" + cfg.lieDeck, twotruths: "twoStarter",
-    caption: cfg.nye === "on" ? "nyeCaption" : "caption",
-    mostlikely: cfg.nye === "on" ? "nyeMost" : "most", forehead: "fore", bomb: "bomb",
-    emoji: "emoji" + cfg.emojiCat, justone: "just", knowme: "know" + cfg.knowStage,
-    wouldrather: cfg.nye === "on" ? "nyeRather" : "rather" + cfg.deck, whoami: "who",
-    redgreen: "flag" + cfg.deck, mindmatch: "mind" + cfg.mindCat,
-    deeptalk: "deep" + (cfg.deepDeck === "ladder" ? "light" : cfg.deepDeck),
-    truthdare: cfg.nye === "on" ? "nyeTruth" : "td" + cfg.deck + "truth",
-  };
-  const usedList = session && session.used ? session.used[keyByGame[session.gameId]] : null;
-  const usedCount = Array.isArray(usedList) ? usedList.length : 0;
-  return { size: pool.length, remaining: Math.max(0, pool.length - Math.min(usedCount, pool.length)), custom: false };
+  // secret draws friends/couple/custom under one shared
+  // "mission" key; the in-range count in remainingOf is
+  // what keeps the other pools' indices out of this one
+  if (!parts) parts = [{ keys: [keyByGame[session && session.gameId]], cap: pool.length }];
+  return { size: pool.length, remaining: remainingOf(pool.length, parts), custom: false };
 }
 
 function initRound(session) {
@@ -1287,6 +1332,12 @@ function purgePlayer(session, targetId) {
       if (target === targetId) delete d.votes[voter];
     }
   }
+  // crown votes point at the caption author too
+  if (d.crownVotes) {
+    for (const [voter, target] of Object.entries(d.crownVotes)) {
+      if (target === targetId) delete d.crownVotes[voter];
+    }
+  }
   if (d.claims) {
     for (const claim of Object.values(d.claims)) {
       if (claim && claim.caughtBy === targetId) claim.caughtBy = "";
@@ -1725,8 +1776,13 @@ export function applyAction(session, action) {
       session.compat = { matches: 0, total: 0 };
       session.streak = 0;
       session.wyrHistory = [];
+      session.flagHistory = [];
+      session.mindHistory = [];
       session.tdTurns = {};
+      session.maybeWins = {};
       session.justScore = 0;
+      session.bombHearts = {};
+      session.bombTeams = {};
       session.stats = {};
       session.againVotes = {};
       session.paused = false;

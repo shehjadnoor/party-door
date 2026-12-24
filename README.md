@@ -15,7 +15,7 @@ no install. Bangla first, English one tap away.
 
 | Home | Partner path | Game shelf |
 |---|---|---|
-| <img src="docs/screenshots/phone-01-home-bn.png" width="240" alt="Home, Bangla"> | <img src="docs/screenshots/phone-02-home-partner.png" width="240" alt="Partner path"> | <img src="docs/screenshots/phone-03-shelf-friends.png" width="240" alt="Game shelf"> |
+| <img src="docs/screenshots/phone-01-home-bn.png" width="240" alt="Home"> | <img src="docs/screenshots/phone-02-home-partner.png" width="240" alt="Partner path"> | <img src="docs/screenshots/phone-03-shelf-friends.png" width="240" alt="Game shelf"> |
 | **Who's Faking?** | **Truth or Dare** | **Results** |
 | <img src="docs/screenshots/phone-14-vote.png" width="240" alt="Who's Faking vote"> | <img src="docs/screenshots/phone-25-game-truthdare.png" width="240" alt="Truth or Dare spinner"> | <img src="docs/screenshots/phone-16-results.png" width="240" alt="Results podium"> |
 
