@@ -638,3 +638,15 @@
   font-size: 20px; padding: 16px 18px;
 }
 .solo-daily-end .solo-btn-paper { margin-top: 10px; }
+
+/* v27: plain streak sentence + progress dots */
+.solo-streak-line {
+  font-size: 17px; font-weight: 700; line-height: 1.65;
+  margin: 14px 0 0; max-width: 48ch;
+}
+.solo-daily-progress {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin-top: 14px; font-weight: 800;
+}
+.solo-row-done { opacity: 0.85; }
+.solo-row-done .solo-row-main strong { color: var(--solo-muted); }

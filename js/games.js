@@ -8,7 +8,7 @@ import {
   CHAT_MAX_MSGS, CHAT_RATE_MS, POSTER_AVATARS, QUICK_PHRASES, REACTIONS,
   addScore, cleanAvatar, cleanChatText, comebackTarget, guessMatches, isAvatarValue, normalize, num,
   parseCustomWords, pick, shuffle, sortedPlayers, survivingClues, topVoted, uniqueName,
-} from "./logic.js?v=26";
+} from "./logic.js?v=27";
 
 export { POSTER_AVATARS, REACTIONS };
 
@@ -248,7 +248,10 @@ export function cleanConfig(config = {}, session = null) {
   // forehead passes: -1 unlimited, else a small cap
   out.passLimit = [-1, 0, 3, 5].includes(Math.round(Number(config.passLimit)))
     ? Math.round(Number(config.passLimit)) : -1;
-  out.maxPlayers = Math.max(2, Math.min(12, Math.round(Number(config.maxPlayers)) || 8));
+  // absent means keep the room cap the host picked at
+  // create time. defaulting to 8 here silently overwrote it
+  const capWanted = Math.round(Number(config.maxPlayers));
+  out.maxPlayers = capWanted ? Math.max(2, Math.min(12, capWanted)) : 0;
   // own prompts, one per line or comma split, capped hard
   out.customPrompts = String(config.customPrompts || "").slice(0, 1200)
     .split(/[\n,]/).map((x) => x.trim().slice(0, 140)).filter(Boolean)
@@ -294,7 +297,7 @@ export function applyConfig(session, config = {}) {
   session.totalRounds = Math.max(1, Math.min(10, Math.round(Number(config.rounds)) || 3));
   if (session.path !== "partner") {
     const game = gameById(session.gameId);
-    session.maxPlayers = Math.max(session.players.length,
+    session.maxPlayers = Math.max(session.players.length, game ? game.min : 2,
       Math.min(game ? game.max : 12, config.maxPlayers || session.maxPlayers || 8));
   }
   session.round = 1;

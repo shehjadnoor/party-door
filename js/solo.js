@@ -1359,8 +1359,8 @@ export function createSolo(ctx = {}) {
     if (!externalNav && currentId) return renderGame(currentId);
     const status = dailyStatus();
     const dailyRows = SOLO_GAMES.filter((g) => g.kind === "daily").map((g) => `
-      <div class="game-row-wrap"><button type="button" class="solo-row" data-act="solo:open" data-v="${esc(g.id)}">
-        <span class="solo-mark solo-mark-${esc(g.tone)}">${esc(g.mark)}</span>
+      <div class="game-row-wrap"><button type="button" class="solo-row ${status.done[g.id] ? "solo-row-done" : ""}" data-act="solo:open" data-v="${esc(g.id)}">
+        <span class="solo-mark solo-mark-${esc(g.tone)}">${esc(/^\d+$/.test(g.mark) ? fmt(Number(g.mark)) : g.mark)}</span>
         <span class="solo-row-main">
           <strong>${text(g.name)}</strong>
           <small>${text(g.sub)}</small>
@@ -1384,16 +1384,27 @@ export function createSolo(ctx = {}) {
       <div class="solo-hero">
         <h2 class="solo-hero-title">${esc(L("Solo", "একা খেলো"))}<span class="solo-dot">.</span></h2>
         <p>${esc(L("Bored alone? Daily puzzles plus quick games, no room code needed.", "একা বোর লাগছে? আজকের পাজল আর ঝটপট গেম, রুম কোড লাগবে না।"))}</p>
-        <div class="solo-chips">
-          <span class="solo-chip solo-chip-solid">★ ${esc(L("Streak", "ধারা"))} ${fmt(status.streak)} ${esc(L("days", "দিন"))}</span>
+        <p class="solo-streak-line">${esc(status.allDone
+          ? status.streak > 0
+            ? L(`${status.streak} days in a row! Today is done, come back tomorrow.`,
+                `টানা ${fmt(status.streak)} দিন! আজকেরটা শেষ, কাল আবার এসো।`)
+            : L("Today is done, come back tomorrow.", "আজকেরটা শেষ, কাল আবার এসো।")
+          : status.streak > 0
+            ? L(`You have played ${status.streak} ${status.streak === 1 ? "day" : "days"} in a row. Finish today's 3 to keep it going.`,
+                `তুমি টানা ${fmt(status.streak)} দিন খেলছো। আজকের ৩টা শেষ করলেই ধারাটা থাকবে।`)
+            : L("Finish today's 3 and your streak starts.",
+                "আজকের ৩টা শেষ করলেই তোমার ধারা শুরু হবে।"))}${status.frozen
+          ? " " + esc(L("You missed a day, but this week's one free pass saved the streak.",
+              "একদিন বাদ গেছে, তবু ধারা আছে — এই সপ্তাহের একটা ছাড় কাজে লেগেছে।"))
+          : status.streak > 0 && status.freezeAvailable && !status.allDone
+            ? " " + esc(L("Miss one day this week and the streak still survives.",
+                "এই সপ্তাহে একদিন বাদ গেলেও ধারা ভাঙবে না।"))
+            : ""}</p>
+        <div class="solo-daily-progress">
+          <span class="daily-dots" role="img" aria-label="${esc(L(`Today ${status.count} of 3 done`, `আজকের ${fmt(status.count)}/৩ শেষ`))}">${DAILY_IDS.map((id) => `<i class="${status.done[id] ? "done" : ""}">${status.done[id] ? "✓" : ""}</i>`).join("")}</span>
+          <span>${esc(L(`Today ${status.count}/3 done`, `আজকের ${fmt(status.count)}/৩ শেষ`))}</span>
           ${status.badge ? `<span class="solo-chip solo-chip-badge">★ ${fmt(status.badge)} ${esc(L("day badge", "দিনের ব্যাজ"))}</span>` : ""}
-          ${status.nextMilestone ? `<span class="solo-chip">${esc(L("Next badge at", "পরের ব্যাজ"))} ${fmt(status.nextMilestone)} ${esc(L("days", "দিনে"))}</span>` : ""}
-          <span class="solo-chip">${esc(L("Today", "আজ"))} ${fmt(status.count)}/${fmt(3)}</span>
-          <span class="solo-chip">${status.frozen
-            ? esc(L("Freeze is saving your streak today", "আজ ফ্রিজ তোমার ধারা বাঁচাচ্ছে"))
-            : status.freezeAvailable
-              ? esc(L("1 free freeze this week", "এই সপ্তাহে ১টা ফ্রি ফ্রিজ"))
-              : esc(L("Freeze used this week", "এই সপ্তাহের ফ্রিজ শেষ"))}</span>
+          ${status.nextMilestone && !status.badge ? `<span class="solo-chip">${esc(L(`Next badge at ${status.nextMilestone} days`, `পরের ব্যাজ ${fmt(status.nextMilestone)} দিনে`))}</span>` : ""}
         </div>
       </div>
       ${status.allDone && status.badge && status.streak === status.badge

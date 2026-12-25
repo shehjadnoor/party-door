@@ -712,7 +712,7 @@ check("unique name with number fits cap",
   check("dvh viewport", css.includes("100dvh"));
   check("overscroll guarded in room", css.includes("html.in-room, body.in-room { overscroll-behavior-y: none; }"));
   check("tap targets 48", css.includes(".pill { min-height: 48px"));
-  check("assets v26 in index", index.includes("?v=26"));
+  check("assets v27 in index", index.includes("?v=27"));
 }
 
 // v10: flicker guard, pull-refresh scope, update banner, restore toast
@@ -727,7 +727,7 @@ check("unique name with number fits cap",
   check("pull refresh free outside room", !/^html \{[^}]*overscroll/m.test(css) && app.includes('classList.toggle("in-room", !!ui.session)'));
   check("update banner tap only", app.includes("updateNow") && app.includes("SKIP_WAITING") && sw.includes("SKIP_WAITING"));
   check("sw waits for tap", !sw.includes(".then(() => self.skipWaiting())"));
-  check("sw cache purge old", sw.includes("partydoor-v26") && sw.includes("caches.delete"));
+  check("sw cache purge old", sw.includes("partydoor-v27") && sw.includes("caches.delete"));
   check("update check periodic", app.includes("reg.update()") && app.includes("30 * 60 * 1000"));
   check("no forced reload on update", app.includes("if (updateTapped) location.reload()"));
   check("restore toast wording en", STRINGS.en.rejoin === "You're back — still in the room");
@@ -736,8 +736,8 @@ check("unique name with number fits cap",
   check("no beforeunload popup", !app.includes("beforeunload"));
   const modules = ["app", "games", "transport"].map((n) =>
     fs.readFileSync(new URL("../js/" + n + ".js", import.meta.url), "utf8")).join("\n");
-  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=26"'));
-  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=26") && sw.includes("js/transport.js?v=26"));
+  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=27"'));
+  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=27") && sw.includes("js/transport.js?v=27"));
 }
 
 
@@ -752,9 +752,9 @@ check("unique name with number fits cap",
   const index = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const sw = fs.readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 
-  check("assets v26", index.includes("?v=26") && !index.includes("?v=10"));
-  check("sw cache v26", sw.includes("partydoor-v26") && sw.includes("js/app.js?v=26"));
-  check("module imports v26", app.includes('from "./i18n.js?v=26"') && !app.includes("?v=10"));
+  check("assets v27", index.includes("?v=27") && !index.includes("?v=10"));
+  check("sw cache v27", sw.includes("partydoor-v27") && sw.includes("js/app.js?v=27"));
+  check("module imports v27", app.includes('from "./i18n.js?v=27"') && !app.includes("?v=10"));
 
   // avatars
   check("poster avatars 24+", POSTER_AVATARS.length >= 24);
@@ -1066,7 +1066,7 @@ check("unique name with number fits cap",
   const rd = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8");
   const app = rd("js/app.js"), styles = rd("css/styles.css"), soloCss = rd("css/solo.css");
   const solo = rd("js/solo.js"), index = rd("index.html");
-  check("assets v26", index.includes("?v=26"));
+  check("assets v27", index.includes("?v=27"));
   check("chat fab lifts above footer", app.includes("positionChatFab") && app.includes("obstacles"));
   check("chat fab hidden while card in view", app.includes("fab-hidden") && app.includes("ui.chatInView = inView"));
   check("chat collapses in place", app.includes("chatCollapse") && app.includes("collapsed"));
@@ -1512,7 +1512,7 @@ function makeCfg(gameId, path, count, cfg = {}) {
   check("grouped bubbles", app.includes("grouped") && css.includes(".chat-msg.grouped"));
   check("desktop chat sticks in side rail", css.includes(".side-col .chat-card { position: sticky;"));
   check("mobile chat full width below feed", css.includes("height: min(46dvh, 460px)"));
-  check("assets v26", readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("?v=26"));
+  check("assets v27", readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("?v=27"));
 }
 
 {
@@ -1991,11 +1991,11 @@ function makeCfg(gameId, path, count, cfg = {}) {
   check("no static heavy imports in app", !app.includes('from "./content.js') && !app.includes('from "./solo.js')
     && !app.includes('from "./help.js') && !games.includes('from "./content.js')
     && !soloSrc.includes('from "./solo-content.js') && !soloSrc.includes('from "./help.js'));
-  check("lazy chunks dynamic import", app.includes('import("./content.js?v=26")')
-    && app.includes('import("./solo.js?v=26")') && app.includes('import("./solo-content.js?v=26")')
-    && app.includes('import("./help.js?v=26")') && app.includes('css/solo.css?v=26'));
+  check("lazy chunks dynamic import", app.includes('import("./content.js?v=27")')
+    && app.includes('import("./solo.js?v=27")') && app.includes('import("./solo-content.js?v=27")')
+    && app.includes('import("./help.js?v=27")') && app.includes('css/solo.css?v=27'));
   check("solo css not on home", !index.includes('rel="stylesheet" href="css/solo.css'));
-  check("sw precaches shell only", sw.includes("partydoor-v26") && !sw.includes("js/content.js")
+  check("sw precaches shell only", sw.includes("partydoor-v27") && !sw.includes("js/content.js")
     && !sw.includes("js/solo.js") && !sw.includes("js/help.js") && sw.includes("cache.match"));
   check("coming soon cut", !app.includes("COMING_SOON") && !games.includes("COMING_SOON")
     && !STRINGS.en.comingSoon && !STRINGS.bn.comingSoon);
@@ -2147,8 +2147,107 @@ function makeCfg(gameId, path, count, cfg = {}) {
   }));
   check("td host buttons sender", app.includes('ui.session.device === "one" ? ui.session.data.currentId : ui.myId'));
   check("shares bump after success", !app.includes('bumpStat("shares");\n    const text'));
-  check("assets v26", app.includes('import("./content.js?v=26")')
+  check("assets v27", app.includes('import("./content.js?v=27")')
     && !app.includes('from "./content.js') && !app.includes('from "./solo.js'));
+}
+
+{
+  // v27 ux pass wiring
+  const app = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  const solo = readFileSync(new URL("../js/solo.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../css/styles.css", import.meta.url), "utf8");
+  const home = app.slice(app.indexOf("function renderHome()"), app.indexOf("function renderDevice()"));
+  check("v27 home path+join before quick and counters",
+    home.indexOf("seg-home") < home.indexOf("quickStartHtml(path)")
+    && home.indexOf('data-act="goJoin"') < home.indexOf("quickStartHtml(path)")
+    && home.indexOf("quickStartHtml(path)") < home.indexOf("statsStrip()"));
+  check("v27 header join pill + join keypad autofocus",
+    app.includes('class="pill join-pill" data-act="goJoin"')
+    && app.includes('inputmode="numeric"') && app.includes("autofocus")
+    && app.includes("ui.joinFocused") && app.includes('el.id === "joinCode"'));
+  check("v27 shelf player chip compact rows",
+    app.includes("players-chip") && css.includes(".game-row { padding: 7px 2px; min-height: 62px;")
+    && css.includes(".game-row-wrap .help-btn { width: 44px;"));
+  check("v27 lobby share code text no link, empty seats, waiting",
+    app.includes('data-act="shareCode"') && app.includes("shareCodeText")
+    && !STRINGS.en.shareCodeText.includes("http") && !STRINGS.bn.shareCodeText.includes("http")
+    && app.includes("empty-slot") && app.includes("wait-dots")
+    && css.includes("background: #a9b3ec"));
+  const cfg = app.slice(app.indexOf("function renderConfig()"), app.indexOf("function lockedList"));
+  check("v27 config presets first advanced folded sticky start",
+    cfg.indexOf("${preset}") < cfg.indexOf('seg("rounds"')
+    && cfg.includes('<details class="advanced"') && cfg.includes("config-start")
+    && css.includes(".config-start {") && app.includes('event.target.id === "advancedBox"'));
+  check("v27 results rematch primary daily dismiss per day",
+    app.includes('class="btn marigold block rematch-btn"')
+    && app.includes("results-secondary")
+    && app.includes('localStorage.setItem("pd_daily_funnel_dismiss", dailyStatus().date)'));
+  check("v27 create stepper chips no select demo pill hidden live",
+    app.includes('data-act="maxStep"') && app.includes('data-act="maxPick"')
+    && !app.includes('<select class="input" id="maxPlayers">')
+    && app.includes('return IS_LIVE ? ""'));
+  check("v27 solo plain sentence dots done check",
+    solo.includes("solo-streak-line") && solo.includes("daily-dots")
+    && solo.includes("solo-row-done") && app.includes("dailyDots(daily.count)"));
+  check("v27 install pill gated and icon only small",
+    app.includes("installVisible()") && app.includes('localStorage.getItem("pd_played")')
+    && app.includes("ui.returning") && css.includes(".install-pill .install-label { display: none; }"));
+  check("v27 desktop hero cap two col skeleton counters",
+    css.includes("clamp(72px, 10.5vw, 118px)") && css.includes(".home-primary {")
+    && app.includes("stat-skeleton") && css.includes("@keyframes skeleton-pulse"));
+  const turn = app.slice(app.indexOf("function turnLabel"), app.indexOf("function roundHeader"));
+  check("v27 turn strip no secret leak",
+    app.includes('class="turn-strip"') && app.includes("strip-turn")
+    && !turn.includes("d.fakerId") && turn.includes("allTurn"));
+  check("v27 chat coach once",
+    app.includes("pd_chat_coach_seen") && app.includes('data-act="chatCoachOk"')
+    && app.includes("chatCoachVisible()"));
+  check("v27 footer hidden setup and room",
+    app.includes('!["device", "shelf", "oneSetup", "create", "join", "pair", "soloGame"].includes(ui.screen)')
+    && app.includes("showFooter ? footer()"));
+  check("v27 loading error offline retry plain",
+    app.includes("loading-box") && app.includes("errorBox(ui.error)")
+    && app.includes('data-act="retryConn"') && STRINGS.bn.offlineNote.includes("ইন্টারনেট")
+    && STRINGS.bn.joinWithCode === "কোড দিয়ে ঢোকো"
+    && STRINGS.bn.presetChaos === "পাগলামি");
+  check("v27 assets everywhere",
+    !app.includes("?v=26") && css.length > 0
+    && readFileSync(new URL("../sw.js", import.meta.url), "utf8").includes("partydoor-v27"));
+}
+
+{
+  // v27 audit regressions
+  const app = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../css/styles.css", import.meta.url), "utf8");
+  // config without a maxPlayers tap keeps the create-time cap
+  for (const cap of [4, 12]) {
+    const s = makeSession("faking", "friends", 4);
+    s.maxPlayers = cap;
+    s.phase = "config";
+    applyAction(s, { type: "config", playerId: s.hostId, value: { rounds: 3 } });
+    check("config keeps room cap " + cap, s.maxPlayers === cap);
+  }
+  check("cleanConfig absent cap is keep", cleanConfig({}).maxPlayers === 0
+    && cleanConfig({ maxPlayers: 99 }).maxPlayers === 12);
+  const turn = app.slice(app.indexOf("function turnLabel"), app.indexOf("function roundHeader"));
+  check("turn strip discuss/spin/host phases labelled",
+    turn.includes('"discuss", "spin", "countdown"') && turn.includes('"hostPick"')
+    && !turn.includes("d.fakerId") && !turn.includes("d.mrWhite"));
+  check("advanced/pack state resets per game",
+    app.includes("ui.advOpen = false;") && app.includes('ui.form.packNote = "";')
+    && app.includes('cfg.useCustom === "yes"'));
+  check("header join+install fits small, help targets 44",
+    css.includes(".topbar:has(.install-pill) .pill { min-width: 44px;")
+    && css.includes(".turn-strip .help-btn { width: 44px;"));
+  check("stats partial/demo retry, offline retry feedback",
+    app.includes("st.visited, st.played, st.now") && app.includes("if (!IS_LIVE) ui.statsError = true;")
+    && app.includes('else toast(L("offlineNote"))'));
+  check("stepper pick clamped, join hidden pair/solo game",
+    app.includes("Math.min(game.max, Number(el.dataset.v)")
+    && app.includes('!["join", "pair", "soloGame"].includes(ui.screen)'));
+  check("config error above sticky start, played after validation",
+    app.indexOf("${errorBox(ui.error)}\n        <div class=\"config-start\">") > 0
+    && app.indexOf('localStorage.setItem("pd_played"') > app.indexOf("customWordsError"));
 }
 
 console.log("\n" + pass + " passed, " + fail + " failed");

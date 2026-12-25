@@ -2,8 +2,8 @@
 import {
   CUSTOM_GAMES, GAMES, POSTER_AVATARS, REACTIONS, applyAction, computeAwards, deckInfo,
   NO_POINT_GAMES, contentReady, gameById, minPlayers, newPlayer, newSession, pointsMatter, setContent,
-} from "./games.js?v=26";
-import { STRINGS, pickText, t } from "./i18n.js?v=26";
+} from "./games.js?v=27";
+import { STRINGS, pickText, t } from "./i18n.js?v=27";
 import {
   PHOTO_AVATAR_MAX, QUICK_PHRASES, buildShareText, chatUnread, checkActionSender, cleanAvatar, cleanName,
   cleanPack, cleanPairDoc, cleanPairText, cleanReveal, compatibility, dayKey, escapeHtml,
@@ -11,8 +11,8 @@ import {
   normalize, num, pairCommitment, pairQuestionIndex, pairStreakNext, parseCustomWords,
   parseSavedSession, pendingPlayers, pickSplit, posterAvatar, roomExpired,
   sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName, verifyReveal,
-} from "./logic.js?v=26";
-import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=26";
+} from "./logic.js?v=27";
+import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=27";
 
 const $ = (sel) => document.querySelector(sel);
 const transport = makeTransport();
@@ -55,6 +55,14 @@ const ui = {
   busy: "",
   scrollKey: "",
   installPrompt: null,
+  // true from the second visit on. first visit sets it
+  returning: (() => {
+    try {
+      const seen = !!localStorage.getItem("pd_returning");
+      localStorage.setItem("pd_returning", "1");
+      return seen;
+    } catch { return false; }
+  })(),
   stats: null,
   online: navigator.onLine !== false,
   confirmLeave: false,
@@ -287,7 +295,7 @@ let contentPromise = null;
 let CONTENT = null;
 function ensureContent() {
   if (!contentPromise) {
-    contentPromise = import("./content.js?v=26").then((m) => {
+    contentPromise = import("./content.js?v=27").then((m) => {
       CONTENT = m.CONTENT;
       setContent(CONTENT);
       buildPairPool();
@@ -302,7 +310,7 @@ let helpFor = () => null;
 let SOLO_GAMES = [];
 function ensureHelp() {
   if (!helpPromise) {
-    helpPromise = import("./help.js?v=26").then((m) => {
+    helpPromise = import("./help.js?v=27").then((m) => {
       helpFor = m.helpFor;
       if (soloMod) soloMod.setSoloHelp(helpFor);
       render();
@@ -318,7 +326,7 @@ function ensureSolo() {
   if (!soloPromise) {
     ui.loading = "solo";
     soloPromise = Promise.all([
-      import("./solo.js?v=26"), import("./solo-content.js?v=26"),
+      import("./solo.js?v=27"), import("./solo-content.js?v=27"),
     ]).then(([mod, content]) => {
       soloMod = mod;
       SOLO_GAMES = mod.SOLO_GAMES;
@@ -327,7 +335,7 @@ function ensureSolo() {
       if (!document.querySelector('link[href^="css/solo.css"]')) {
         const link = document.createElement("link");
         link.rel = "stylesheet";
-        link.href = "css/solo.css?v=26";
+        link.href = "css/solo.css?v=27";
         document.head.appendChild(link);
       }
       solo = mod.createSolo(soloCtx());
@@ -665,7 +673,17 @@ function actorId(session) {
   return ui.myId;
 }
 
+// install pill waits until the player has played a game
+// or come back once. first visit stays uncluttered
+function installVisible() {
+  if (!ui.installPrompt) return false;
+  try {
+    return !!(localStorage.getItem("pd_played") || ui.returning);
+  } catch { return false; }
+}
+
 function header() {
+  const showJoin = !ui.session && !["join", "pair", "soloGame"].includes(ui.screen);
   return `
   <header class="topbar">
     <div class="brand">
@@ -673,7 +691,8 @@ function header() {
       <div><span class="wordmark">PartyDoor<span class="dot">.</span></span><small>${esc(L("tagline"))}</small></div>
     </div>
     <div class="spacer"></div>
-    ${ui.installPrompt ? `<button class="pill solid" data-act="install"><span class="install-label">${esc(L("install"))}</span></button>` : ""}
+    ${showJoin ? `<button class="pill join-pill" data-act="goJoin" aria-label="${esc(L("joinWithCode"))}">${MARK.door}<span class="join-label">${esc(L("joinWithCode"))}</span></button>` : ""}
+    ${installVisible() ? `<button class="pill solid install-pill" data-act="install" aria-label="${esc(L("install"))}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg><span class="install-label">${esc(L("install"))}</span></button>` : ""}
     <button class="pill" data-act="sound" aria-label="${esc(L("sound"))}" aria-pressed="${ui.sound}">${ui.sound ? MARK.soundOn : MARK.soundOff}</button>
     <button class="pill" data-act="lang">${ui.lang === "bn" ? "EN" : "বাংলা"}</button>
   </header>`;
@@ -739,10 +758,25 @@ function helpModal() {
   </div>`;
 }
 
+// first separate room only: point at the chat fab once
+function chatCoachVisible() {
+  const s = ui.session;
+  if (!s || s.device === "one") return false;
+  try { return !localStorage.getItem("pd_chat_coach_seen"); } catch { return false; }
+}
+function chatCoach() {
+  if (!chatCoachVisible()) return "";
+  return `<div class="chat-coach" role="status">
+    <span>${esc(L("chatCoach"))}</span>
+    <button class="pill solid" data-act="chatCoachOk">${esc(L("chatCoachOk"))}</button>
+  </div>`;
+}
+
 function shell(inner) {
-  const offline = ui.session && ui.session.device === "separate" && !ui.online;
+  const inRoom = ui.session && ui.session.device === "separate";
+  const offline = !ui.online && (inRoom || ["join", "create", "pair"].includes(ui.screen));
   const banner = offline
-    ? `<div class="conn-banner" role="status">${esc(L("reconnecting"))}</div>` : "";
+    ? `<div class="conn-banner" role="status"><span>${esc(L(inRoom ? "reconnecting" : "offlineNote"))}</span><button data-act="retryConn">${esc(L("retry"))}</button></div>` : "";
   // a new version waits for a tap. never reload mid-game
   // on our own, the player picks the moment
   const update = ui.updateReady
@@ -760,8 +794,12 @@ function shell(inner) {
     </div>` : "";
   const paused = ui.session && ui.session.paused
     ? `<div class="conn-banner paused-banner" role="status">${esc(L("pausedByHost"))}</div>` : "";
-  return `<a class="skip-link" href="#main">${esc(L("pickGame"))}</a>` + header() + banner + paused + update + `<main class="wrap" id="main" tabindex="-1">${inner}</main>` + footer() + confirm + helpModal() +
-    chatFab() + avatarModal() +
+  // footer star stays on home and solo. setup and room
+  // screens keep the thumb zone for the game itself
+  const showFooter = !ui.session
+    && !["device", "shelf", "oneSetup", "create", "join", "pair", "soloGame"].includes(ui.screen);
+  return `<a class="skip-link" href="#main">${esc(L("pickGame"))}</a>` + header() + banner + paused + update + `<main class="wrap" id="main" tabindex="-1">${inner}</main>` + (showFooter ? footer() : "") + confirm + helpModal() +
+    chatFab() + chatCoach() + avatarModal() +
     (ui.toast ? `<div class="toast" role="status" aria-live="polite">${esc(ui.toast)}</div>` : "");
 }
 
@@ -869,26 +907,45 @@ function hostBar(session) {
 // visited / games started / now playing, words not icons
 function statsStrip() {
   const st = ui.stats || {};
-  const cell = (value, label, tone) => `
+  const cell = (value, label, tone) => {
+    const ready = value !== null && value !== undefined && Number.isFinite(Number(value));
+    return `
     <div class="stat ${tone}">
-      <strong>${formatCount(value, ui.lang)}</strong>
+      ${ready ? `<strong>${formatCount(value, ui.lang)}</strong>`
+        : `<strong class="stat-skeleton" aria-hidden="true"></strong><span class="sr-only">${esc(L("statsLoading"))}</span>`}
       <span>${esc(L(label))}</span>
     </div>`;
-  return `<section class="stats" aria-label="PartyDoor stats">
+  };
+  return `<section class="stats" aria-label="PartyDoor stats" ${ui.stats ? "" : 'aria-busy="true"'}>
     ${cell(st.visited, "statVisited", "")}
     ${cell(st.played, "statPlayed", "coral")}
     ${cell(st.now, "statNow", "paper")}
-  </section>`;
+  </section>
+  ${(ui.statsError || (ui.stats && [st.visited, st.played, st.now].some((v) => v === null || v === undefined)))
+    ? `<p class="center"><button class="pill" data-act="retryStats">${esc(L("retry"))}</button></p>` : ""}`;
 }
 
 function syncBadge() {
-  return IS_LIVE
-    ? `<span class="badge live">● ${esc(L("liveSync"))}</span>`
-    : `<span class="badge">${esc(L("demoSync"))}</span>`;
+  // real users do not need a sync pill. demo still warns,
+  // because demo rooms only work across tabs on one device
+  return IS_LIVE ? "" : `<span class="badge">${esc(L("demoSync"))}</span>`;
 }
 
 function loadingHtml() {
-  return `<p class="muted center" role="status" aria-live="polite" style="padding:48px 0">${esc(L("loading"))}</p>`;
+  return `<div class="loading-box" role="status" aria-live="polite">
+    <span class="load-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+    <p>${esc(L("loading"))}</p>
+    <p class="muted">${esc(L("loadingSub"))}</p>
+  </div>`;
+}
+
+// every form error gets the same plain box + retry button
+function errorBox(msg) {
+  if (!msg) return "";
+  return `<div class="error-box error-retry" role="alert">
+    <p>${esc(msg)}</p>
+    <button type="button" class="btn paper" data-act="retryError">${esc(L("retry"))}</button>
+  </div>`;
 }
 
 // three easy picks, one tap to the shelf flow for that game
@@ -907,8 +964,17 @@ function quickStartHtml(path) {
     </div>`;
 }
 
+// today's 3 as dots, done ones filled with a check
+function dailyDots(count) {
+  const done = Math.max(0, Math.min(3, num(count)));
+  return `<span class="daily-dots" role="img" aria-label="${esc(L("soloDaily", { n: fmt(done) }))}">`
+    + [0, 1, 2].map((i) => `<i class="${i < done ? "done" : ""}">${i < done ? "✓" : ""}</i>`).join("")
+    + `</span>`;
+}
+
 function renderHome() {
   const path = ui.homePath || "friends";
+  const daily = dailyStatus();
   return shell(`
     <section class="hero">
       <h1>Party<br><span class="door-line">Door</span><span class="dot">.</span></h1>
@@ -916,37 +982,43 @@ function renderHome() {
       <p>${esc(L("tagline"))}</p>
       <p class="games-line">${fmt(GAMES.length)} ${ui.lang === "bn" ? "টা গেম, একটা কোডেই সবাই ঢুকে যাবে" : "games, everyone in with one code"}</p>
     </section>
-    ${statsStrip()}
-    ${quickStartHtml(path)}
-    <h2 class="section">${esc(L("playSolo"))}</h2>
-    <button class="card join-card" data-act="goSolo">
-      <span class="mark paper">${MARK.door}</span><h3>${esc(L("playSolo"))}</h3>
-      <p>${esc(L("playSoloSub"))}</p>
-      <div class="meta"><span class="tag">${esc(L("soloDaily", { n: fmt(dailyStatus().count) }))}</span>
-      <span class="tag coral">${esc(L("soloStreak", { n: fmt(dailyStatus().streak) }))}</span>
-      ${dailyStatus().badge ? `<span class="tag">★ ${fmt(dailyStatus().badge)} ${esc(L("soloBadge"))}</span>` : ""}</div>
-    </button>
-    <h2 class="section">${esc(L("whoPlaying"))}</h2>
-    <div class="seg-home" role="group" aria-label="${esc(L("whoPlaying"))}">
-      <button class="${path === "friends" ? "sel" : ""}" data-act="homePath" data-v="friends" aria-pressed="${path === "friends"}">${esc(L("friends"))}</button>
-      <button class="${path === "partner" ? "sel" : ""}" data-act="homePath" data-v="partner" aria-pressed="${path === "partner"}">${esc(L("partner"))}</button>
+    <div class="home-primary">
+      <div class="home-path">
+        <h2 class="section section-tight">${esc(L("whoPlaying"))}</h2>
+        <div class="seg-home" role="group" aria-label="${esc(L("whoPlaying"))}">
+          <button class="${path === "friends" ? "sel" : ""}" data-act="homePath" data-v="friends" aria-pressed="${path === "friends"}">${esc(L("friends"))}</button>
+          <button class="${path === "partner" ? "sel" : ""}" data-act="homePath" data-v="partner" aria-pressed="${path === "partner"}">${esc(L("partner"))}</button>
+        </div>
+        <p class="path-sub">${esc(L(path === "partner" ? "partnerSub" : "friendsSub"))}</p>
+        <h2 class="section section-tight">${esc(L("howPlaying"))}</h2>
+        <div class="grid two">
+          <button class="card" data-act="homeDevice" data-v="one">
+            <span class="mark">${MARK.phone}</span><h3>${esc(L("onePhone"))}</h3><p>${esc(L("onePhoneSub"))}</p>
+          </button>
+          <button class="card" data-act="homeDevice" data-v="separate">
+            <span class="mark coral">${MARK.phones}</span><h3>${esc(L("separate"))}</h3><p>${esc(L("separateSub"))}</p>
+            <div class="meta">${syncBadge()}</div>
+          </button>
+        </div>
+      </div>
+      <div class="home-side">
+        <button class="card join-card join-hero" data-act="goJoin">
+          <span class="mark">${MARK.door}</span>
+          <span class="join-hero-text"><h3>${esc(L("joinWithCode"))}</h3><p>${esc(L("joinSub"))}</p></span>
+        </button>
+        <button class="card join-card solo-home" data-act="goSolo">
+          <span class="mark paper">${MARK.door}</span>
+          <span class="join-hero-text"><h3>${esc(L("playSolo"))}</h3><p>${esc(L("playSoloSub"))}</p></span>
+          <span class="solo-home-meta">${dailyDots(daily.count)}
+            <span class="tag">${esc(L("soloDaily", { n: fmt(daily.count) }))}</span>
+            <span class="tag coral">${esc(L("soloStreak", { n: fmt(daily.streak) }))}</span>
+            ${daily.badge ? `<span class="tag">★ ${fmt(daily.badge)} ${esc(L("soloBadge"))}</span>` : ""}</span>
+        </button>
+      </div>
     </div>
-    <p class="path-sub">${esc(L(path === "partner" ? "partnerSub" : "friendsSub"))}</p>
     ${path === "partner" ? pairCard() : ""}
-    <h2 class="section">${esc(L("howPlaying"))}</h2>
-    <div class="grid two">
-      <button class="card" data-act="homeDevice" data-v="one">
-        <span class="mark">${MARK.phone}</span><h3>${esc(L("onePhone"))}</h3><p>${esc(L("onePhoneSub"))}</p>
-      </button>
-      <button class="card" data-act="homeDevice" data-v="separate">
-        <span class="mark coral">${MARK.phones}</span><h3>${esc(L("separate"))}</h3><p>${esc(L("separateSub"))}</p>
-        <div class="meta">${syncBadge()}</div>
-      </button>
-    </div>
-    <h2 class="section">${esc(L("joinRoom"))}</h2>
-    <button class="card join-card" data-act="goJoin">
-      <span class="mark">${MARK.door}</span><h3>${esc(L("joinRoom"))}</h3><p>${esc(L("joinSub"))}</p>
-    </button>
+    ${quickStartHtml(path)}
+    ${statsStrip()}
   `);
 }
 
@@ -975,7 +1047,7 @@ function gameCard(game, i = 0) {
     <button class="game-row" data-act="game" data-v="${game.id}">
       ${gameMark(game, i)}
       <span class="grow"><h3>${X(game.name)}</h3><p>${esc(L(game.how))}</p></span>
-      <span class="row-meta"><span class="mins">${esc(L("minutes", { n: fmt(game.mins) }))}</span><span class="players">${esc(players)}</span></span>
+      <span class="row-meta"><span class="players-chip">${esc(players)}</span><span class="mins">${esc(L("minutes", { n: fmt(game.mins) }))}</span></span>
     </button>${helpBtn(game.id)}</div>`;
 }
 
@@ -1155,7 +1227,7 @@ function renderOneSetup() {
     ${ui.path !== "partner" && ui.names.length < game.max
       ? `<button class="btn ghost block" data-act="addName">+ ${esc(L("addPlayer"))}</button>` : ""}
     <div class="btnrow"><button class="btn block" data-act="startOne">${esc(L("start"))} →</button></div>
-    ${ui.error ? `<p class="error-box" style="margin-top:14px">${esc(ui.error)}</p>` : ""}
+    ${errorBox(ui.error)}
     </div>
   `);
 }
@@ -1164,7 +1236,9 @@ function renderCreate() {
   const game = gameById(ui.gameId);
   const sizeOptions = [4, 6, 8, 10, 12].filter((n) => n >= game.min && n <= game.max);
   if (!sizeOptions.includes(game.max)) sizeOptions.push(game.max);
-  const pickedSize = Number(ui.form.maxPlayers) || Math.min(8, game.max);
+  const pickedSize = Math.max(game.min, Math.min(game.max,
+    Number(ui.form.maxPlayers) || Math.min(8, game.max)));
+  ui.form.maxPlayers = pickedSize;
   return shell(`
     <button class="pill" data-act="backShelf">← ${esc(L("back"))}</button>
     <h2 class="section">${X(game.name)}</h2>
@@ -1176,14 +1250,19 @@ function renderCreate() {
       <div class="field"><label>${esc(L("avatar"))}</label>${avatarPicker(ui.avatar, "form")}</div>
       ${ui.path === "partner" ? "" : `
       <div class="field">
-        <label>${esc(L("maxPlayers"))}</label>
-        <select class="input" id="maxPlayers">
-          ${sizeOptions.map((n) => `<option value="${n}" ${n === pickedSize ? "selected" : ""}>${fmt(n)}</option>`).join("")}
-        </select>
+        <label id="maxPlayersLabel">${esc(L("maxPlayers"))}</label>
+        <div class="stepper" role="group" aria-labelledby="maxPlayersLabel">
+          <button type="button" data-act="maxStep" data-v="-1" ${pickedSize <= game.min ? "disabled" : ""} aria-label="${esc(L("fewerPlayers"))}">−</button>
+          <div class="stepper-val"><strong>${fmt(pickedSize)}</strong><span>${esc(L("playersUnit"))}</span></div>
+          <button type="button" data-act="maxStep" data-v="1" ${pickedSize >= game.max ? "disabled" : ""} aria-label="${esc(L("morePlayers"))}">+</button>
+        </div>
+        <div class="chip-row">
+          ${sizeOptions.map((n) => `<button type="button" class="size-chip ${n === pickedSize ? "sel" : ""}" data-act="maxPick" data-v="${n}" aria-pressed="${n === pickedSize}">${fmt(n)}</button>`).join("")}
+        </div>
       </div>`}
       <button class="btn block" data-act="createRoom" ${ui.busy ? "disabled" : ""}>${esc(ui.busy === "create" ? L("creating") : L("createRoom"))}</button>
-      <p class="center" style="margin-top:12px">${syncBadge()}</p>
-      ${ui.error ? `<p class="error-box" style="margin-top:12px">${esc(ui.error)}</p>` : ""}
+      ${syncBadge() ? `<p class="center" style="margin-top:12px">${syncBadge()}</p>` : ""}
+      ${errorBox(ui.error)}
     </div>
   `);
 }
@@ -1196,8 +1275,10 @@ function renderJoin() {
       <div class="center" style="margin-bottom:6px"><span class="mark door-mark">${MARK.door}</span></div>
       <div class="field" style="margin-top:0">
         <label>${esc(L("enterCode"))}</label>
-        <input class="input code-input" id="joinCode" inputmode="numeric" maxlength="7"
+        <input class="input code-input" id="joinCode" inputmode="numeric" pattern="[0-9 ]*"
+          maxlength="7" autocomplete="off" enterkeyhint="go" autofocus
           value="${esc(ui.form.joinCode || "")}" placeholder="000 000">
+        <p class="muted center" style="margin:8px 0 0">${esc(L("joinCodeHint"))}</p>
       </div>
       <div class="field">
         <label>${esc(L("yourName"))}</label>
@@ -1205,8 +1286,8 @@ function renderJoin() {
       </div>
       <div class="field"><label>${esc(L("avatar"))}</label>${avatarPicker(ui.avatar, "form")}</div>
       <button class="btn block" data-act="joinRoom" ${ui.busy ? "disabled" : ""}>${esc(ui.busy === "join" ? L("joining") : L("join"))}</button>
-      <p class="center" style="margin-top:12px">${syncBadge()}</p>
-      ${ui.error ? `<p class="error-box" style="margin-top:12px">${esc(ui.error)}</p>` : ""}
+      ${syncBadge() ? `<p class="center" style="margin-top:12px">${syncBadge()}</p>` : ""}
+      ${errorBox(ui.error)}
     </div>
   `);
 }
@@ -1271,7 +1352,16 @@ function sideColumn(session) {
 function renderLobby() {
   const s = ui.session;
   const game = gameById(s.gameId);
-  const canStart = s.players.length >= (s.path === "partner" ? 2 : game.min);
+  const need = s.path === "partner" ? 2 : game.min;
+  const canStart = s.players.length >= need;
+  // empty seats up to the start line, so waiting is visible
+  const emptyCount = Math.max(0, need - s.players.length);
+  const emptySlots = Array.from({ length: emptyCount }, () => `
+    <div class="player-row empty-slot" aria-hidden="true">
+      <span class="avatar empty-av">?</span>
+      <span class="name">${esc(L("emptySeat"))}</span>
+      <span class="tag">${esc(L("waitingDots"))}<span class="wait-dots"><i>.</i><i>.</i><i>.</i></span></span>
+    </div>`).join("");
   return shell(`
     <div class="layout">
       <div class="card center">
@@ -1282,6 +1372,7 @@ function renderLobby() {
           <span class="code-big">${esc(formatCode(s.code))}</span>
           <span class="code-copy-hint">${esc(L("copyCode"))}</span>
         </button>
+        <button class="btn marigold block share-code-btn" data-act="shareCode">${esc(L("shareCodeBtn"))}</button>
         <p class="muted">${esc(L("shareCode"))}</p>
         ${syncBadge()}
         <span class="badge">${esc(L(s.path === "partner" ? "partner" : "friends"))}</span>
@@ -1290,10 +1381,11 @@ function renderLobby() {
         ${s.device === "separate" && !me() ? `<p class="error-box" style="margin-top:14px">${esc(L("waitingHost"))}</p>` : ""}
         <h3 style="text-align:left">${esc(L("players"))} (${fmt(s.players.length)}/${fmt(s.maxPlayers)})</h3>
         ${playersList(s, false, true)}
-        <p class="muted">${s.path === "partner" && s.players.length < 2 ? esc(L("waitingPartner")) : esc(L("waitingPlayers"))}</p>
+        ${emptySlots ? `<div class="players">${emptySlots}</div>` : ""}
+        <p class="muted waiting-line">${s.path === "partner" && s.players.length < 2 ? esc(L("waitingPartner")) : canStart && s.players.length < s.maxPlayers ? esc(L("moreCanJoin")) : canStart ? esc(L(ui.isHost ? "startGame" : "hostStarts")) : esc(L("waitingPlayers"))}<span class="wait-dots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span></p>
         ${ui.isHost
-          ? `<button class="btn block" data-act="toConfig" ${canStart ? "" : "disabled"}>${esc(L("startGame"))}</button>
-             ${canStart ? "" : `<p class="muted lobby-hint">${esc(L("minPlayers", { n: fmt(s.path === "partner" ? 2 : game.min) }))}</p>`}`
+          ? `<button class="btn block lobby-start" data-act="toConfig" ${canStart ? "" : "disabled"}>${esc(L("startGame"))}</button>
+             ${canStart ? "" : `<p class="muted lobby-hint">${esc(L("minPlayers", { n: fmt(need) }))}</p>`}`
           : `<p class="muted">${esc(L("hostStarts"))}</p>`}
         ${hostBar(s)}
         <div class="btnrow"><button class="btn ghost" data-act="leave">${esc(L("leave"))}</button></div>
@@ -1329,6 +1421,8 @@ function saveGameConfig() {
 }
 function loadGameConfig(gameId) {
   ui.form.nyeAuto = false;
+  ui.advOpen = false;
+  ui.form.packNote = "";
   try {
     const saved = JSON.parse(localStorage.getItem("pd_cfg_" + gameId) || "null");
     if (saved && typeof saved === "object") ui.form.config = saved;
@@ -1401,6 +1495,7 @@ function renderConfig() {
     </div>${sideColumn(s)}</div>`);
   }
   let extra = "";
+  let adv = "";
   if (s.gameId === "faking" || s.gameId === "maybe") {
     extra += `<div class="field"><label>${esc(L("clueMode"))}</label>
       ${seg("clueMode", [["speak", "" + L("speakMode")], ["type", L("typeMode")]], cfg.clueMode || "speak")}</div>`;
@@ -1479,43 +1574,43 @@ function renderConfig() {
   const onOff = (name, label) => `<div class="field"><label>${esc(L(label))}</label>
     ${seg(name, [["off", L("optOff")], ["on", L("optOn")]], cfg[name] || "off")}</div>`;
   if (s.gameId === "faking") {
-    extra += `<div class="field"><label>${esc(L("impostors"))}</label>
+    adv += `<div class="field"><label>${esc(L("impostors"))}</label>
       ${seg("impostors", [[1, fmt(1)], [2, fmt(2)], [3, fmt(3)]], cfg.impostors || 1)}</div>`
       + onOff("closeWord", "closeWord") + onOff("mrWhite", "mrWhite") + onOff("hint", "hintOpt");
   }
-  if (s.gameId === "maybe") extra += onOff("maybeDiff", "maybeDiff") + onOff("maybeSeries", "maybeSeries");
-  if (s.gameId === "secret") extra += onOff("secretSplit", "secretSplit") + onOff("secretReveal", "secretReveal");
+  if (s.gameId === "maybe") adv += onOff("maybeDiff", "maybeDiff") + onOff("maybeSeries", "maybeSeries");
+  if (s.gameId === "secret") adv += onOff("secretSplit", "secretSplit") + onOff("secretReveal", "secretReveal");
   if (s.gameId === "lie") {
-    extra += `<div class="field"><label>${esc(L("lieDeck"))}</label>
+    adv += `<div class="field"><label>${esc(L("lieDeck"))}</label>
       ${seg("lieDeck", [["classic", L("lieClassic")], ["aboutUs", L("lieAboutUs")]], cfg.lieDeck || "classic")}</div>`;
   }
-  if (s.gameId === "twotruths") extra += onOff("storyReveal", "storyReveal");
-  if (s.gameId === "caption") extra += onOff("captionAudience", "captionAudience");
-  if (s.gameId === "mostlikely") extra += onOff("countdown", "countdownOpt");
-  if (s.gameId === "truthdare") extra += onOff("tdHere", "tdHere");
+  if (s.gameId === "twotruths") adv += onOff("storyReveal", "storyReveal");
+  if (s.gameId === "caption") adv += onOff("captionAudience", "captionAudience");
+  if (s.gameId === "mostlikely") adv += onOff("countdown", "countdownOpt");
+  if (s.gameId === "truthdare") adv += onOff("tdHere", "tdHere");
   if (s.gameId === "bomb") {
-    extra += `<div class="field"><label>${esc(L("bombMode"))}</label>
+    adv += `<div class="field"><label>${esc(L("bombMode"))}</label>
       ${seg("bombMode", [["classic", L("bombClassic")], ["hearts", L("bombHearts")], ["teams", L("bombTeams")]], cfg.bombMode || "classic")}</div>`;
   }
   if (s.gameId === "emoji") {
-    extra += `<div class="field"><label>${esc(L("emojiCat"))}</label>
+    adv += `<div class="field"><label>${esc(L("emojiCat"))}</label>
       ${seg("emojiCat", [["all", L("catAll")], ["food", L("catFood")], ["anime", L("catAnime")], ["bd", L("catBd")], ["film", L("catFilm")]], cfg.emojiCat || "all")}</div>`;
   }
   if (s.gameId === "justone") {
-    extra += `<div class="field"><label>${esc(L("justTarget"))}</label>
+    adv += `<div class="field"><label>${esc(L("justTarget"))}</label>
       ${seg("justTarget", [[0, L("targetNone")], [3, fmt(3)], [5, fmt(5)], [8, fmt(8)]], cfg.justTarget || 0)}</div>`;
   }
   if (s.gameId === "knowme") {
-    extra += `<div class="field"><label>${esc(L("knowStage"))}</label>
+    adv += `<div class="field"><label>${esc(L("knowStage"))}</label>
       ${seg("knowStage", [["mix", L("stageMix")], ["new", L("stageNew")], ["dating", L("stageDating")], ["longterm", L("stageLongterm")]], cfg.knowStage || "mix")}</div>`;
   }
   if (s.gameId === "deeptalk") {
-    extra += `<div class="field"><label>${esc(L("deepDeck"))}</label>
+    adv += `<div class="field"><label>${esc(L("deepDeck"))}</label>
       ${seg("deepDeck", [["ladder", L("deepLadder")], ["light", L("deepLight")], ["deep", L("deepDeep")], ["us", L("deepUs")]], cfg.deepDeck || "ladder")}</div>`;
   }
-  if (s.gameId === "wouldrather") extra += onOff("wyrPredict", "wyrPredict") + onOff("wyrDefend", "wyrDefend");
+  if (s.gameId === "wouldrather") adv += onOff("wyrPredict", "wyrPredict") + onOff("wyrDefend", "wyrDefend");
   if (s.gameId === "redgreen") {
-    extra += `<div class="field"><label>${esc(L("flagDiscuss"))}</label>
+    adv += `<div class="field"><label>${esc(L("flagDiscuss"))}</label>
       ${seg("flagDiscuss", [["off", L("optOff")], ["on", L("optOn")]], cfg.flagDiscuss || "on")}</div>`;
   }
   if (["wouldrather", "truthdare", "caption", "mostlikely"].includes(s.gameId)) {
@@ -1537,9 +1632,9 @@ function renderConfig() {
   // make it yours: presets first, then the tweaks that
   // actually fit this game. saved per game on this phone
   const promptGames = CUSTOM_GAMES;
-  let tweak = `<h3 style="margin:18px 0 4px">${esc(L("customize"))}</h3>
-    <div class="field"><label>${esc(L("preset"))}</label>
+  const preset = `<div class="field preset-field"><label>${esc(L("preset"))}</label>
       ${seg("preset", [["quick", L("presetQuick")], ["classic", L("presetClassic")], ["chaos", L("presetChaos")], ["custom", L("presetCustom")]], cfg.preset || "classic")}</div>`;
+  let tweak = "";
   if (NO_POINT_GAMES.includes(s.gameId) || (s.gameId === "redgreen" && s.path === "partner")) {
     tweak += `<p class="muted">${esc(L(s.gameId === "redgreen" ? "flagCompatNote" : "noPointsGame"))}</p>`;
   } else {
@@ -1601,12 +1696,19 @@ function renderConfig() {
         <h2 style="margin:6px 0">${X(game.name)} ${helpBtn(game.id)}</h2>
         <span class="badge">${esc(L(s.path === "partner" ? "partner" : "friends"))}</span>
         <p class="muted">${esc(L(game.how))}</p></div>
+        ${preset}
         <div class="field"><label>${esc(L("rounds"))}</label>
           ${seg("rounds", [[1, fmt(1)], [3, fmt(3)], [5, fmt(5)], [8, fmt(8)]], cfg.rounds || 3)}</div>
         ${extra}
-        ${tweak}
-        <button class="btn block" data-act="applyConfig">${esc(L("start"))} →</button>
-        ${ui.error ? `<p class="error-box" style="margin-top:14px">${esc(ui.error)}</p>` : ""}
+        <details class="advanced" id="advancedBox" ${ui.advOpen || ui.form.packNote || cfg.useCustom === "yes" ? "open" : ""}>
+          <summary>${esc(L("advanced"))} · ${esc(L("customize"))}</summary>
+          ${tweak}
+          ${adv}
+        </details>
+        ${errorBox(ui.error)}
+        <div class="config-start">
+          <button class="btn block" data-act="applyConfig">${esc(L("start"))} →</button>
+        </div>
       </div>
       ${sideColumn(s)}
     </div>
@@ -1662,6 +1764,42 @@ function secretReminder(session) {
   return "";
 }
 
+// whose turn, without leaking anything: simultaneous
+// phases say everyone, public single-actor phases name
+// them, secret roles are never named here
+function turnLabel(session) {
+  const d = session.data || {};
+  const phase = d.phase || "";
+  const nameOf = (id) => {
+    const p = session.players.find((x) => x.id === id);
+    return p ? p.name : "";
+  };
+  const named = (id) => {
+    if (!id || !nameOf(id)) return "";
+    if (session.device === "separate" && id === ui.myId) return L("yourTurn");
+    return L("turnOf", { name: nameOf(id) });
+  };
+  if (["secret", "clues", "input", "vote", "call", "pick"].includes(phase)) {
+    if (session.device === "one") {
+      const actor = currentActor(session);
+      return actor ? named(actor.id) : L("allTurn");
+    }
+    return L("allTurn");
+  }
+  if (["discuss", "spin", "countdown", "revealCountdown", "defend", "reveal"].includes(phase)) return L("allTurn");
+  if (phase === "hostPick" || phase === "judge") return named(session.hostId) || L("allTurn");
+  if (phase === "subjectInput" || phase === "story") return named(d.subjectId);
+  if (phase === "guess") return session.gameId === "justone" ? named(d.guesserId) : L("allTurn");
+  if (phase === "choose" || phase === "card") return named(d.currentId);
+  // guesserId only. fakerId stays out of the strip
+  if (phase === "lastGuess") return named(d.guesserId) || L("waitingOthers");
+  if (phase === "play") {
+    return named(d.turnId || d.currentId || d.holderId) || L("allTurn");
+  }
+  if (phase === "roundEnd") return L("round") + " " + fmt(session.round);
+  return L("waitingOthers");
+}
+
 function roundHeader(session) {
   const game = gameById(session.gameId);
   const d = session.data || {};
@@ -1673,14 +1811,18 @@ function roundHeader(session) {
   const h = helpFor(session.gameId);
   const firstTime = h && !localStorage.getItem("pd_seen_" + session.gameId);
   const cb = d.comeback && session.players.find((p) => p.id === d.comeback.pid);
-  return `<div class="center">
+  const turn = turnLabel(session);
+  return `<div class="turn-strip-wrap">
     ${cb ? `<div class="comeback-banner" role="status">🔥 ${esc(L("comebackBanner", { name: cb.name }))}
       ${num(d.comeback.earned) > 0 ? `<small>${esc(L("comebackEarned", { n: fmt(d.comeback.earned) }))}</small>` : ""}</div>` : ""}
-    <span class="badge">${X(game.name)}</span>${helpBtn(session.gameId)}
+    <div class="turn-strip" role="status">
+      <span class="strip-game">${X(game.name)}</span>${helpBtn(session.gameId)}
+      <span class="strip-round">${esc(L("round"))} ${fmt(session.round)}/${fmt(session.totalRounds)}</span>
+      ${turn ? `<span class="strip-turn">${esc(turn)}</span>` : ""}
+      ${showClock ? `<span class="strip-timer" id="answerTimer">${fmtClock(d.endsAt)}</span>` : ""}
+      ${session.device === "separate" ? `<span class="strip-code">${esc(formatCode(session.code))}</span>` : ""}
+    </div>
     ${firstTime ? `<p class="hint-line">${esc(ui.lang === "bn" ? h.hint.bn : h.hint.en)}</p>` : ""}
-    <span class="badge">${esc(L("round"))} ${fmt(session.round)} ${esc(L("of"))} ${fmt(session.totalRounds)}</span>
-    ${session.device === "separate" ? `<span class="badge">${esc(L("roomCode"))} ${esc(formatCode(session.code))}</span>` : ""}
-    ${showClock ? `<span class="badge live" id="answerTimer">${fmtClock(d.endsAt)}</span>` : ""}
   </div>`;
 }
 
@@ -2570,11 +2712,13 @@ function renderResults() {
           <button class="${myVote === "change" ? "sel" : ""}" data-act="againVote" data-v="change">${esc(L("voteChange"))}</button>
         </div>
         ${votes.length ? `<p class="muted center">${esc(L("againVotes", { a: fmt(againCount), b: fmt(changeCount) }))}</p>` : ""}` : ""}
-        <div class="btnrow">
-          ${canHost ? `<button class="btn marigold" data-act="rematch">${esc(short ? L("backToLobby") : L("rematch"))}</button>
-          <button class="btn paper" data-act="changeGameToggle">${esc(L("changeGame"))}</button>` : ""}
+        ${canHost ? `<div class="btnrow rematch-row"><button class="btn marigold block rematch-btn" data-act="rematch">${esc(short ? L("backToLobby") : L("rematch"))}</button></div>` : ""}
+        <div class="btnrow results-secondary">
+          ${canHost ? `<button class="btn paper" data-act="changeGameToggle">${esc(L("changeGame"))}</button>` : ""}
           <button class="btn paper" data-act="shareResults">${esc(L("shareResults"))}</button>
           <button class="btn paper" data-act="downloadCard">${esc(L("downloadCard"))}</button>
+        </div>
+        <div class="btnrow results-home">
           <button class="btn ghost" data-act="leave">${esc(L("home"))}</button>
         </div>
         ${changeList}
@@ -2716,6 +2860,8 @@ function updateChatFab() {
       if (badge) badge.style.display = "none";
     }
   }
+  const coach = document.querySelector(".chat-coach");
+  if (coach) coach.classList.toggle("coach-hidden", inView);
   if (inView) return;
   // lift above anything the fab would cover, not just
   // primary buttons: kick, seg rows and vote buttons
@@ -2745,6 +2891,9 @@ function updateChatFab() {
     bottom = lift;
   }
   fab.style.bottom = `calc(${Math.round(bottom)}px + env(safe-area-inset-bottom))`;
+  if (coach) {
+    coach.style.bottom = `calc(${Math.round(bottom + fabH + 14)}px + env(safe-area-inset-bottom))`;
+  }
 }
 function positionChatFab() { updateChatFab(); }
 let fabWired = false;
@@ -2930,6 +3079,15 @@ function afterRender() {
   }
   positionChatFab();
   setTimeout(positionChatFab, 320);
+  document.body.classList.toggle("coach-on", chatCoachVisible());
+  // join screen: keypad up straight away, once per visit
+  if (ui.screen === "join" && !ui.session && !ui.joinFocused && !modalKey) {
+    const code = $("#joinCode");
+    if (code && document.activeElement !== code) {
+      ui.joinFocused = true;
+      code.focus({ preventScroll: true });
+    }
+  }
   if (ui.screen === "soloGame" && ui.soloId && solo) solo.mount(ui.soloId);
   else if (solo) solo.unmount();
   bindCrop();
@@ -3095,7 +3253,7 @@ async function createRoom() {
   try {
     const host = newPlayer(name, ui.avatar, true);
     if (IS_LIVE) { await transport.auth(); host.uid = transport.uid; }
-    const maxPlayers = ui.path === "partner" ? 2 : Number($("#maxPlayers")?.value || ui.form.maxPlayers || 8);
+    const maxPlayers = ui.path === "partner" ? 2 : Number(ui.form.maxPlayers || 8);
     let session = null;
     // a live room with this code, or an expired doc the rules
     // will not let us overwrite, just means try another code
@@ -4189,7 +4347,55 @@ const ACTIONS = {
   device(el) { ui.device = el.dataset.v; ui.screen = "shelf"; render(); },
   backDevice() { ui.screen = "device"; render(); },
   backShelf() { ui.screen = "shelf"; ui.error = ""; render(); },
-  goJoin() { ui.screen = "join"; ui.error = ""; render(); },
+  goJoin() { ui.screen = "join"; ui.error = ""; ui.joinFocused = false; render(); },
+  maxStep(el) {
+    const game = gameById(ui.gameId);
+    if (!game) return;
+    const cur = Number(ui.form.maxPlayers) || Math.min(8, game.max);
+    ui.form.maxPlayers = Math.max(game.min, Math.min(game.max, cur + Number(el.dataset.v)));
+    render();
+  },
+  maxPick(el) {
+    const game = gameById(ui.gameId);
+    if (!game) return;
+    ui.form.maxPlayers = Math.max(game.min, Math.min(game.max, Number(el.dataset.v) || game.min));
+    render();
+  },
+  chatCoachOk() {
+    try { localStorage.setItem("pd_chat_coach_seen", "1"); } catch {}
+    render();
+  },
+  retryConn() {
+    ui.online = navigator.onLine !== false;
+    if (ui.online) { retrySync(); loadStats(); render(); }
+    else toast(L("offlineNote"));
+  },
+  retryStats() { ui.statsError = false; loadStats(); render(); },
+  retryError() {
+    // validation errors: take them to the field. service
+    // errors: run the same action again
+    const focus = (sel) => { const el = $(sel); if (el) { el.focus(); el.select && el.select(); } };
+    if (ui.error === L("nameFirst")) {
+      focus(ui.screen === "join" ? "#joinName" : ui.screen === "create" ? "#createName" : "[data-name-input]");
+      return;
+    }
+    if (ui.error === L("wrongCode") || ui.error === L("tooManyTries")) { focus("#joinCode"); return; }
+    if (ui.screen === "oneSetup") {
+      const empty = [...document.querySelectorAll("[data-name-input]")].find((el) => !el.value.trim());
+      if (empty) { empty.focus(); return; }
+      startOne(); return;
+    }
+    if (ui.screen === "join") { joinRoom(); return; }
+    if (ui.screen === "create") { createRoom(); return; }
+    if (ui.session && ui.session.phase === "config") {
+      ui.advOpen = true;
+      render();
+      focus($("#customWords") ? "#customWords" : "#customPrompts");
+      return;
+    }
+    ui.error = "";
+    render();
+  },
   goPair() {
     ensureContent();
     ui.screen = "pair"; ui.pairError = "";
@@ -4322,6 +4528,27 @@ const ACTIONS = {
     }
     resetToHome();
   },
+  async shareCode() {
+    const code = ui.session && ui.session.device === "separate" && ui.session.code;
+    if (!code) return;
+    const text = L("shareCodeText", { code: formatCode(code) });
+    try {
+      if (navigator.share) {
+        await navigator.share({ text });
+      } else {
+        await navigator.clipboard.writeText(text);
+        toast(L("codeCopied"));
+      }
+      transport.bumpStat("shares");
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      try {
+        await navigator.clipboard.writeText(text);
+        transport.bumpStat("shares");
+        toast(L("codeCopied"));
+      } catch { toast(formatCode(code)); }
+    }
+  },
   async copyCode() {
     const code = ui.session && ui.session.code;
     if (!code) return;
@@ -4380,12 +4607,15 @@ const ACTIONS = {
     if ($("#customPrompts")) cfg.customPrompts = $("#customPrompts").value;
     ui.form.config = { ...cfg };
     saveGameConfig();
-    try { localStorage.setItem("pd_seen_" + ui.session.gameId, "1"); } catch {}
     if (cfg.pack === "custom" && !parseCustomWords(cfg.customWords).length) {
       ui.error = L("customWordsError");
       render();
+      const words = $("#customWords");
+      if (words) words.focus();
       return;
     }
+    try { localStorage.setItem("pd_played", "1"); } catch {}
+    try { localStorage.setItem("pd_seen_" + ui.session.gameId, "1"); } catch {}
     ui.error = "";
     ui.passKey = "";
     ui.emojiTurn = 0;
@@ -4426,6 +4656,7 @@ const ACTIONS = {
     act({ type: "react", playerId: pid, value: el.dataset.v });
   },
   chatOpen() {
+    try { localStorage.setItem("pd_chat_coach_seen", "1"); } catch {}
     // expand in place and bring the card to the thumb.
     // unread waits at the divider, otherwise latest first
     const unread = unreadChat(ui.session);
@@ -4713,6 +4944,10 @@ for (const type of ["pointerup", "pointercancel", "pointerleave"]) {
 // keep typed text across live re-renders
 document.addEventListener("input", (event) => {
   const el = event.target;
+  if (el.id === "joinCode") {
+    const digits = el.value.replace(/\D/g, "").slice(0, 6);
+    el.value = digits.length > 3 ? digits.slice(0, 3) + " " + digits.slice(3) : digits;
+  }
   if (el.id) ui.form[el.id] = el.value;
   if (el.id === "customWords") {
     ui.form.config = ui.form.config || {};
@@ -4732,6 +4967,11 @@ document.addEventListener("focusin", (event) => {
     try { el.scrollIntoView({ block: "center", behavior: "smooth" }); } catch {}
   }, 320);
 });
+document.addEventListener("toggle", (event) => {
+  if (event.target && event.target.id === "advancedBox") {
+    ui.advOpen = event.target.open;
+  }
+}, true);
 document.addEventListener("change", (event) => {
   const el = event.target;
   if (el.name === "lieIndex") ui.form.lieIndex = el.value;
@@ -4866,9 +5106,13 @@ async function loadStats() {
   const st = await transport.fetchStats();
   if (st) {
     ui.stats = st;
-    if (!ui.session && ui.screen === "home") render();
+    ui.statsError = false;
+  } else if (!ui.stats) {
+    ui.statsError = true;
   }
+  if (!ui.session && ui.screen === "home") render();
 }
+if (!IS_LIVE) ui.statsError = true;
 if (IS_LIVE) {
   if (!localStorage.getItem("pd_visited_counted")) {
     transport.bumpStat("visited").then((ok) => {

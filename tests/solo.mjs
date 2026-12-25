@@ -679,5 +679,16 @@ check("daily end state + percentile honesty", async () => {
   assert.ok(!bnShelf.includes("চেয়ে ভালো"), bnShelf.slice(0, 900));
 });
 
+check("v27 shelf plain streak sentence and dots", () => {
+  const solo = createSolo({ lang: () => "bn", cue() {}, toast() {}, rerender() {} });
+  const shelf = solo.renderShelf();
+  assert.ok(shelf.includes("solo-streak-line"), shelf.slice(0, 400));
+  assert.ok(shelf.includes("daily-dots"));
+  assert.ok(shelf.includes("আজকের"));
+  assert.ok(!shelf.includes("solo-chips"));
+  const src = readFileSync(new URL("../js/solo.js", import.meta.url), "utf8");
+  assert.ok(src.includes("solo-row-done"));
+});
+
 await Promise.all(pendingChecks);
 console.log(`\n${passed} solo checks passed`);
