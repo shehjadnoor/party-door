@@ -1511,3 +1511,61 @@ body.coach-on.in-room .wrap { padding-bottom: 215px; }
      home join card carries join there, wordmark stays whole */
   .topbar:has(.install-pill) .join-pill { display: none; }
 }
+
+/* v28 home plan: hero, counters, who/how, join+solo one screen */
+.hero h1 br { display: none; }
+.hero h1 { font-size: clamp(64px, 7vw, 88px); white-space: nowrap; }
+.hero .logo-big { width: clamp(96px, 11vw, 124px); }
+.stats { margin: 18px 0 2px; }
+.stat strong.stat-skeleton { height: 34px; }
+@media (max-width: 640px) {
+  .hero { padding: 4px 0 0; }
+  .hero h1 { font-size: clamp(40px, 12vw, 52px); line-height: 1; }
+  .hero .logo-big { width: 66px; }
+  .hero p { font-size: 16px; margin-top: 7px; max-width: calc(100% - 76px); }
+  .hero .games-line { font-size: 14.5px; margin-top: 2px; }
+  .stats { margin: 13px 0 0; }
+  .stat { padding: 9px 4px 8px; }
+  .stat strong { font-size: clamp(27px, 7.5vw, 33px); }
+  .stat strong.stat-skeleton { height: 30px; }
+  .stat span { font-size: 13px; margin-top: 2px; }
+  .section-tight { margin: 16px 0 9px; font-size: 23px; }
+  .seg-home button { min-height: 54px; padding: 10px 6px; font-size: 17.5px; }
+  .path-sub { margin-top: 7px; font-size: 15px; }
+  .home-path .grid.two .card { padding: 12px; }
+  .home-path .grid.two .card .mark { width: 40px; height: 40px; }
+  .home-path .grid.two .card h3 { font-size: 18.5px; margin-top: 7px; }
+  .home-path .grid.two .card p { font-size: 14px; line-height: 1.45; }
+  .home-side { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .join-hero, .solo-home { flex-direction: column; align-items: flex-start; gap: 8px; padding: 13px 12px; }
+  .join-hero .mark, .solo-home .mark { flex-basis: 40px; width: 40px; height: 40px; }
+  .join-hero-text h3 { font-size: 18.5px; line-height: 1.3; }
+  .join-hero-text p { font-size: 14px; line-height: 1.45; }
+  .solo-home-meta { gap: 5px; }
+  .daily-dots i { width: 21px; height: 21px; font-size: 12px; }
+  .solo-home-meta .tag { font-size: 11.5px; padding: 2px 8px; }
+}
+@media (max-width: 380px) {
+  .hero h1 { font-size: clamp(36px, 11.5vw, 44px); }
+  .hero .logo-big { width: 56px; }
+  .hero p { max-width: calc(100% - 66px); font-size: 15px; }
+  .seg-home button { font-size: 16px; }
+  .stat span { font-size: 12px; }
+}
+@media (max-width: 640px) {
+  /* solo sub repeats on the solo shelf; tags carry the info here */
+  .solo-home .join-hero-text p { display: none; }
+}
+@media (max-width: 640px) {
+  .solo-home { min-width: 0; }
+  .solo-home-meta { width: 100%; min-width: 0; }
+  .solo-home-meta .tag { max-width: 100%; white-space: normal; text-align: center; }
+}
+@media (max-width: 360px) {
+  .brand img { width: 32px; height: 32px; flex-basis: 32px; }
+  .brand .wordmark { font-size: 16px; }
+  .topbar { gap: 6px; }
+}
+@media (max-width: 640px) {
+  .solo-home-meta { flex: none; }
+}

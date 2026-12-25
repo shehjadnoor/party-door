@@ -712,7 +712,7 @@ check("unique name with number fits cap",
   check("dvh viewport", css.includes("100dvh"));
   check("overscroll guarded in room", css.includes("html.in-room, body.in-room { overscroll-behavior-y: none; }"));
   check("tap targets 48", css.includes(".pill { min-height: 48px"));
-  check("assets v27 in index", index.includes("?v=27"));
+  check("assets v28 in index", index.includes("?v=28"));
 }
 
 // v10: flicker guard, pull-refresh scope, update banner, restore toast
@@ -727,7 +727,7 @@ check("unique name with number fits cap",
   check("pull refresh free outside room", !/^html \{[^}]*overscroll/m.test(css) && app.includes('classList.toggle("in-room", !!ui.session)'));
   check("update banner tap only", app.includes("updateNow") && app.includes("SKIP_WAITING") && sw.includes("SKIP_WAITING"));
   check("sw waits for tap", !sw.includes(".then(() => self.skipWaiting())"));
-  check("sw cache purge old", sw.includes("partydoor-v27") && sw.includes("caches.delete"));
+  check("sw cache purge old", sw.includes("partydoor-v28") && sw.includes("caches.delete"));
   check("update check periodic", app.includes("reg.update()") && app.includes("30 * 60 * 1000"));
   check("no forced reload on update", app.includes("if (updateTapped) location.reload()"));
   check("restore toast wording en", STRINGS.en.rejoin === "You're back — still in the room");
@@ -736,8 +736,8 @@ check("unique name with number fits cap",
   check("no beforeunload popup", !app.includes("beforeunload"));
   const modules = ["app", "games", "transport"].map((n) =>
     fs.readFileSync(new URL("../js/" + n + ".js", import.meta.url), "utf8")).join("\n");
-  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=27"'));
-  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=27") && sw.includes("js/transport.js?v=27"));
+  check("all module imports versioned", !/from "\.\/[a-z0-9-]+\.js"/.test(modules) && modules.includes('from "./i18n.js?v=28"'));
+  check("sw precaches versioned modules", sw.includes("js/i18n.js?v=28") && sw.includes("js/transport.js?v=28"));
 }
 
 
@@ -752,9 +752,9 @@ check("unique name with number fits cap",
   const index = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const sw = fs.readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 
-  check("assets v27", index.includes("?v=27") && !index.includes("?v=10"));
-  check("sw cache v27", sw.includes("partydoor-v27") && sw.includes("js/app.js?v=27"));
-  check("module imports v27", app.includes('from "./i18n.js?v=27"') && !app.includes("?v=10"));
+  check("assets v28", index.includes("?v=28") && !index.includes("?v=10"));
+  check("sw cache v27", sw.includes("partydoor-v28") && sw.includes("js/app.js?v=28"));
+  check("module imports v27", app.includes('from "./i18n.js?v=28"') && !app.includes("?v=10"));
 
   // avatars
   check("poster avatars 24+", POSTER_AVATARS.length >= 24);
@@ -1066,7 +1066,7 @@ check("unique name with number fits cap",
   const rd = (f) => readFileSync(new URL("../" + f, import.meta.url), "utf8");
   const app = rd("js/app.js"), styles = rd("css/styles.css"), soloCss = rd("css/solo.css");
   const solo = rd("js/solo.js"), index = rd("index.html");
-  check("assets v27", index.includes("?v=27"));
+  check("assets v28", index.includes("?v=28"));
   check("chat fab lifts above footer", app.includes("positionChatFab") && app.includes("obstacles"));
   check("chat fab hidden while card in view", app.includes("fab-hidden") && app.includes("ui.chatInView = inView"));
   check("chat collapses in place", app.includes("chatCollapse") && app.includes("collapsed"));
@@ -1512,7 +1512,7 @@ function makeCfg(gameId, path, count, cfg = {}) {
   check("grouped bubbles", app.includes("grouped") && css.includes(".chat-msg.grouped"));
   check("desktop chat sticks in side rail", css.includes(".side-col .chat-card { position: sticky;"));
   check("mobile chat full width below feed", css.includes("height: min(46dvh, 460px)"));
-  check("assets v27", readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("?v=27"));
+  check("assets v28", readFileSync(new URL("../index.html", import.meta.url), "utf8").includes("?v=28"));
 }
 
 {
@@ -1991,11 +1991,11 @@ function makeCfg(gameId, path, count, cfg = {}) {
   check("no static heavy imports in app", !app.includes('from "./content.js') && !app.includes('from "./solo.js')
     && !app.includes('from "./help.js') && !games.includes('from "./content.js')
     && !soloSrc.includes('from "./solo-content.js') && !soloSrc.includes('from "./help.js'));
-  check("lazy chunks dynamic import", app.includes('import("./content.js?v=27")')
-    && app.includes('import("./solo.js?v=27")') && app.includes('import("./solo-content.js?v=27")')
-    && app.includes('import("./help.js?v=27")') && app.includes('css/solo.css?v=27'));
+  check("lazy chunks dynamic import", app.includes('import("./content.js?v=28")')
+    && app.includes('import("./solo.js?v=28")') && app.includes('import("./solo-content.js?v=28")')
+    && app.includes('import("./help.js?v=28")') && app.includes('css/solo.css?v=28'));
   check("solo css not on home", !index.includes('rel="stylesheet" href="css/solo.css'));
-  check("sw precaches shell only", sw.includes("partydoor-v27") && !sw.includes("js/content.js")
+  check("sw precaches shell only", sw.includes("partydoor-v28") && !sw.includes("js/content.js")
     && !sw.includes("js/solo.js") && !sw.includes("js/help.js") && sw.includes("cache.match"));
   check("coming soon cut", !app.includes("COMING_SOON") && !games.includes("COMING_SOON")
     && !STRINGS.en.comingSoon && !STRINGS.bn.comingSoon);
@@ -2147,7 +2147,7 @@ function makeCfg(gameId, path, count, cfg = {}) {
   }));
   check("td host buttons sender", app.includes('ui.session.device === "one" ? ui.session.data.currentId : ui.myId'));
   check("shares bump after success", !app.includes('bumpStat("shares");\n    const text'));
-  check("assets v27", app.includes('import("./content.js?v=27")')
+  check("assets v28", app.includes('import("./content.js?v=28")')
     && !app.includes('from "./content.js') && !app.includes('from "./solo.js'));
 }
 
@@ -2157,10 +2157,10 @@ function makeCfg(gameId, path, count, cfg = {}) {
   const solo = readFileSync(new URL("../js/solo.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("../css/styles.css", import.meta.url), "utf8");
   const home = app.slice(app.indexOf("function renderHome()"), app.indexOf("function renderDevice()"));
-  check("v27 home path+join before quick and counters",
-    home.indexOf("seg-home") < home.indexOf("quickStartHtml(path)")
-    && home.indexOf('data-act="goJoin"') < home.indexOf("quickStartHtml(path)")
-    && home.indexOf("quickStartHtml(path)") < home.indexOf("statsStrip()"));
+  check("counters under hero, path+join before quick",
+    home.indexOf("statsStrip()") < home.indexOf("home-primary")
+    && home.indexOf("seg-home") < home.indexOf("quickStartHtml(path)")
+    && home.indexOf('data-act="goJoin"') < home.indexOf("quickStartHtml(path)"));
   check("v27 header join pill + join keypad autofocus",
     app.includes('class="pill join-pill" data-act="goJoin"')
     && app.includes('inputmode="numeric"') && app.includes("autofocus")
@@ -2210,9 +2210,9 @@ function makeCfg(gameId, path, count, cfg = {}) {
     && app.includes('data-act="retryConn"') && STRINGS.bn.offlineNote.includes("ইন্টারনেট")
     && STRINGS.bn.joinWithCode === "কোড দিয়ে ঢোকো"
     && STRINGS.bn.presetChaos === "পাগলামি");
-  check("v27 assets everywhere",
+  check("v28 assets everywhere",
     !app.includes("?v=26") && css.length > 0
-    && readFileSync(new URL("../sw.js", import.meta.url), "utf8").includes("partydoor-v27"));
+    && readFileSync(new URL("../sw.js", import.meta.url), "utf8").includes("partydoor-v28"));
 }
 
 {
