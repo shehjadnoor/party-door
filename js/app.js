@@ -2,8 +2,8 @@
 import {
   CUSTOM_GAMES, GAMES, POSTER_AVATARS, REACTIONS, applyAction, computeAwards, deckInfo,
   NO_POINT_GAMES, contentReady, gameById, minPlayers, newPlayer, newSession, pointsMatter, setContent,
-} from "./games.js?v=28";
-import { STRINGS, pickText, t } from "./i18n.js?v=28";
+} from "./games.js?v=29";
+import { STRINGS, pickText, t } from "./i18n.js?v=29";
 import {
   PHOTO_AVATAR_MAX, QUICK_PHRASES, buildShareText, chatUnread, checkActionSender, cleanAvatar, cleanName,
   cleanPack, cleanPairDoc, cleanPairText, cleanReveal, compatibility, dayKey, escapeHtml,
@@ -11,8 +11,8 @@ import {
   normalize, num, pairCommitment, pairQuestionIndex, pairStreakNext, parseCustomWords,
   parseSavedSession, pendingPlayers, pickSplit, posterAvatar, roomExpired,
   sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName, verifyReveal,
-} from "./logic.js?v=28";
-import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=28";
+} from "./logic.js?v=29";
+import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=29";
 
 const $ = (sel) => document.querySelector(sel);
 const transport = makeTransport();
@@ -295,7 +295,7 @@ let contentPromise = null;
 let CONTENT = null;
 function ensureContent() {
   if (!contentPromise) {
-    contentPromise = import("./content.js?v=28").then((m) => {
+    contentPromise = import("./content.js?v=29").then((m) => {
       CONTENT = m.CONTENT;
       setContent(CONTENT);
       buildPairPool();
@@ -310,7 +310,7 @@ let helpFor = () => null;
 let SOLO_GAMES = [];
 function ensureHelp() {
   if (!helpPromise) {
-    helpPromise = import("./help.js?v=28").then((m) => {
+    helpPromise = import("./help.js?v=29").then((m) => {
       helpFor = m.helpFor;
       if (soloMod) soloMod.setSoloHelp(helpFor);
       render();
@@ -326,7 +326,7 @@ function ensureSolo() {
   if (!soloPromise) {
     ui.loading = "solo";
     soloPromise = Promise.all([
-      import("./solo.js?v=28"), import("./solo-content.js?v=28"),
+      import("./solo.js?v=29"), import("./solo-content.js?v=29"),
     ]).then(([mod, content]) => {
       soloMod = mod;
       SOLO_GAMES = mod.SOLO_GAMES;
@@ -335,7 +335,7 @@ function ensureSolo() {
       if (!document.querySelector('link[href^="css/solo.css"]')) {
         const link = document.createElement("link");
         link.rel = "stylesheet";
-        link.href = "css/solo.css?v=28";
+        link.href = "css/solo.css?v=29";
         document.head.appendChild(link);
       }
       solo = mod.createSolo(soloCtx());
@@ -683,7 +683,6 @@ function installVisible() {
 }
 
 function header() {
-  const showJoin = !ui.session && !["join", "pair", "soloGame"].includes(ui.screen);
   return `
   <header class="topbar">
     <div class="brand">
@@ -691,7 +690,6 @@ function header() {
       <div><span class="wordmark">PartyDoor<span class="dot">.</span></span><small>${esc(L("tagline"))}</small></div>
     </div>
     <div class="spacer"></div>
-    ${showJoin ? `<button class="pill join-pill" data-act="goJoin" aria-label="${esc(L("joinWithCode"))}">${MARK.door}<span class="join-label">${esc(L("joinWithCode"))}</span></button>` : ""}
     ${installVisible() ? `<button class="pill solid install-pill" data-act="install" aria-label="${esc(L("install"))}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg><span class="install-label">${esc(L("install"))}</span></button>` : ""}
     <button class="pill" data-act="sound" aria-label="${esc(L("sound"))}" aria-pressed="${ui.sound}">${ui.sound ? MARK.soundOn : MARK.soundOff}</button>
     <button class="pill" data-act="lang">${ui.lang === "bn" ? "EN" : "বাংলা"}</button>
@@ -983,42 +981,41 @@ function renderHome() {
       <p class="games-line">${fmt(GAMES.length)} ${ui.lang === "bn" ? "টা গেম, একটা কোডেই সবাই ঢুকে যাবে" : "games, everyone in with one code"}</p>
     </section>
     ${statsStrip()}
-    <div class="home-primary">
-      <div class="home-path">
-        <h2 class="section section-tight">${esc(L("whoPlaying"))}</h2>
-        <div class="seg-home" role="group" aria-label="${esc(L("whoPlaying"))}">
-          <button class="${path === "friends" ? "sel" : ""}" data-act="homePath" data-v="friends" aria-pressed="${path === "friends"}">${esc(L("friends"))}</button>
-          <button class="${path === "partner" ? "sel" : ""}" data-act="homePath" data-v="partner" aria-pressed="${path === "partner"}">${esc(L("partner"))}</button>
-        </div>
-        <p class="path-sub">${esc(L(path === "partner" ? "partnerSub" : "friendsSub"))}</p>
-        <h2 class="section section-tight">${esc(L("howPlaying"))}</h2>
-        <div class="grid two">
-          <button class="card" data-act="homeDevice" data-v="one">
-            <span class="mark">${MARK.phone}</span><h3>${esc(L("onePhone"))}</h3><p>${esc(L("onePhoneSub"))}</p>
-          </button>
-          <button class="card" data-act="homeDevice" data-v="separate">
-            <span class="mark coral">${MARK.phones}</span><h3>${esc(L("separate"))}</h3><p>${esc(L("separateSub"))}</p>
-            <div class="meta">${syncBadge()}</div>
-          </button>
-        </div>
-      </div>
-      <div class="home-side">
-        <button class="card join-card join-hero" data-act="goJoin">
-          <span class="mark">${MARK.door}</span>
-          <span class="join-hero-text"><h3>${esc(L("joinWithCode"))}</h3><p>${esc(L("joinSub"))}</p></span>
-        </button>
-        <button class="card join-card solo-home" data-act="goSolo">
-          <span class="mark paper">${MARK.door}</span>
-          <span class="join-hero-text"><h3>${esc(L("playSolo"))}</h3><p>${esc(L("playSoloSub"))}</p></span>
-          <span class="solo-home-meta">${dailyDots(daily.count)}
-            <span class="tag">${esc(L("soloDaily", { n: fmt(daily.count) }))}</span>
-            <span class="tag coral">${esc(L("soloStreak", { n: fmt(daily.streak) }))}</span>
-            ${daily.badge ? `<span class="tag">★ ${fmt(daily.badge)} ${esc(L("soloBadge"))}</span>` : ""}</span>
-        </button>
-      </div>
-    </div>
-    ${path === "partner" ? pairCard() : ""}
     ${quickStartHtml(path)}
+    <h2 class="section">${esc(L("playSolo"))}</h2>
+    <button class="card join-card solo-home" data-act="goSolo">
+      <span class="mark">${MARK.door}</span>
+      <h3>${esc(L("playSolo"))}</h3>
+      <p>${esc(L("playSoloSub"))}</p>
+      <span class="solo-home-meta">
+        <span class="tag">${esc(L("soloDaily", { n: fmt(daily.count) }))}</span>
+        <span class="tag coral">${esc(L("soloStreak", { n: fmt(daily.streak) }))}</span>
+        ${daily.badge ? `<span class="tag">★ ${fmt(daily.badge)} ${esc(L("soloBadge"))}</span>` : ""}
+      </span>
+    </button>
+    <h2 class="section">${esc(L("whoPlaying"))}</h2>
+    <div class="seg-home" role="group" aria-label="${esc(L("whoPlaying"))}">
+      <button class="${path === "friends" ? "sel" : ""}" data-act="homePath" data-v="friends" aria-pressed="${path === "friends"}">${esc(L("friends"))}</button>
+      <button class="${path === "partner" ? "sel" : ""}" data-act="homePath" data-v="partner" aria-pressed="${path === "partner"}">${esc(L("partner"))}</button>
+    </div>
+    <p class="path-sub">${esc(L(path === "partner" ? "partnerSub" : "friendsSub"))}</p>
+    ${path === "partner" ? pairCard() : ""}
+    <h2 class="section">${esc(L("howPlaying"))}</h2>
+    <div class="grid two">
+      <button class="card" data-act="homeDevice" data-v="one">
+        <span class="mark">${MARK.phone}</span><h3>${esc(L("onePhone"))}</h3><p>${esc(L("onePhoneSub"))}</p>
+      </button>
+      <button class="card" data-act="homeDevice" data-v="separate">
+        <span class="mark coral">${MARK.phones}</span><h3>${esc(L("separate"))}</h3><p>${esc(L("separateSub"))}</p>
+        <div class="meta">${syncBadge()}</div>
+      </button>
+    </div>
+    <h2 class="section">${esc(L("joinRoom"))}</h2>
+    <button class="card join-card" data-act="goJoin">
+      <span class="mark">${MARK.door}</span>
+      <h3>${esc(L("joinRoom"))}</h3>
+      <p>${esc(L("joinSub"))}</p>
+    </button>
   `);
 }
 

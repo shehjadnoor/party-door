@@ -1569,3 +1569,45 @@ body.coach-on.in-room .wrap { padding-bottom: 215px; }
 @media (max-width: 640px) {
   .solo-home-meta { flex: none; }
 }
+
+/* v29: earlier home back, stacked hero and roomy cards */
+.hero { padding: 18px 0 6px; }
+.hero h1 { font-size: clamp(72px, 17vw, 168px); line-height: 0.92; white-space: normal; }
+.hero h1 br { display: inline; }
+.hero .logo-big { width: clamp(104px, 24vw, 190px); bottom: -6px; }
+.hero p { font-size: clamp(16px, 3.6vw, 20px); margin-top: 16px; max-width: 34ch; }
+.hero .games-line { font-size: inherit; margin-top: 4px; }
+.stats { margin: 26px 0 4px; }
+.stat { padding: 14px 8px 12px; }
+.stat strong { font-size: clamp(30px, 6vw, 42px); }
+.stat span { font-size: 14.5px; margin-top: 3px; }
+.card.join-card.solo-home { background: var(--marigold); color: var(--ink); display: block; }
+.card.join-card.solo-home p { color: #4a3800; }
+.card.join-card.solo-home .mark { background: var(--cobalt); color: var(--paper); }
+.solo-home-meta { display: flex; margin-top: 16px; }
+@media (max-width: 640px) {
+  .hero { padding: 12px 0 4px; }
+  .hero h1 { font-size: clamp(60px, 17vw, 72px); }
+  .hero .logo-big { width: 92px; bottom: 0; }
+  .hero p { font-size: 17.5px; margin-top: 12px; max-width: calc(100% - 104px); }
+  .hero .games-line { font-size: 16px; }
+  .stats { margin: 20px 0 2px; gap: 8px; }
+  .stat { padding: 12px 5px 10px; }
+  .stat strong { font-size: clamp(27px, 7.4vw, 34px); }
+  .stat span { font-size: 13.5px; }
+  .seg-home button { min-height: 68px; padding: 16px 8px; font-size: 19px; }
+  .path-sub { margin-top: 12px; font-size: 15.5px; }
+  .grid.two { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .grid.two .card { padding: 16px 13px; }
+  .grid.two .card .mark { width: 50px; height: 50px; }
+  .grid.two .card h3 { font-size: 20px; margin: 12px 0 5px; }
+  .grid.two .card p { font-size: 14.5px; line-height: 1.6; }
+}
+@media (max-width: 380px) {
+  .hero h1 { font-size: clamp(52px, 16vw, 60px); }
+  .hero .logo-big { width: 78px; }
+  .hero p { font-size: 16px; max-width: calc(100% - 88px); }
+  .seg-home button { font-size: 17px; min-height: 62px; }
+  .grid.two .card h3 { font-size: 18px; }
+  .grid.two .card p { font-size: 13.5px; }
+}
