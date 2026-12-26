@@ -1,6 +1,6 @@
 // room sync. demo = tabs on one device. firebase = real separate phones.
-import { FIREBASE_CONFIG } from "./firebase-config.js?v=29";
-import { REACTIONS, cleanAvatar, cleanChatList, freshPresenceCount, num, sanitizeSessionNumbers } from "./logic.js?v=29";
+import { FIREBASE_CONFIG } from "./firebase-config.js?v=30";
+import { REACTIONS, cleanAvatar, cleanChatList, freshPresenceCount, num, sanitizeSessionNumbers } from "./logic.js?v=30";
 
 export const IS_LIVE = !!FIREBASE_CONFIG;
 
@@ -42,6 +42,11 @@ export function publicSession(session) {
   if (copy.gameId !== "justone") delete d.guesserId;
   delete d.truth;
   delete d.itemB;
+  // who the room accused stays host-side until the result:
+  // during lastGuess it would name the faker in public state
+  delete d.accusedId;
+  delete d.caught;
+  delete d.tied;
   delete d.bets;
   delete d.pendingResult;
   // result only travels once the round is truly over

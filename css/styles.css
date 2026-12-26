@@ -1611,3 +1611,26 @@ body.coach-on.in-room .wrap { padding-bottom: 215px; }
   .grid.two .card h3 { font-size: 18px; }
   .grid.two .card p { font-size: 13.5px; }
 }
+
+/* v30 audit: sticky start bar is a solid bar, so the
+   option under it does not peek out as a broken outline */
+.config-start {
+  background: var(--cobalt-deep);
+  padding: 12px 0 6px;
+  border-radius: 14px 14px 0 0;
+}
+.wrap .btnrow.sticky-actions {
+  background: var(--cobalt-deep);
+  padding: 12px 10px 8px;
+  border-radius: 16px;
+}
+/* shelf blurb gets two lines on phones, one cut line
+   at 320px said almost nothing */
+@media (max-width: 520px) {
+  .game-row p {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+}

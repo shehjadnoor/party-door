@@ -8,7 +8,7 @@ import {
   CHAT_MAX_MSGS, CHAT_RATE_MS, POSTER_AVATARS, QUICK_PHRASES, REACTIONS,
   addScore, cleanAvatar, cleanChatText, comebackTarget, guessMatches, isAvatarValue, normalize, num,
   parseCustomWords, pick, shuffle, sortedPlayers, survivingClues, topVoted, uniqueName,
-} from "./logic.js?v=29";
+} from "./logic.js?v=30";
 
 export { POSTER_AVATARS, REACTIONS };
 
@@ -195,7 +195,16 @@ function armAnswerTimer(session) {
 }
 
 const PACKS = ["bd", "global", "anime", "food", "custom"];
-const DECKS = ["friends", "family", "cousin", "sweet", "flirty", "bold", "funny", "tenBut", "redFlag"];
+// word packs a game can really draw from. food is forehead
+// only, custom words are faking only; anything else falls
+// back to bd instead of silently drawing the wrong pool
+function allowedPacks(session) {
+  if (!session) return PACKS;
+  if (session.gameId === "faking") return ["bd", "global", "anime", "custom"];
+  if (session.gameId === "maybe") return ["bd", "global", "anime"];
+  if (session.gameId === "forehead") return ["bd", "global", "anime", "food"];
+  return ["bd"];
+}
 
 // fewest players this game can actually run with
 export function minPlayers(session) {
@@ -214,9 +223,11 @@ function cleanTimer(value, choices, fallback) {
 }
 
 // decks never leak across paths: family/friends/cousin only
-// on the friends path, sweet/flirty/bold only for partners
+// on the friends path, sweet/flirty/bold only for partners.
+// games without decks get none, so a stray deck name in a
+// saved or crafted config can never ride along
 export function allowedDecks(session) {
-  if (!session) return DECKS;
+  if (!session) return [];
   if (session.gameId === "truthdare") {
     return session.path === "partner" ? ["sweet", "flirty", "bold"] : ["friends", "family", "cousin"];
   }
@@ -225,7 +236,7 @@ export function allowedDecks(session) {
   if (session.gameId === "redgreen") {
     return session.path === "partner" ? ["dating", "flirty"] : ["friends", "family"];
   }
-  return DECKS;
+  return [];
 }
 
 export function cleanConfig(config = {}, session = null) {
@@ -233,7 +244,7 @@ export function cleanConfig(config = {}, session = null) {
   out.rounds = Math.max(1, Math.min(10, Math.round(Number(config.rounds)) || 3));
   out.mode = ["word", "location", "number"].includes(config.mode) ? config.mode : "word";
   out.clueMode = config.clueMode === "type" ? "type" : "speak";
-  out.pack = PACKS.includes(config.pack) ? config.pack : "bd";
+  out.pack = allowedPacks(session).includes(config.pack) ? config.pack : "bd";
   const decks = allowedDecks(session);
   out.deck = decks.includes(config.deck) ? config.deck : (session ? decks[0] || "" : "");
   out.answerSecs = cleanTimer(config.answerSecs, TIMER_CHOICES.answerSecs, 0);
@@ -1628,16 +1639,25 @@ export function applyAction(session, action) {
       const raw = action.player || {};
       if (!String(raw.name || "").trim()) return { error: "name" };
       // never trust the joining phone: fresh score, no host flag,
-      // plain id and a known avatar only
-      const id = /^[A-Za-z0-9_-]{4,40}$/.test(String(raw.id || "")) ? String(raw.id) : makeId();
+      // plain id and a known avatar only. reserved ids are
+      // refused too: "__proto__" as a seat id reads as already
+      // ready/voted in every plain-object map the engine keeps
+      const wantedId = String(raw.id || "");
+      const id = /^[A-Za-z0-9_-]{4,40}$/.test(wantedId)
+        && !["__proto__", "constructor", "prototype"].includes(wantedId)
+        ? wantedId : makeId();
       if (player(session, id)) return { error: "dup" };
+      // one phone, one seat: a second seat under the same uid
+      // could vote and submit twice. demo tabs carry no uid
+      const uid = String(raw.uid || "").slice(0, 64);
+      if (uid && session.players.some((pl) => pl.uid === uid)) return { error: "dup" };
       const p = {
         id,
         name: uniqueName(raw.name, session.players),
         avatar: cleanAvatar(raw.avatar, pick(POSTER_AVATARS).id),
         score: 0,
         host: false,
-        uid: String(raw.uid || "").slice(0, 64),
+        uid,
       };
       session.players.push(p);
       feed(session, "👋", p.name + " joined the room", p.name + " রুমে জয়েন করেছে");

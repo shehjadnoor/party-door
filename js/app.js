@@ -2,8 +2,8 @@
 import {
   CUSTOM_GAMES, GAMES, POSTER_AVATARS, REACTIONS, applyAction, computeAwards, deckInfo,
   NO_POINT_GAMES, contentReady, gameById, minPlayers, newPlayer, newSession, pointsMatter, setContent,
-} from "./games.js?v=29";
-import { STRINGS, pickText, t } from "./i18n.js?v=29";
+} from "./games.js?v=30";
+import { STRINGS, pickText, t } from "./i18n.js?v=30";
 import {
   PHOTO_AVATAR_MAX, QUICK_PHRASES, buildShareText, chatUnread, checkActionSender, cleanAvatar, cleanName,
   cleanPack, cleanPairDoc, cleanPairText, cleanReveal, compatibility, dayKey, escapeHtml,
@@ -11,8 +11,8 @@ import {
   normalize, num, pairCommitment, pairQuestionIndex, pairStreakNext, parseCustomWords,
   parseSavedSession, pendingPlayers, pickSplit, posterAvatar, roomExpired,
   sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName, verifyReveal,
-} from "./logic.js?v=29";
-import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=29";
+} from "./logic.js?v=30";
+import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=30";
 
 const $ = (sel) => document.querySelector(sel);
 const transport = makeTransport();
@@ -295,7 +295,7 @@ let contentPromise = null;
 let CONTENT = null;
 function ensureContent() {
   if (!contentPromise) {
-    contentPromise = import("./content.js?v=29").then((m) => {
+    contentPromise = import("./content.js?v=30").then((m) => {
       CONTENT = m.CONTENT;
       setContent(CONTENT);
       buildPairPool();
@@ -310,7 +310,7 @@ let helpFor = () => null;
 let SOLO_GAMES = [];
 function ensureHelp() {
   if (!helpPromise) {
-    helpPromise = import("./help.js?v=29").then((m) => {
+    helpPromise = import("./help.js?v=30").then((m) => {
       helpFor = m.helpFor;
       if (soloMod) soloMod.setSoloHelp(helpFor);
       render();
@@ -326,7 +326,7 @@ function ensureSolo() {
   if (!soloPromise) {
     ui.loading = "solo";
     soloPromise = Promise.all([
-      import("./solo.js?v=29"), import("./solo-content.js?v=29"),
+      import("./solo.js?v=30"), import("./solo-content.js?v=30"),
     ]).then(([mod, content]) => {
       soloMod = mod;
       SOLO_GAMES = mod.SOLO_GAMES;
@@ -335,7 +335,7 @@ function ensureSolo() {
       if (!document.querySelector('link[href^="css/solo.css"]')) {
         const link = document.createElement("link");
         link.rel = "stylesheet";
-        link.href = "css/solo.css?v=29";
+        link.href = "css/solo.css?v=30";
         document.head.appendChild(link);
       }
       solo = mod.createSolo(soloCtx());
@@ -878,7 +878,7 @@ function chatCard(session) {
       ${QUICK_PHRASES.map((key) => `<button data-act="quickPhrase" data-v="${key}">${esc(L(key))}</button>`).join("")}
     </div>
     <div class="chat-compose">
-      <input class="input" id="chatInput" maxlength="240" value="${esc(ui.form.chatInput || "")}"
+      <input class="input" id="chatInput" maxlength="240" aria-label="${esc(L("chatPlaceholder"))}" value="${esc(ui.form.chatInput || "")}"
         placeholder="${esc(L("chatPlaceholder"))}" autocomplete="off" enterkeyhint="send">
       <button class="btn marigold" data-act="chatSend">${esc(L("send"))}</button>
     </div>` : ""}` : ""}
@@ -1096,7 +1096,7 @@ function avatarModal() {
         <h3>${esc(L("cropTitle"))}</h3>
         <div class="crop-wrap"><canvas id="cropCanvas" width="520" height="520"></canvas></div>
         <div class="field"><label>${esc(L("zoom"))}</label>
-          <input type="range" id="cropZoom" min="1" max="3" step="0.01" value="${num(ui.crop.zoom, 1)}">
+          <input type="range" id="cropZoom" aria-label="${esc(L("zoom"))}" min="1" max="3" step="0.01" value="${num(ui.crop.zoom, 1)}">
         </div>
         <p class="muted">${esc(L("photoPrivacy"))}</p>
         <div class="btnrow">
@@ -1210,10 +1210,10 @@ function renderOneSetup() {
     <div class="card" style="margin-bottom:12px">
       <div class="field" style="margin-top:0">
         <label>${esc(L("yourName"))} ${fmt(i + 1)}</label>
-        <input class="input" data-name-input="${i}" maxlength="18" value="${esc(row.name)}" placeholder="${esc(L("yourName"))}">
+        <input class="input" data-name-input="${i}" maxlength="18" aria-label="${esc(L("yourName"))} ${fmt(i + 1)}" value="${esc(row.name)}" placeholder="${esc(L("yourName"))}">
       </div>
       ${avatarPicker(row.avatar, "name", i)}
-      ${ui.names.length > need ? `<div class="btnrow"><button class="btn ghost" data-act="removeName" data-i="${i}">✕</button></div>` : ""}
+      ${ui.names.length > need ? `<div class="btnrow"><button class="btn ghost" data-act="removeName" data-i="${i}" aria-label="${esc(L("removePlayer"))} ${fmt(i + 1)}">✕</button></div>` : ""}
     </div>`).join("");
   return shell(`
     <button class="pill" data-act="backShelf">← ${esc(L("back"))}</button>
@@ -1242,7 +1242,7 @@ function renderCreate() {
     <div class="card">
       <div class="field" style="margin-top:0">
         <label>${esc(L("yourName"))}</label>
-        <input class="input" id="createName" maxlength="18" value="${esc(ui.form.createName || "")}" placeholder="${esc(L("yourName"))}">
+        <input class="input" id="createName" maxlength="18" aria-label="${esc(L("yourName"))}" value="${esc(ui.form.createName || "")}" placeholder="${esc(L("yourName"))}">
       </div>
       <div class="field"><label>${esc(L("avatar"))}</label>${avatarPicker(ui.avatar, "form")}</div>
       ${ui.path === "partner" ? "" : `
@@ -1272,14 +1272,14 @@ function renderJoin() {
       <div class="center" style="margin-bottom:6px"><span class="mark door-mark">${MARK.door}</span></div>
       <div class="field" style="margin-top:0">
         <label>${esc(L("enterCode"))}</label>
-        <input class="input code-input" id="joinCode" inputmode="numeric" pattern="[0-9 ]*"
+        <input class="input code-input" id="joinCode" aria-label="${esc(L("enterCode"))}" inputmode="numeric" pattern="[0-9 ]*"
           maxlength="7" autocomplete="off" enterkeyhint="go" autofocus
           value="${esc(ui.form.joinCode || "")}" placeholder="000 000">
         <p class="muted center" style="margin:8px 0 0">${esc(L("joinCodeHint"))}</p>
       </div>
       <div class="field">
         <label>${esc(L("yourName"))}</label>
-        <input class="input" id="joinName" maxlength="18" value="${esc(ui.form.joinName || "")}" placeholder="${esc(L("yourName"))}">
+        <input class="input" id="joinName" maxlength="18" aria-label="${esc(L("yourName"))}" value="${esc(ui.form.joinName || "")}" placeholder="${esc(L("yourName"))}">
       </div>
       <div class="field"><label>${esc(L("avatar"))}</label>${avatarPicker(ui.avatar, "form")}</div>
       <button class="btn block" data-act="joinRoom" ${ui.busy ? "disabled" : ""}>${esc(ui.busy === "join" ? L("joining") : L("join"))}</button>
@@ -4126,11 +4126,11 @@ function renderPair() {
     if (status === "ended") inner += `<div class="card center"><p>${esc(L("pairLeft"))}</p></div>`;
     inner += `<div class="card">
       <div class="field"><label>${esc(L("yourName"))}</label>
-        <input class="input" id="pairName" maxlength="18" value="${esc(ui.form.pairName || (ui.pair ? ui.pair.name : ""))}"
+        <input class="input" id="pairName" maxlength="18" aria-label="${esc(L("yourName"))}" value="${esc(ui.form.pairName || (ui.pair ? ui.pair.name : ""))}"
           placeholder="${esc(L("yourName"))}" autocomplete="off"></div>
       <button class="btn block" data-act="pairCreate" ${ui.pairBusy ? "disabled" : ""}>${esc(L("pairCreate"))}</button>
       <div class="field"><label>${esc(L("pairCodeLabel"))}</label>
-        <input class="input code-input" id="pairCodeInput" inputmode="numeric" maxlength="7"
+        <input class="input code-input" id="pairCodeInput" aria-label="${esc(L("pairCodeLabel"))}" inputmode="numeric" maxlength="7"
           value="${esc(ui.form.pairCodeInput || "")}" placeholder="123 456" autocomplete="off"></div>
       <button class="btn block marigold" data-act="pairJoin" ${ui.pairBusy ? "disabled" : ""}>${esc(L("pairJoin"))}</button>
       <p class="muted">${esc(L("pairPrivacy"))}</p>

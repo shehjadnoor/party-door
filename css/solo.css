@@ -650,3 +650,13 @@
 }
 .solo-row-done { opacity: 0.85; }
 .solo-row-done .solo-row-main strong { color: var(--solo-muted); }
+
+/* v30 audit: odd last card fills the row instead of
+   leaving a blank half next to it */
+.solo-grid > .solo-card-wrap:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+/* block yard cells a bit bigger on small phones */
+@media (max-width: 380px) {
+  .solo-block-board { gap: 3px; padding: 5px; }
+}
