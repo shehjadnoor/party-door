@@ -420,7 +420,17 @@ export function pickChallenger(current, rand = Math.random, avoidIds = [], scope
   // so the run never dead-ends on a missing challenger
   let options = pick(scope);
   if (!options.length && scope !== "all") options = pick("all");
-  if (!options.length) options = pick("all").length ? pick("all") : HIGHER_LOWER_ITEMS.filter((i) => i.metric === current.metric && i.id !== current.id);
+  if (!options.length) {
+    // small metric pool ran dry (cricket wickets has 5):
+    // still dodge equal values, and let the oldest recent
+    // item back in first instead of repeating a fresh one
+    const same = HIGHER_LOWER_ITEMS.filter((item) =>
+      item.metric === current.metric && item.id !== current.id && item.value !== current.value);
+    for (let keep = avoidIds.length; keep >= 0 && !options.length; keep--) {
+      const blocked = keep ? avoidIds.slice(-keep) : [];
+      options = same.filter((item) => !blocked.includes(item.id));
+    }
+  }
   if (!options.length) return null;
   return options[Math.floor(rand() * options.length)];
 }
@@ -461,8 +471,10 @@ export const WORD_MARKS = { exact: "🟩", present: "🟨", absent: "⬜" };
 // impostor vs bots. scripted, no ai: honest bots give
 // real clues, the impostor hides behind a vague one.
 // difficulty moves how sharp the bots vote
-export function createBotRound(rand = Math.random, difficulty = "normal", forceRole = "") {
-  const word = BOT_WORDS[Math.floor(rand() * BOT_WORDS.length)];
+export function createBotRound(rand = Math.random, difficulty = "normal", forceRole = "", avoidWordId = "") {
+  // never the same secret word two rounds in a row
+  const pool = BOT_WORDS.filter((w) => w.id !== avoidWordId);
+  const word = pool[Math.floor(rand() * pool.length)] || BOT_WORDS[0];
   const youImpostor = forceRole === "impostor" ? true
     : forceRole === "honest" ? false : rand() < 0.35;
   const impostorBot = youImpostor ? -1 : Math.floor(rand() * BOT_PLAYERS.length);
@@ -1061,16 +1073,26 @@ export function createSolo(ctx = {}) {
     return "wyr:" + dateKeyDhaka() + ":" + Date.now().toString(36)
       + ":" + Math.floor(Math.random() * 1e9).toString(36);
   }
-  function wyrSeed() {
+  function wyrSaved() {
     const saved = storeGet("pd_solo_wyr_seed", null);
-    if (saved && saved.date === dateKeyDhaka() && saved.seed) return saved.seed;
+    return saved && saved.date === dateKeyDhaka() && saved.seed ? saved : null;
+  }
+  function wyrSeed() {
+    const saved = wyrSaved();
+    if (saved) return saved.seed;
     const seed = freshWyrSeed();
-    storeSet("pd_solo_wyr_seed", { date: dateKeyDhaka(), seed });
+    storeSet("pd_solo_wyr_seed", { date: dateKeyDhaka(), seed, pos: 0, roundPos: 0 });
     return seed;
+  }
+  // the seed alone is not enough: without the position a
+  // reload replayed today's questions from the start
+  function saveWyrPos() {
+    const saved = wyrSaved();
+    if (saved) storeSet("pd_solo_wyr_seed", { ...saved, pos: wyrState.pos, roundPos: wyrState.roundPos || 0 });
   }
   function reshuffleWyr(avoidIdx) {
     const seed = freshWyrSeed();
-    storeSet("pd_solo_wyr_seed", { date: dateKeyDhaka(), seed });
+    storeSet("pd_solo_wyr_seed", { date: dateKeyDhaka(), seed, pos: 0, roundPos: 0 });
     const order = seededShuffle(WYR.map((_, i) => i), seed);
     // not the one just voted on, straight again
     if (order.length > 1 && order[0] === avoidIdx) {
@@ -1079,7 +1101,13 @@ export function createSolo(ctx = {}) {
     }
     return order;
   }
-  let wyrState = { order: seededShuffle(WYR.map((_, i) => i), wyrSeed()), pos: 0, picked: "", counts: null, source: "", pending: false };
+  const wyrStart = wyrSaved();
+  let wyrState = {
+    order: seededShuffle(WYR.map((_, i) => i), wyrSeed()),
+    pos: WYR.length ? Math.max(0, Number(wyrStart?.pos) || 0) % WYR.length : 0,
+    roundPos: Math.max(0, Number(wyrStart?.roundPos) || 0),
+    picked: "", counts: null, source: "", pending: false,
+  };
   let botState = null;
   let wordStore = storeGet("pd_solo_word", null);
   function wordState() {
@@ -1797,7 +1825,8 @@ export function createSolo(ctx = {}) {
     return seededShuffle(options, "bot-clues:" + w.id + ":" + Date.now());
   }
   function startBots() {
-    const round = createBotRound(Math.random, String(tweakVal("impostor-bots") || "normal"));
+    const round = createBotRound(Math.random, String(tweakVal("impostor-bots") || "normal"), "", storeGet("pd_solo_bot_last", ""));
+    storeSet("pd_solo_bot_last", round.word.id);
     botState = { phase: "card", round, options: botClueOptions(round), yourClue: null, votes: null, yourVote: "", won: false };
   }
   function renderBots() {
@@ -2229,6 +2258,7 @@ export function createSolo(ctx = {}) {
         wyrState.picked = "";
         wyrState.counts = null;
         wyrState.source = "";
+        saveWyrPos();
         rerender();
         return true;
       }

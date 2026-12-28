@@ -366,6 +366,29 @@ check("wyr local votes are labelled on this phone", () => {
   assert.ok(html.includes("%"));
 });
 
+// repeats audit: reload must not replay today's wyr from
+// the start, small hl pools must not repeat fresh items,
+// bot rounds must not repeat the last secret word
+check("no repeat on wyr reload, hl dry pool, or bot word", () => {
+  const solo = createSolo({ lang: () => "en", cue() {}, toast() {}, rerender() {} });
+  solo.renderGame("wyr");
+  solo.handle("solo:wyr:pick", { dataset: { v: "a" } });
+  solo.handle("solo:wyr:next", { dataset: {} });
+  const afterNext = solo.renderGame("wyr");
+  const reopened = createSolo({ lang: () => "en", cue() {}, toast() {}, rerender() {} });
+  assert.equal(reopened.renderGame("wyr"), afterNext);
+
+  const wickets = HIGHER_LOWER_ITEMS.filter((i) => i.metric === "cricket-wickets");
+  const current = wickets[wickets.length - 1];
+  const recent = [...wickets.slice(0, -1).map((i) => i.id), current.id];
+  const challenger = pickChallenger(current, rngFromSeed("hl-dry"), recent, "all");
+  assert.equal(challenger.id, wickets[0].id);
+  assert.notEqual(challenger.value, current.value);
+
+  const round = createBotRound(() => 0, "normal", "honest", BOT_WORDS[0].id);
+  assert.notEqual(round.word.id, BOT_WORDS[0].id);
+});
+
 check("bangla shelf renders", () => {
   const solo = createSolo({ lang: () => "bn", cue() {}, toast() {}, rerender() {} });
   const shelf = solo.renderShelf();
