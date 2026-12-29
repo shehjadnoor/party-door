@@ -2,8 +2,8 @@
 import {
   CUSTOM_GAMES, GAMES, POSTER_AVATARS, REACTIONS, applyAction, computeAwards, deckInfo,
   NO_POINT_GAMES, contentReady, gameById, minPlayers, newPlayer, newSession, pointsMatter, setContent,
-} from "./games.js?v=31";
-import { STRINGS, pickText, t } from "./i18n.js?v=31";
+} from "./games.js?v=32";
+import { STRINGS, pickText, t } from "./i18n.js?v=32";
 import {
   PHOTO_AVATAR_MAX, QUICK_PHRASES, buildShareText, chatUnread, checkActionSender, cleanAvatar, cleanName,
   cleanPack, cleanPairDoc, cleanPairText, cleanReveal, compatibility, dayKey, escapeHtml,
@@ -11,8 +11,8 @@ import {
   normalize, num, pairCommitment, pairQuestionIndex, pairStreakNext, parseCustomWords,
   parseSavedSession, pendingPlayers, pickSplit, posterAvatar, roomExpired,
   sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName, verifyReveal,
-} from "./logic.js?v=31";
-import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=31";
+} from "./logic.js?v=32";
+import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=32";
 
 const $ = (sel) => document.querySelector(sel);
 const transport = makeTransport();
@@ -149,6 +149,7 @@ function audio() {
 // web page can override it, so buzz + visuals stay as backup
 function unlockAudio() {
   if (!ui.sound) return;
+  if (audioCtx && audioCtx.state === "running") return;
   const ctx = audio();
   if (!ctx) return;
   try {
@@ -295,7 +296,7 @@ let contentPromise = null;
 let CONTENT = null;
 function ensureContent() {
   if (!contentPromise) {
-    contentPromise = import("./content.js?v=31").then((m) => {
+    contentPromise = import("./content.js?v=32").then((m) => {
       CONTENT = m.CONTENT;
       setContent(CONTENT);
       buildPairPool();
@@ -310,7 +311,7 @@ let helpFor = () => null;
 let SOLO_GAMES = [];
 function ensureHelp() {
   if (!helpPromise) {
-    helpPromise = import("./help.js?v=31").then((m) => {
+    helpPromise = import("./help.js?v=32").then((m) => {
       helpFor = m.helpFor;
       if (soloMod) soloMod.setSoloHelp(helpFor);
       render();
@@ -326,7 +327,7 @@ function ensureSolo() {
   if (!soloPromise) {
     ui.loading = "solo";
     soloPromise = Promise.all([
-      import("./solo.js?v=31"), import("./solo-content.js?v=31"),
+      import("./solo.js?v=32"), import("./solo-content.js?v=32"),
     ]).then(([mod, content]) => {
       soloMod = mod;
       SOLO_GAMES = mod.SOLO_GAMES;
@@ -335,7 +336,7 @@ function ensureSolo() {
       if (!document.querySelector('link[href^="css/solo.css"]')) {
         const link = document.createElement("link");
         link.rel = "stylesheet";
-        link.href = "css/solo.css?v=31";
+        link.href = "css/solo.css?v=32";
         document.head.appendChild(link);
       }
       solo = mod.createSolo(soloCtx());
@@ -613,6 +614,7 @@ function act(action) {
     }
     saveSeat();
     maybeCueReveal(session);
+    maybeBuzzTurn();
     render();
   } else {
     sendRoomAction(action);
@@ -629,6 +631,8 @@ function hostOnAction(action) {
   publishRoom(ui.session);
   saveHostSession();
   saveSeat();
+  maybeBuzzTurn();
+  maybeCueReveal(ui.session);
   render();
 }
 
@@ -3517,12 +3521,12 @@ let lastRevealKey = "";
 function maybeCueReveal(state) {
   const s = state || ui.session;
   if (!s || !s.data) return;
-  const key = [s.round, s.phase, s.data.phase].join("-");
+  const key = [s.createdAt || "", s.gameId, s.round, s.phase, s.data.phase].join("-");
   if (key === lastRevealKey) return;
   lastRevealKey = key;
-  if (s.data.phase === "roundEnd" || s.data.phase === "reveal") cue("reveal");
-  if (s.data.phase === "choose" && s.gameId === "truthdare") cue("land");
   if (s.phase === "results") cue("win");
+  else if (s.data.phase === "choose" && s.gameId === "truthdare") cue("land");
+  else if (s.data.phase === "roundEnd" || s.data.phase === "reveal") cue("reveal");
 }
 
 // a soft buzz when the turn lands on this phone.
@@ -3532,7 +3536,7 @@ function maybeBuzzTurn() {
   if (!s || s.device !== "separate" || s.phase !== "play" || !ui.sound) return;
   const d = s.data || {};
   const mine = d.currentId === ui.myId || d.turnId === ui.myId || d.holderId === ui.myId;
-  const key = [s.round, d.phase, d.currentId || "", d.turnId || "", d.holderId || ""].join("-");
+  const key = [s.createdAt || "", s.round, d.phase, d.currentId || "", d.turnId || "", d.holderId || ""].join("-");
   if (mine && key !== ui.lastTurnKey) {
     ui.lastTurnKey = key;
     buzz([50, 40, 50]);
@@ -4620,8 +4624,8 @@ const ACTIONS = {
     if (ui.session && ui.session.phase === "play") {
       transport.bumpStat("played");
       transport.heartbeat(ui.session.players.length);
+      buzz(70);
     }
-    buzz(70);
   },
   helpOpen(el) {
     rememberModalOpener(el);
@@ -4754,7 +4758,8 @@ const ACTIONS = {
   foreCorrect() {
     const judge = ui.session.players.find((p) => p.id !== ui.session.data.holderId);
     act({ type: "correct", playerId: ui.session.device === "one" ? (judge || {}).id : ui.myId });
-    cue("correct"); buzz(35);
+    if (ui.session.data.phase !== "roundEnd") cue("correct");
+    buzz(35);
   },
   async tiltPlay() {
     if (ui.tiltOn) {
@@ -4801,8 +4806,6 @@ const ACTIONS = {
     if (!value) return;
     ui.form.guessInput = "";
     act({ type: "guess", playerId: ui.session.data.guesserId, value });
-    const r = ui.session.data.result;
-    if (ui.session.data.phase === "roundEnd" && r) cue(r.right ? "correct" : "wrong");
   },
   emojiGuess() {
     const value = ($("#guessInput")?.value || "").trim();
@@ -4811,7 +4814,6 @@ const ACTIONS = {
     const actor = actorId(ui.session);
     act({ type: "guess", playerId: actor, value });
     if (ui.session.data.phase === "guess" && ui.session.data.lastWrong === actor) cue("wrong");
-    if (ui.session.data.phase === "roundEnd") cue("correct");
     if (ui.session.device === "one") {
       if (ui.session.data.phase === "guess" && ui.session.data.lastWrong === actor) toast(L("tryAgain"));
       ui.emojiTurn = ((ui.emojiTurn || 0) + 1) % ui.session.players.length;
@@ -4828,7 +4830,6 @@ const ACTIONS = {
   voteOption(el) { act({ type: "vote", playerId: actorId(ui.session), value: el.dataset.v }); },
   hostPick(el) { act({ type: "hostPick", playerId: ui.myId, value: el.dataset.v }); },
   spin() {
-    cue("reveal"); buzz(40);
     myAction("spin");
   },
   tdChoose(el) { act({ type: "choose", playerId: ui.session.data.currentId, value: el.dataset.v }); },
@@ -4894,8 +4895,7 @@ const ACTIONS = {
   boardCard(el) {
     act({ type: "guessCard", playerId: ui.session.data.turnId, value: el.dataset.v });
     const d = ui.session.data;
-    if (d.phase === "roundEnd") cue(d.result && d.result.right ? "correct" : "wrong");
-    else if (d.pops) cue("wrong");
+    if (d.phase !== "roundEnd" && d.pops) cue("wrong");
     buzz(50);
   },
   giveUp() { act({ type: "giveUp", playerId: ui.session.data.turnId }); },
@@ -5045,14 +5045,16 @@ setInterval(() => {
       else if (d.phase === "revealCountdown") myAction("revealDone");
       else if (d.phase === "defend") myAction("defendDone");
       else {
-        buzz([80, 60, 80]);
+        const buzzKey = "t-" + s.round + "-" + d.phase + "-" + d.endsAt;
+        if (ui.lastTimeoutBuzz !== buzzKey) { ui.lastTimeoutBuzz = buzzKey; buzz([80, 60, 80]); }
         if (s.gameId === "forehead" && d.phase === "play") myAction("timeUp");
         else myAction("answerTimeUp");
       }
     }
   }
   if (s.gameId === "bomb" && d.phase === "play" && hostSide && Date.now() >= d.explodeAt) {
-    buzz([120, 60, 160]);
+    const buzzKey = "b-" + s.round + "-" + d.explodeAt;
+    if (ui.lastTimeoutBuzz !== buzzKey) { ui.lastTimeoutBuzz = buzzKey; buzz([120, 60, 160]); }
     myAction("explode");
   }
 }, 200);
