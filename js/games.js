@@ -8,7 +8,7 @@ import {
   CHAT_MAX_MSGS, CHAT_RATE_MS, POSTER_AVATARS, QUICK_PHRASES, REACTIONS,
   addScore, cleanAvatar, cleanChatText, comebackTarget, guessMatches, isAvatarValue, normalize, num,
   parseCustomWords, pick, shuffle, sortedPlayers, survivingClues, topVoted, uniqueName,
-} from "./logic.js?v=32";
+} from "./logic.js?v=33";
 
 export { POSTER_AVATARS, REACTIONS };
 

@@ -2,17 +2,17 @@
 import {
   CUSTOM_GAMES, GAMES, POSTER_AVATARS, REACTIONS, applyAction, computeAwards, deckInfo,
   NO_POINT_GAMES, contentReady, gameById, minPlayers, newPlayer, newSession, pointsMatter, setContent,
-} from "./games.js?v=32";
-import { STRINGS, pickText, t } from "./i18n.js?v=32";
+} from "./games.js?v=33";
+import { STRINGS, pickText, t } from "./i18n.js?v=33";
 import {
   PHOTO_AVATAR_MAX, QUICK_PHRASES, buildShareText, chatUnread, checkActionSender, cleanAvatar, cleanName,
   cleanPack, cleanPairDoc, cleanPairText, cleanReveal, compatibility, dayKey, escapeHtml,
   formatCode, formatCount, guessMatches, isPhotoAvatar, isValidCode, makeRoomCode,
   normalize, num, pairCommitment, pairQuestionIndex, pairStreakNext, parseCustomWords,
   parseSavedSession, pendingPlayers, pickSplit, posterAvatar, roomExpired,
-  sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName, verifyReveal,
-} from "./logic.js?v=32";
-import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=32";
+  sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName, validOneSession, verifyReveal,
+} from "./logic.js?v=33";
+import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=33";
 
 const $ = (sel) => document.querySelector(sel);
 const transport = makeTransport();
@@ -296,7 +296,7 @@ let contentPromise = null;
 let CONTENT = null;
 function ensureContent() {
   if (!contentPromise) {
-    contentPromise = import("./content.js?v=32").then((m) => {
+    contentPromise = import("./content.js?v=33").then((m) => {
       CONTENT = m.CONTENT;
       setContent(CONTENT);
       buildPairPool();
@@ -311,7 +311,7 @@ let helpFor = () => null;
 let SOLO_GAMES = [];
 function ensureHelp() {
   if (!helpPromise) {
-    helpPromise = import("./help.js?v=32").then((m) => {
+    helpPromise = import("./help.js?v=33").then((m) => {
       helpFor = m.helpFor;
       if (soloMod) soloMod.setSoloHelp(helpFor);
       render();
@@ -327,7 +327,7 @@ function ensureSolo() {
   if (!soloPromise) {
     ui.loading = "solo";
     soloPromise = Promise.all([
-      import("./solo.js?v=32"), import("./solo-content.js?v=32"),
+      import("./solo.js?v=33"), import("./solo-content.js?v=33"),
     ]).then(([mod, content]) => {
       soloMod = mod;
       SOLO_GAMES = mod.SOLO_GAMES;
@@ -336,7 +336,7 @@ function ensureSolo() {
       if (!document.querySelector('link[href^="css/solo.css"]')) {
         const link = document.createElement("link");
         link.rel = "stylesheet";
-        link.href = "css/solo.css?v=32";
+        link.href = "css/solo.css?v=33";
         document.head.appendChild(link);
       }
       solo = mod.createSolo(soloCtx());
@@ -572,15 +572,21 @@ function saveHostSession() {
 
 // the seat on this phone. refresh, tab kill, browser restart:
 // same room, same player, no re-typing the code. explicit
-// leave or a dead room clears it
+// leave or a dead room clears it. one seat only: saving a
+// new game drops the other kind, so a stale save can never
+// resurrect over the game actually being played
 function saveSeat() {
   const s = ui.session;
   try {
     if (!s) return;
     if (s.device === "one") {
+      const old = parseSavedSession(localStorage.getItem("pd_session"));
+      if (old) localStorage.removeItem("pd_host_" + old.code);
+      localStorage.removeItem("pd_session");
       localStorage.setItem("pd_one_session", JSON.stringify({ session: s, passKey: ui.passKey, savedAt: Date.now() }));
       return;
     }
+    localStorage.removeItem("pd_one_session");
     const meNow = s.players.find((p) => p.id === ui.myId);
     localStorage.setItem("pd_session", JSON.stringify({
       code: s.code, playerId: ui.myId,
@@ -1493,6 +1499,7 @@ function renderConfig() {
       ${bits.length ? `<h3 style="text-align:left">${esc(L("settingsLabel"))}</h3>
       <div class="locked-list" style="justify-content:flex-start">${bits.map((b) => `<span class="tag solid">${b}</span>`).join("")}</div>` : ""}
       ${playersList(s)}
+      <div class="btnrow"><button class="btn ghost" data-act="leave">${esc(L("leave"))}</button></div>
     </div>${sideColumn(s)}</div>`);
   }
   let extra = "";
@@ -1710,6 +1717,7 @@ function renderConfig() {
         <div class="config-start">
           <button class="btn block" data-act="applyConfig">${esc(L("start"))} →</button>
         </div>
+        <div class="btnrow"><button class="btn ghost" data-act="leave">${esc(L("leave"))}</button></div>
       </div>
       ${sideColumn(s)}
     </div>
@@ -3395,77 +3403,90 @@ async function restoreSeat() {
   try {
     if (localStorage.getItem("pd_one_session") || localStorage.getItem("pd_session")) ensureContent();
   } catch {}
-  // one phone game first, it never leaves this device
-  try {
-    const one = JSON.parse(localStorage.getItem("pd_one_session") || "null");
-    if (one && one.session && one.session.device === "one" &&
-        one.session.players && one.session.players.length &&
-        Date.now() - num(one.savedAt) < 6 * 60 * 60 * 1000) {
-      ui.session = sanitizeSessionNumbers(one.session);
-      ui.myId = ui.session.players[0].id;
-      ui.isHost = true;
-      ui.path = ui.session.path;
-      ui.device = "one";
-      ui.gameId = ui.session.gameId;
-      ui.passKey = one.passKey || "";
-      armBackGuard();
-      requestWakeLock();
-      render();
-      toast(L("rejoin"));
-      return;
-    }
-    if (one) localStorage.removeItem("pd_one_session");
-  } catch {}
-
+  // both kinds can exist on phones saved by older versions.
+  // the newest seat is the game they were actually playing,
+  // so try that one first and fall back to the older save
+  let one = null;
+  try { one = JSON.parse(localStorage.getItem("pd_one_session") || "null"); } catch {}
+  if (one && (!validOneSession(one.session, GAMES.map((g) => g.id)) ||
+      Date.now() - num(one.savedAt) >= 6 * 60 * 60 * 1000)) {
+    try { localStorage.removeItem("pd_one_session"); } catch {}
+    one = null;
+  }
   const seat = parseSavedSession(localStorage.getItem("pd_session"));
-  if (!seat) { render(); return; }
-  ui.restoring = true;
-  ui.toast = L("restoring");
-  render();
-  try {
-    if (IS_LIVE) await transport.auth();
-    if (IS_LIVE && seat.uid && seat.uid !== transport.uid) {
-      clearSeat(seat.code);
-      ui.restoring = false;
-      render();
-      toast(L("sessionExpired"));
-      return;
-    }
-    const { status, room } = await transport.fetchRoomStatus(seat.code);
-    ui.restoring = false;
-    if (!room) {
-      // 404 is a dead room. anything else is probably the
-      // network, so keep the seat and let them retry by hand
-      if (status === 404) {
-        clearSeat(seat.code);
-        render();
-        toast(L("sessionEnded"));
-      } else {
-        render();
-        toast(L("syncError"));
-      }
-      return;
-    }
-    if (roomExpired(room)) {
-      clearSeat(seat.code);
-      render();
-      toast(L("roomExpired"));
-      return;
-    }
-    if (!room.players.some((x) => x.id === seat.playerId)) {
-      clearSeat(seat.code);
-      render();
-      toast(L("sessionEnded"));
-      return;
-    }
-    sitInRoom(room, seat.playerId);
+  const tries = [];
+  if (one) tries.push({ kind: "one", at: num(one.savedAt) });
+  if (seat) tries.push({ kind: "room", at: num(seat.savedAt) });
+  tries.sort((a, b) => b.at - a.at);
+  if (!tries.length) { render(); return; }
+
+  const tryOne = () => {
+    ui.session = sanitizeSessionNumbers(one.session);
+    if (!ui.session.data || typeof ui.session.data !== "object") ui.session.data = {};
+    ui.myId = ui.session.players[0].id;
+    ui.isHost = true;
+    ui.path = ui.session.path;
+    ui.device = "one";
+    ui.gameId = ui.session.gameId;
+    ui.passKey = typeof one.passKey === "string" ? one.passKey : "";
+    armBackGuard();
+    requestWakeLock();
     render();
     toast(L("rejoin"));
-  } catch (err) {
-    ui.restoring = false;
+  };
+  // returns "ok", "dead" (seat cleared, older save may try)
+  // or "keep" (network trouble, seat kept for a manual retry)
+  const tryRoom = async () => {
+    ui.restoring = true;
+    ui.toast = L("restoring");
     render();
-    toast(L("syncError"));
+    const dropSeat = () => {
+      try {
+        localStorage.removeItem("pd_session");
+        localStorage.removeItem("pd_host_" + seat.code);
+        sessionStorage.removeItem("pd_identity_" + seat.code);
+      } catch {}
+    };
+    try {
+      if (IS_LIVE) await transport.auth();
+      if (IS_LIVE && seat.uid && seat.uid !== transport.uid) {
+        dropSeat();
+        ui.restoring = false;
+        toast(L("sessionExpired"));
+        return "dead";
+      }
+      const { status, room } = await transport.fetchRoomStatus(seat.code);
+      ui.restoring = false;
+      if (!room) {
+        // 404 is a dead room. anything else is probably the
+        // network, so keep the seat and let them retry by hand
+        if (status === 404) { dropSeat(); toast(L("sessionEnded")); return "dead"; }
+        toast(L("syncError"));
+        return "keep";
+      }
+      if (roomExpired(room)) { dropSeat(); toast(L("roomExpired")); return "dead"; }
+      if (!room.players.some((x) => x.id === seat.playerId)) {
+        dropSeat();
+        toast(L("sessionEnded"));
+        return "dead";
+      }
+      sitInRoom(room, seat.playerId);
+      render();
+      toast(L("rejoin"));
+      return "ok";
+    } catch (err) {
+      ui.restoring = false;
+      toast(L("syncError"));
+      return "keep";
+    }
+  };
+
+  for (const attempt of tries) {
+    if (attempt.kind === "one") { tryOne(); return; }
+    const outcome = await tryRoom();
+    if (outcome !== "dead") { render(); return; }
   }
+  render();
 }
 
 // browser back must not silently kill a live room.
@@ -4723,6 +4744,9 @@ const ACTIONS = {
     try { await transport.handOver(copy, nextHost); } catch {}
     myAction("transferHost", nextHost.id);
     ui.isHost = false;
+    // the full copy belongs to the new host now. keeping
+    // ours would let a later refresh roll the room back
+    try { localStorage.removeItem("pd_host_" + session.code); } catch {}
     attachGuest(session.code);
     saveSeat();
     toast(L("hostStarts"));

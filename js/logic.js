@@ -276,6 +276,24 @@ export function parseSavedSession(raw) {
   };
 }
 
+// a saved one-phone game is only restored when it still
+// looks like a real session: known game, known phase,
+// named players. an old or damaged save must land home
+// cleanly, never throw on every load until it expires
+export function validOneSession(session, gameIds) {
+  if (!session || typeof session !== "object" || Array.isArray(session)) return false;
+  if (session.device !== "one") return false;
+  if (!gameIds || !gameIds.includes(session.gameId)) return false;
+  if (!["config", "play", "roundEnd", "results"].includes(session.phase)) return false;
+  if (!["friends", "partner"].includes(session.path)) return false;
+  if (!Array.isArray(session.players) || !session.players.length || session.players.length > 12) return false;
+  if (!session.players.every((p) => p && typeof p.id === "string" && p.id &&
+      typeof p.name === "string" && p.name)) return false;
+  if (session.phase !== "config" &&
+      (!session.data || typeof session.data !== "object" || Array.isArray(session.data))) return false;
+  return true;
+}
+
 // who are we still waiting on, by name, for waiting screens
 export function pendingPlayers(players, map, exceptId = "") {
   return (players || []).filter((p) => p.id !== exceptId && (!map || map[p.id] === undefined));
