@@ -1,6 +1,6 @@
 // room sync. demo = tabs on one device. firebase = real separate phones.
-import { FIREBASE_CONFIG } from "./firebase-config.js?v=33";
-import { REACTIONS, cleanAvatar, cleanChatList, freshPresenceCount, num, sanitizeSessionNumbers } from "./logic.js?v=33";
+import { FIREBASE_CONFIG } from "./firebase-config.js?v=34";
+import { REACTIONS, cleanAvatar, cleanChatList, freshPresenceCount, num, sanitizeSessionNumbers } from "./logic.js?v=34";
 
 export const IS_LIVE = !!FIREBASE_CONFIG;
 
@@ -830,7 +830,11 @@ export class FirebaseTransport {
   async listPresence() {
     try {
       await this.auth();
-      const res = await this.fetchT(this.base() + "/presence?pageSize=100", { headers: this.headers() });
+      // freshest first: stale docs from closed tabs pile up
+      // forever, an unordered first page would crowd out
+      // the rooms actually playing once 100 hosts have visited
+      const res = await this.fetchT(this.base() + "/presence?pageSize=100&orderBy=" +
+        encodeURIComponent("at desc"), { headers: this.headers() });
       if (!res.ok) return null;
       const data = await res.json().catch(() => ({}));
       const docs = (data.documents || []).map((d) => this.unfields(d.fields));
@@ -994,8 +998,16 @@ export class FirebaseTransport {
     } catch {}
   }
 
-  async clearPresence() {
+  async clearPresence(keepalive = false) {
     try {
+      // tab closing: no time to refresh auth, fire with the
+      // token we have and keepalive so it lands after unload
+      if (keepalive && this.uid && this.token) {
+        fetch(this.base() + "/presence/" + this.uid, {
+          method: "DELETE", headers: this.headers(), keepalive: true,
+        }).catch(() => {});
+        return;
+      }
       await this.auth();
       await this.fetchT(this.base() + "/presence/" + this.uid, {
         method: "DELETE", headers: this.headers(),

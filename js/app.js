@@ -2,8 +2,8 @@
 import {
   CUSTOM_GAMES, GAMES, POSTER_AVATARS, REACTIONS, applyAction, computeAwards, deckInfo,
   NO_POINT_GAMES, contentReady, gameById, minPlayers, newPlayer, newSession, pointsMatter, setContent,
-} from "./games.js?v=33";
-import { STRINGS, pickText, t } from "./i18n.js?v=33";
+} from "./games.js?v=34";
+import { STRINGS, pickText, t } from "./i18n.js?v=34";
 import {
   PHOTO_AVATAR_MAX, QUICK_PHRASES, buildShareText, chatUnread, checkActionSender, cleanAvatar, cleanName,
   cleanPack, cleanPairDoc, cleanPairText, cleanReveal, compatibility, dayKey, escapeHtml,
@@ -11,8 +11,8 @@ import {
   normalize, num, pairCommitment, pairQuestionIndex, pairStreakNext, parseCustomWords,
   parseSavedSession, pendingPlayers, pickSplit, posterAvatar, roomExpired,
   sanitizeSessionNumbers, sortedPlayers, tallyVotes, uniqueName, validOneSession, verifyReveal,
-} from "./logic.js?v=33";
-import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=33";
+} from "./logic.js?v=34";
+import { DemoTransport, IS_LIVE, adoptHandover, makeTransport, publicSession } from "./transport.js?v=34";
 
 const $ = (sel) => document.querySelector(sel);
 const transport = makeTransport();
@@ -296,7 +296,7 @@ let contentPromise = null;
 let CONTENT = null;
 function ensureContent() {
   if (!contentPromise) {
-    contentPromise = import("./content.js?v=33").then((m) => {
+    contentPromise = import("./content.js?v=34").then((m) => {
       CONTENT = m.CONTENT;
       setContent(CONTENT);
       buildPairPool();
@@ -311,7 +311,7 @@ let helpFor = () => null;
 let SOLO_GAMES = [];
 function ensureHelp() {
   if (!helpPromise) {
-    helpPromise = import("./help.js?v=33").then((m) => {
+    helpPromise = import("./help.js?v=34").then((m) => {
       helpFor = m.helpFor;
       if (soloMod) soloMod.setSoloHelp(helpFor);
       render();
@@ -327,7 +327,7 @@ function ensureSolo() {
   if (!soloPromise) {
     ui.loading = "solo";
     soloPromise = Promise.all([
-      import("./solo.js?v=33"), import("./solo-content.js?v=33"),
+      import("./solo.js?v=34"), import("./solo-content.js?v=34"),
     ]).then(([mod, content]) => {
       soloMod = mod;
       SOLO_GAMES = mod.SOLO_GAMES;
@@ -336,7 +336,7 @@ function ensureSolo() {
       if (!document.querySelector('link[href^="css/solo.css"]')) {
         const link = document.createElement("link");
         link.rel = "stylesheet";
-        link.href = "css/solo.css?v=33";
+        link.href = "css/solo.css?v=34";
         document.head.appendChild(link);
       }
       solo = mod.createSolo(soloCtx());
@@ -3192,6 +3192,9 @@ function guestOnState(state) {
   if (stillIn && state.hostId === ui.myId && !ui.isHost) {
     ui.isHost = true;
     attachHost(code);
+    // old host cleared their presence on the way out, so
+    // report the room now instead of at the next interval
+    transport.heartbeat(state.players.length);
     toast(L("youAreHost"));
     // pick up the full room copy the old host left behind.
     // adoptHandover writes the room doc first, while the
@@ -3429,6 +3432,7 @@ async function restoreSeat() {
     ui.device = "one";
     ui.gameId = ui.session.gameId;
     ui.passKey = typeof one.passKey === "string" ? one.passKey : "";
+    heartbeatNow();
     armBackGuard();
     requestWakeLock();
     render();
@@ -3588,6 +3592,7 @@ function startOne() {
   saveSeat();
   armBackGuard();
   requestWakeLock();
+  heartbeatNow();
   cue("join"); buzz(50);
   render();
 }
@@ -5125,6 +5130,12 @@ if ("serviceWorker" in navigator) {
 
 // counters: visited counts each device once, presence is the
 // host reporting how many are in the room. all fail-soft
+function heartbeatNow() {
+  const s = ui.session;
+  if (IS_LIVE && s && (s.device === "one" || ui.isHost)) {
+    transport.heartbeat(s.players.length);
+  }
+}
 async function loadStats() {
   const st = await transport.fetchStats();
   if (st) {
@@ -5145,10 +5156,21 @@ if (IS_LIVE) {
   }
   loadStats();
   setInterval(() => { if (!ui.session && ui.screen === "home") loadStats(); }, 30000);
-  setInterval(() => {
+  setInterval(heartbeatNow, 45000);
+  // background tabs get their timers throttled, so presence
+  // can expire while the phone is locked. say we are back
+  // the moment the page is visible again
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") heartbeatNow();
+  });
+  window.addEventListener("pageshow", heartbeatNow);
+  // closing the tab should stop the now-playing count at
+  // once, not leave a ghost room for up to 100 seconds.
+  // a refresh re-heartbeats from restore, so this is safe
+  window.addEventListener("pagehide", () => {
     const s = ui.session;
-    if (s && (s.device === "one" || ui.isHost)) transport.heartbeat(s.players.length);
-  }, 45000);
+    if (s && (s.device === "one" || ui.isHost)) transport.clearPresence(true);
+  });
 }
 
 render();

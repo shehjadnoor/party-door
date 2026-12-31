@@ -2,13 +2,13 @@
 // heavy chunks (content, solo, help) are not precached:
 // they runtime-cache on first use, so home stays light
 // and a game already opened still works offline after
-const CACHE = "partydoor-v33";
+const CACHE = "partydoor-v34";
 const FONT_CACHE = "partydoor-fonts-v1";
 const FILES = [
-  ".", "index.html", "css/styles.css?v=33", "js/app.js?v=33",
-  "js/games.js?v=33", "js/i18n.js?v=33",
-  "js/logic.js?v=33", "js/transport.js?v=33",
-  "js/firebase-config.js?v=33", "assets/logo.svg",
+  ".", "index.html", "css/styles.css?v=34", "js/app.js?v=34",
+  "js/games.js?v=34", "js/i18n.js?v=34",
+  "js/logic.js?v=34", "js/transport.js?v=34",
+  "js/firebase-config.js?v=34", "assets/logo.svg",
   "assets/icon-192.png", "assets/icon-512.png", "manifest.webmanifest",
 ];
 self.addEventListener("install", (event) => {
