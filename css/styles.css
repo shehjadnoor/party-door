@@ -1237,6 +1237,12 @@ button.card { display: block; }
 .timer.low { color: #ffb3ab; }
 /* every tap target at least 44px */
 .reacts button, .chat-reacts button { min-width: 44px; min-height: 44px; }
+@media (max-width: 380px) {
+  /* 6 reactions at 44px + gaps overflow a 320px chat card
+     and the last one clips off-screen. let them shrink */
+  .chat-reacts { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+  .chat-reacts button { min-width: 0; padding: 0; }
+}
 .kick, .chat-collapse { min-width: 44px; min-height: 44px; }
 .quick-card .mark {
   width: 44px; height: 44px; border-radius: 8px;
